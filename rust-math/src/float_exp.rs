@@ -11,6 +11,11 @@ pub struct FloatExp {
     pub exp: i32,
 }
 
+/// Exponent floor below which `FloatExp`/`ComplexExp` products flush to zero.
+/// `2^-500_000_000 ≈ 10^-150_000_000` is vastly deeper than any representable zoom while
+/// preventing `i32` exponent overflow/wraparound on superattracting quadratic convergence.
+const MIN_FINITE_EXP: i32 = -500_000_000;
+
 #[allow(clippy::should_implement_trait)]
 impl FloatExp {
     pub const ZERO: Self = Self { m: 0.0, exp: 0 };
@@ -155,7 +160,11 @@ impl FloatExp {
         if self.m == 0.0 || rhs.m == 0.0 {
             return Self::ZERO;
         }
-        Self::normalize(self.m * rhs.m, self.exp + rhs.exp)
+        let exp = self.exp.saturating_add(rhs.exp);
+        if exp < MIN_FINITE_EXP {
+            return Self::ZERO;
+        }
+        Self::normalize(self.m * rhs.m, exp)
     }
 
     #[inline]
@@ -451,9 +460,13 @@ impl ComplexExp {
         if self.is_zero() || rhs.is_zero() {
             return Self::ZERO;
         }
+        let exp = self.exp.saturating_add(rhs.exp);
+        if exp < MIN_FINITE_EXP {
+            return Self::ZERO;
+        }
         let re = self.re * rhs.re - self.im * rhs.im;
         let im = self.re * rhs.im + self.im * rhs.re;
-        Self::normalize(re, im, self.exp + rhs.exp)
+        Self::normalize(re, im, exp)
     }
 
     #[inline]
@@ -461,9 +474,13 @@ impl ComplexExp {
         if self.is_zero() {
             return Self::ZERO;
         }
+        let exp = self.exp.saturating_add(self.exp);
+        if exp < MIN_FINITE_EXP {
+            return Self::ZERO;
+        }
         let re = self.re * self.re - self.im * self.im;
         let im = 2.0 * self.re * self.im;
-        Self::normalize(re, im, self.exp + self.exp)
+        Self::normalize(re, im, exp)
     }
 
     #[inline]
@@ -471,7 +488,11 @@ impl ComplexExp {
         if self.is_zero() {
             return FloatExp::ZERO;
         }
-        FloatExp::normalize(self.re * self.re + self.im * self.im, self.exp + self.exp)
+        let exp = self.exp.saturating_add(self.exp);
+        if exp < MIN_FINITE_EXP {
+            return FloatExp::ZERO;
+        }
+        FloatExp::normalize(self.re * self.re + self.im * self.im, exp)
     }
 
     #[inline]

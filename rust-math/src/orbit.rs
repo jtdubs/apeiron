@@ -5,6 +5,18 @@ use crate::oracle::evaluate_pixel_perturbation;
 /// Escape radius squared (`16^2 = 256.0`) matching Apeiron's smooth-iteration / DE shaders.
 pub const ESCAPE_RADIUS_SQ: f64 = 256.0;
 
+/// Fast `f64` pre-filter threshold for Brent's limit-cycle check (~2ns reject for non-matching steps).
+const CYCLE_F64_PREFILTER_TOL: f64 = 1e-12;
+
+/// Exact `Fixed` proximity check scaled to `frac_limbs`:
+/// returns `true` iff `|v| < 2^(-32 * frac_limbs + 16)` (all limbs above limb 0 are 0 and
+/// limb 0 <= `0xFFFF`), strictly tighter than perturbation precision so near-misses at
+/// `1e-100+` never false-trigger.
+#[inline]
+fn fixed_within_cycle_tol(v: &Fixed) -> bool {
+    v.limbs[0] <= 0xFFFF && v.limbs[1..].iter().all(|&w| w == 0)
+}
+
 #[derive(Debug, Clone)]
 pub struct ReferenceOrbit {
     /// Reference orbit points `Z_0, Z_1, ..., Z_{len-1}` in `ComplexExp` format.
@@ -13,13 +25,20 @@ pub struct ReferenceOrbit {
     pub escaped: bool,
     /// Iteration at which the orbit escaped (or `max_iter` if bounded).
     pub escaped_iter: u32,
+    /// Start index of the detected limit cycle (`0` if non-periodic or starting at `Z_0`).
+    pub cycle_start: u32,
+    /// Period of the detected limit cycle (`0` if non-periodic).
+    /// When `cycle_period > 0`, `points.len() == (cycle_start + cycle_period) as usize`.
+    pub cycle_period: u32,
 }
 
 /// Compute a single arbitrary-precision reference orbit:
 /// `Z_{n+1} = Z_n^2 + C` starting from `(z0_r, z0_i)` for up to `max_iter` steps.
 ///
 /// Uses 2 real multiplications per iteration (`(x+y)(x-y)` and `2xy`) with zero
-/// inner-loop heap allocations.
+/// inner-loop heap allocations, and Brent's power-of-two limit-cycle detection
+/// (plus direct return-to-origin detection for `Z_0 = 0`) to halt redundant
+/// iterations inside attracting/superattracting cycles.
 pub fn compute_reference_orbit(
     z0_r: &Fixed,
     z0_i: &Fixed,
@@ -40,17 +59,67 @@ pub fn compute_reference_orbit(
     let mut next_y = Fixed::zero(frac_limbs);
     let mut scratch = vec![0u32; Fixed::mul_scratch_len(total_limbs)];
 
+    // Brent's power-of-two tortoise state & diff scratch (zero inner-loop allocations).
+    let mut tx = z0_r.clone();
+    let mut ty = z0_i.clone();
+    let mut tx_approx = tx.to_f64_approx();
+    let mut ty_approx = ty.to_f64_approx();
+    let mut diff_tx = Fixed::zero(frac_limbs);
+    let mut diff_ty = Fixed::zero(frac_limbs);
+    let mut tortoise_iter: u32 = 0;
+    let mut power: u32 = 1;
+    let starts_at_zero = z0_r.is_zero() && z0_i.is_zero();
+
     let mut points = Vec::with_capacity((max_iter as usize).min(65536));
     let mut escaped = false;
     let mut escaped_iter = max_iter;
+    let mut cycle_start: u32 = 0;
+    let mut cycle_period: u32 = 0;
 
     for iter in 0..max_iter {
+        // Fast approximation using top limbs (~53 bits) for escape check & cycle pre-filter.
+        let x_approx = zx.to_f64_approx();
+        let y_approx = zy.to_f64_approx();
+
+        if iter > 0 {
+            // 1. Direct superattracting return-to-origin check when starting at Z_0 = 0.
+            if starts_at_zero
+                && x_approx.abs() < CYCLE_F64_PREFILTER_TOL
+                && y_approx.abs() < CYCLE_F64_PREFILTER_TOL
+                && fixed_within_cycle_tol(&zx)
+                && fixed_within_cycle_tol(&zy)
+            {
+                cycle_start = 0;
+                cycle_period = iter;
+                break;
+            }
+
+            // 2. Brent's power-of-two cycle check (fast f64 pre-filter -> exact Fixed tolerance).
+            if (x_approx - tx_approx).abs() < CYCLE_F64_PREFILTER_TOL
+                && (y_approx - ty_approx).abs() < CYCLE_F64_PREFILTER_TOL
+            {
+                Fixed::sub_into(&zx, &tx, &mut diff_tx);
+                Fixed::sub_into(&zy, &ty, &mut diff_ty);
+                if fixed_within_cycle_tol(&diff_tx) && fixed_within_cycle_tol(&diff_ty) {
+                    cycle_start = tortoise_iter;
+                    cycle_period = iter - tortoise_iter;
+                    break;
+                }
+            }
+
+            if iter - tortoise_iter == power {
+                tx.copy_from(&zx);
+                ty.copy_from(&zy);
+                tx_approx = x_approx;
+                ty_approx = y_approx;
+                tortoise_iter = iter;
+                power = power.saturating_mul(2);
+            }
+        }
+
         let z_fe = ComplexExp::from_float_exps(zx.to_float_exp(), zy.to_float_exp());
         points.push(z_fe);
 
-        // Fast escape check using top limbs (~53 bits).
-        let x_approx = zx.to_f64_approx();
-        let y_approx = zy.to_f64_approx();
         if x_approx * x_approx + y_approx * y_approx > ESCAPE_RADIUS_SQ {
             escaped = true;
             escaped_iter = iter;
@@ -74,6 +143,8 @@ pub fn compute_reference_orbit(
         points,
         escaped,
         escaped_iter,
+        cycle_start,
+        cycle_period,
     }
 }
 
@@ -215,6 +286,7 @@ pub fn select_smart_reference(
 
         let res = evaluate_pixel_perturbation(
             &center_primary,
+            None,
             None,
             critical.as_ref(),
             None,

@@ -1,6 +1,7 @@
-use rust_math::bla::build_bla_table;
+use rust_math::bla::{build_bla_table, compute_interior_trap};
 use rust_math::fixed::{frac_limbs_for_zoom, Fixed};
 use rust_math::float_exp::{ComplexExp, FloatExp};
+use rust_math::nucleus::find_minibrot_nucleus;
 use rust_math::oracle::{evaluate_grid_oracle, evaluate_pixel_perturbation};
 use rust_math::orbit::{
     compute_julia_orbits, compute_mandelbrot_orbit, compute_max_dc_for_offset,
@@ -51,6 +52,13 @@ fn assert_grid_matches_oracle(
     };
 
     let primary_bla = build_bla_table(&primary.points, max_dc, is_julia);
+    let primary_trap = compute_interior_trap(
+        &primary.points,
+        primary.cycle_start,
+        primary.cycle_period,
+        max_dc,
+        is_julia,
+    );
     let critical_bla = critical
         .as_ref()
         .map(|c| build_bla_table(&c.points, FloatExp::ZERO, true));
@@ -71,9 +79,10 @@ fn assert_grid_matches_oracle(
             let idx = py * width + px;
             let oracle = oracle_grid[idx];
 
-            // 1) Perturbation WITHOUT BLA
+            // 1) Perturbation WITHOUT BLA (no trap)
             let pert_no_bla = evaluate_pixel_perturbation(
                 &primary,
+                None,
                 None,
                 critical.as_ref(),
                 None,
@@ -82,10 +91,11 @@ fn assert_grid_matches_oracle(
                 is_julia,
             );
 
-            // 2) Perturbation WITH BLA
+            // 2) Perturbation WITH BLA + interior trap
             let pert_bla = evaluate_pixel_perturbation(
                 &primary,
                 Some(&primary_bla),
+                Some(primary_trap),
                 critical.as_ref(),
                 critical_bla.as_ref(),
                 delta,
@@ -422,12 +432,14 @@ fn test_smart_reference_selection_mandelbrot_escaping_center() {
                 Some(&naive_bla),
                 None,
                 None,
+                None,
                 naive_delta,
                 max_iter,
                 false,
             );
             let smart_no_bla = evaluate_pixel_perturbation(
                 &smart.primary,
+                None,
                 None,
                 None,
                 None,
@@ -438,6 +450,7 @@ fn test_smart_reference_selection_mandelbrot_escaping_center() {
             let smart_res = evaluate_pixel_perturbation(
                 &smart.primary,
                 Some(&smart_bla),
+                None,
                 None,
                 None,
                 smart_delta,
@@ -535,6 +548,7 @@ fn test_smart_reference_selection_julia_escaping_center() {
             let smart_res = evaluate_pixel_perturbation(
                 &smart.primary,
                 Some(&smart_bla),
+                None,
                 smart.critical.as_ref(),
                 crit_bla.as_ref(),
                 smart_delta,
@@ -551,4 +565,400 @@ fn test_smart_reference_selection_julia_escaping_center() {
             assert_eq!(oracle.escaped, smart_res.escaped);
         }
     }
+}
+
+/// Helper for Batch 2 periodicity + interior trap differential oracle tests.
+/// Verifies:
+/// 1. Reference orbit halts early (`points.len() == cycle_start + cycle_period << max_iter`)
+///    with expected period (if specified).
+/// 2. `compute_interior_trap` produces a non-zero contraction trap (`!trap.r_sq.is_zero()`).
+/// 3. Zero false-positive interior classifications and exact escape/smooth-iter parity
+///    against Layer 1 arbitrary-precision oracle across all pixels (both BLA/trap off and on).
+/// 4. Measurable step reduction (`work_steps`) and interior early-outs firing on interior pixels.
+#[allow(clippy::too_many_arguments)]
+fn assert_periodic_trap_matches_oracle(
+    label: &str,
+    center_zr: &str,
+    center_zi: &str,
+    center_cr: &str,
+    center_ci: &str,
+    zoom: FloatExp,
+    is_julia: bool,
+    width: usize,
+    height: usize,
+    max_iter: u32,
+    expected_period: Option<u32>,
+    require_mixed_escaping: bool,
+) {
+    let frac_limbs = frac_limbs_for_zoom(zoom);
+    let czr = Fixed::from_decimal_str(center_zr, frac_limbs).unwrap();
+    let czi = Fixed::from_decimal_str(center_zi, frac_limbs).unwrap();
+    let ccr = Fixed::from_decimal_str(center_cr, frac_limbs).unwrap();
+    let cci = Fixed::from_decimal_str(center_ci, frac_limbs).unwrap();
+
+    let (primary, critical) = if is_julia {
+        let (p, c) = compute_julia_orbits(&czr, &czi, &ccr, &cci, max_iter);
+        (p, Some(c))
+    } else {
+        (compute_mandelbrot_orbit(&ccr, &cci, max_iter), None)
+    };
+
+    assert!(
+        !primary.escaped,
+        "[{label}] Expected periodic reference orbit not to escape"
+    );
+    assert!(
+        primary.cycle_period > 0,
+        "[{label}] Expected limit-cycle detection to fire (cycle_period > 0)"
+    );
+    if let Some(p) = expected_period {
+        assert_eq!(
+            primary.cycle_period, p,
+            "[{label}] Unexpected cycle period: got {}, expected {p}",
+            primary.cycle_period
+        );
+    }
+    assert_eq!(
+        primary.points.len(),
+        (primary.cycle_start + primary.cycle_period) as usize,
+        "[{label}] Orbit must halt immediately at cycle_start + cycle_period without duplicate point"
+    );
+    assert!(
+        primary.points.len() < (max_iter as usize),
+        "[{label}] Expected early orbit halting: len={} vs max_iter={max_iter}",
+        primary.points.len()
+    );
+
+    let aspect = (width as f32) / (height as f32);
+    let max_dc = if is_julia {
+        FloatExp::ZERO
+    } else {
+        compute_max_dc_for_offset(zoom, aspect, FloatExp::ZERO, FloatExp::ZERO)
+    };
+
+    let primary_bla = build_bla_table(&primary.points, max_dc, is_julia);
+    let primary_trap = compute_interior_trap(
+        &primary.points,
+        primary.cycle_start,
+        primary.cycle_period,
+        max_dc,
+        is_julia,
+    );
+    assert!(
+        !primary_trap.r_sq.is_zero(),
+        "[{label}] Expected non-zero interior trap r_sq (cycle_start={}, period={})",
+        primary.cycle_start,
+        primary.cycle_period
+    );
+    if !is_julia {
+        assert!(
+            !primary_trap.max_dc_sq.is_zero(),
+            "[{label}] Expected non-zero Mandelbrot trap max_dc_sq"
+        );
+    }
+
+    let critical_bla = critical
+        .as_ref()
+        .map(|c| build_bla_table(&c.points, FloatExp::ZERO, true));
+
+    let oracle_grid = evaluate_grid_oracle(
+        center_zr, center_zi, center_cr, center_ci, zoom, is_julia, width, height, max_iter,
+    )
+    .unwrap();
+
+    let mut interior_count = 0u32;
+    let mut escaped_count = 0u32;
+    let mut early_out_count = 0u32;
+    let mut work_steps_no_trap = 0u64;
+    let mut work_steps_with_trap = 0u64;
+
+    for py in 0..height {
+        let uv_y = 1.0_f32 - ((py as f32) + 0.5) / (height as f32) * 2.0;
+        let dy_fe = zoom.mul(FloatExp::from_f32(uv_y));
+
+        for px in 0..width {
+            let uv_x = ((px as f32) + 0.5) / (width as f32) * 2.0 - 1.0;
+            let dx_fe = zoom.mul(FloatExp::from_f32(uv_x * aspect));
+            let delta = ComplexExp::from_float_exps(dx_fe, dy_fe);
+
+            let oracle = oracle_grid[py * width + px];
+            if oracle.escaped {
+                escaped_count += 1;
+            } else {
+                interior_count += 1;
+            }
+
+            let res_no_trap = evaluate_pixel_perturbation(
+                &primary,
+                None,
+                None,
+                critical.as_ref(),
+                None,
+                delta,
+                max_iter,
+                is_julia,
+            );
+            let res_with_trap = evaluate_pixel_perturbation(
+                &primary,
+                Some(&primary_bla),
+                Some(primary_trap),
+                critical.as_ref(),
+                critical_bla.as_ref(),
+                delta,
+                max_iter,
+                is_julia,
+            );
+
+            // Zero false-positive interior classifications.
+            assert_eq!(
+                oracle.escaped, res_no_trap.escaped,
+                "[{label}] Escaped mismatch (cycle wrap, no trap) at ({px},{py}): oracle={}, pert={}",
+                oracle.iter, res_no_trap.iter
+            );
+            assert_eq!(
+                oracle.escaped, res_with_trap.escaped,
+                "[{label}] Escaped mismatch (BLA + trap) at ({px},{py}): oracle={}, pert={}, early_out={}",
+                oracle.iter, res_with_trap.iter, res_with_trap.interior_early_out
+            );
+            assert!(
+                oracle.iter.abs_diff(res_no_trap.iter) <= 1,
+                "[{label}] Iter mismatch (no trap) at ({px},{py}): oracle={}, pert={}",
+                oracle.iter,
+                res_no_trap.iter
+            );
+            assert!(
+                oracle.iter.abs_diff(res_with_trap.iter) <= 1,
+                "[{label}] Iter mismatch (with trap) at ({px},{py}): oracle={}, pert={}",
+                oracle.iter,
+                res_with_trap.iter
+            );
+            if oracle.escaped {
+                assert!(
+                    !res_with_trap.interior_early_out,
+                    "[{label}] False-positive interior early-out on escaping pixel ({px},{py})"
+                );
+                let smooth_diff = (oracle.smooth_iter - res_with_trap.smooth_iter).abs();
+                assert!(
+                    smooth_diff < 1.0,
+                    "[{label}] Smooth iter mismatch at ({px},{py}): oracle={}, pert={} (diff={smooth_diff})",
+                    oracle.smooth_iter,
+                    res_with_trap.smooth_iter
+                );
+            } else {
+                work_steps_no_trap += res_no_trap.work_steps as u64;
+                work_steps_with_trap += res_with_trap.work_steps as u64;
+                if res_with_trap.interior_early_out {
+                    early_out_count += 1;
+                }
+            }
+        }
+    }
+
+    assert!(
+        interior_count > 0,
+        "[{label}] Test viewport should contain interior pixels"
+    );
+    if require_mixed_escaping {
+        assert!(
+            escaped_count > 0,
+            "[{label}] Expected mixed interior + escaping boundary viewport, but escaped_count == 0"
+        );
+    }
+    assert!(
+        early_out_count > 0,
+        "[{label}] Expected interior early-out trap to fire on interior pixels (interior={interior_count})"
+    );
+    assert!(
+        work_steps_with_trap < work_steps_no_trap,
+        "[{label}] Expected measurable work_steps reduction on interior pixels: with_trap={work_steps_with_trap}, no_trap={work_steps_no_trap}"
+    );
+}
+
+#[test]
+fn test_periodicity_and_trap_mandelbrot_nuclei_mixed_viewports() {
+    // 1. Period-1 main cardioid nucleus (c = 0 + 0i), mixed interior + escaping boundary.
+    assert_periodic_trap_matches_oracle(
+        "Mandelbrot Period-1 Nucleus",
+        "0",
+        "0",
+        "0",
+        "0",
+        FloatExp::from_f32(0.65),
+        false,
+        7,
+        7,
+        400,
+        Some(1),
+        true,
+    );
+
+    // 2. Period-2 bulb nucleus (c = -1 + 0i), mixed interior + escaping boundary.
+    assert_periodic_trap_matches_oracle(
+        "Mandelbrot Period-2 Nucleus",
+        "0",
+        "0",
+        "-1",
+        "0",
+        FloatExp::from_f32(0.35),
+        false,
+        9,
+        9,
+        400,
+        Some(2),
+        true,
+    );
+
+    // 3. Period-3 airplane nucleus (c ≈ -1.7548776662466927600495...), mixed interior + boundary.
+    assert_periodic_trap_matches_oracle(
+        "Mandelbrot Period-3 Airplane Nucleus",
+        "0",
+        "0",
+        "-1.754877666246692760049508896358528691894606617772793143986",
+        "0",
+        FloatExp::from_f32(0.02),
+        false,
+        9,
+        9,
+        500,
+        Some(3),
+        true,
+    );
+}
+
+#[test]
+fn test_periodicity_and_trap_deep_minibrot_nuclei_1e15_1e40_1e100() {
+    // On the real-axis antenna near -2 + 10^-k, period-p minibrots sit at distance ~4^-p
+    // from -2 and have their own radius ~4^(-2p) ~ 10^(-2k).
+    // Picking k = 8, 20, 50 yields exact arbitrary-precision minibrot nuclei whose
+    // mixed interior + boundary viewports lie at zoom ~1e-15, ~1e-40, and ~1e-100!
+    let cases = [
+        ("Deep Minibrot 1e-15", "-1.99999999", -8, -15, 7, 7, 800),
+        (
+            "Deep Minibrot 1e-40",
+            "-1.99999999999999999999",
+            -20,
+            -40,
+            7,
+            7,
+            1000,
+        ),
+        (
+            "Deep Minibrot 1e-100",
+            "-1.99999999999999999999999999999999999999999999999999",
+            -50,
+            -100,
+            5,
+            5,
+            1500,
+        ),
+    ];
+
+    for (label, seed_cr, seed_exp10, zoom_exp10, width, height, max_iter) in cases {
+        let search_radius = FloatExp::from_power_of_10(seed_exp10, 1.0);
+        let zoom = FloatExp::from_power_of_10(zoom_exp10, 1.0);
+        // Use extra guard limbs beyond `zoom` so the solved nucleus is exact to full orbit
+        // precision at `zoom`.
+        let solve_limbs = frac_limbs_for_zoom(zoom) + 2;
+        let cr_seed = Fixed::from_decimal_str(seed_cr, solve_limbs).unwrap();
+        let ci_seed = Fixed::zero(solve_limbs);
+
+        let nuc = find_minibrot_nucleus(&cr_seed, &ci_seed, search_radius, max_iter);
+        assert!(
+            nuc.converged && nuc.period > 1,
+            "[{label}] Failed to locate deep minibrot nucleus"
+        );
+
+        let dec_places = ((-zoom_exp10) as usize) + 32;
+        let cr_str = nuc.cr.to_decimal_str(dec_places);
+        let ci_str = nuc.ci.to_decimal_str(dec_places);
+
+        assert_periodic_trap_matches_oracle(
+            label,
+            "0",
+            "0",
+            &cr_str,
+            &ci_str,
+            zoom,
+            false,
+            width,
+            height,
+            max_iter,
+            Some(nuc.period),
+            true,
+        );
+    }
+}
+
+#[test]
+fn test_periodicity_and_trap_off_nucleus_hyperbolic_mandelbrot() {
+    // 1. Off-nucleus point inside the period-2 bulb (-0.95 + 0.05i): non-zero period-2 limit cycle,
+    //    wide viewport containing both interior and escaping boundary pixels.
+    assert_periodic_trap_matches_oracle(
+        "Mandelbrot Off-Nucleus Period-2 Bulb",
+        "0",
+        "0",
+        "-0.95",
+        "0.05",
+        FloatExp::from_f32(0.35),
+        false,
+        9,
+        9,
+        600,
+        Some(2),
+        true,
+    );
+
+    // 2. Off-nucleus point inside the period-3 airplane cardioid (-1.755 + 0.001i):
+    //    non-zero period-3 limit cycle with mixed interior + escaping boundary.
+    assert_periodic_trap_matches_oracle(
+        "Mandelbrot Off-Nucleus Period-3 Airplane",
+        "0",
+        "0",
+        "-1.755",
+        "0.001",
+        FloatExp::from_f32(0.01),
+        false,
+        7,
+        7,
+        600,
+        Some(3),
+        true,
+    );
+}
+
+#[test]
+fn test_periodicity_and_trap_attracting_julia_cycles() {
+    // 1. Douady rabbit Julia set (c = -0.123 + 0.745i, attracting period-3 cycle) starting
+    //    off-critical at z0 = 0.05 + 0.05i, mixed interior + escaping boundary.
+    assert_periodic_trap_matches_oracle(
+        "Julia Douady Rabbit Off-Critical",
+        "0.05",
+        "0.05",
+        "-0.123",
+        "0.745",
+        FloatExp::from_f32(0.6),
+        true,
+        9,
+        9,
+        600,
+        Some(3),
+        true,
+    );
+
+    // 2. Basilica Julia set (c = -1 + 0i, superattracting period-2 cycle) starting at z0 = 0
+    //    (superattracting cycle containing 0) with mixed interior + escaping boundary.
+    assert_periodic_trap_matches_oracle(
+        "Julia Basilica Superattracting",
+        "0",
+        "0",
+        "-1",
+        "0",
+        FloatExp::from_f32(0.8),
+        true,
+        9,
+        9,
+        500,
+        Some(2),
+        true,
+    );
 }

@@ -22,7 +22,7 @@ Operational batch plan for **Phase 23** of [docs/roadmap.md](../roadmap.md):
   - **Verification Tier**: Tier 1: Pure Host
   - **Suggested Worktree Name**: `.worktrees/phase23-karatsuba-mul`
 
-- [ ] **Batch 2: Reference-Orbit Periodicity Detection & Contraction Interior Trap (`rust-math`)**
+- [x] **Batch 2: Reference-Orbit Periodicity Detection & Contraction Interior Trap (`rust-math`)**
   - **Scope & Primary Files**:
     - Update `rust-math/src/orbit.rs` — add Brent's power-of-two limit-cycle detection inside `compute_reference_orbit` using a fast `f64` pre-filter followed by exact `Fixed` tolerance verification scaled to `frac_limbs` (`|Z_n - Z_m| <= 2^(-32 * frac_limbs + 16)`, strictly tighter than perturbation precision so near-misses at `1e-100+` never false-trigger or corrupt escaping boundary pixels). When a limit cycle is detected, halt the `Fixed` loop immediately so `points.len() == cycle_start + cycle_period`, and record `cycle_start: u32` and `cycle_period: u32` (`0` if non-periodic) on `ReferenceOrbit`.
     - Update `rust-math/src/bla.rs` — add `InteriorTrap { r_sq: FloatExp, max_dc_sq: FloatExp }` and `compute_interior_trap(orbit, cycle_start, cycle_period, viewport_max_dc, is_julia)` handling both cycle classes cleanly without collapsing `r` on `Z_k = 0` or mixed interior+boundary viewports:

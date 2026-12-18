@@ -10,7 +10,7 @@ pub mod orbit;
 #[path = "generated/layout.rs"]
 pub mod layout;
 
-use crate::bla::build_bla_table;
+use crate::bla::{build_bla_table, compute_interior_trap};
 use crate::fixed::{frac_limbs_for_zoom, Fixed};
 use crate::float_exp::FloatExp;
 use crate::nucleus::find_minibrot_nucleus;
@@ -65,6 +65,14 @@ pub struct DeepZoomPayload {
     ref_offset_x_exp: i32,
     ref_offset_y_m: f32,
     ref_offset_y_exp: i32,
+    primary_cycle_start: u32,
+    primary_cycle_period: u32,
+    primary_trap_r_sq_m: f32,
+    primary_trap_r_sq_exp: i32,
+    primary_trap_dc_sq_m: f32,
+    primary_trap_dc_sq_exp: i32,
+    critical_cycle_start: u32,
+    critical_cycle_period: u32,
 }
 
 #[wasm_bindgen]
@@ -125,6 +133,38 @@ impl DeepZoomPayload {
     pub fn ref_offset_y_exp(&self) -> i32 {
         self.ref_offset_y_exp
     }
+    #[wasm_bindgen(getter)]
+    pub fn primary_cycle_start(&self) -> u32 {
+        self.primary_cycle_start
+    }
+    #[wasm_bindgen(getter)]
+    pub fn primary_cycle_period(&self) -> u32 {
+        self.primary_cycle_period
+    }
+    #[wasm_bindgen(getter)]
+    pub fn primary_trap_r_sq_m(&self) -> f32 {
+        self.primary_trap_r_sq_m
+    }
+    #[wasm_bindgen(getter)]
+    pub fn primary_trap_r_sq_exp(&self) -> i32 {
+        self.primary_trap_r_sq_exp
+    }
+    #[wasm_bindgen(getter)]
+    pub fn primary_trap_dc_sq_m(&self) -> f32 {
+        self.primary_trap_dc_sq_m
+    }
+    #[wasm_bindgen(getter)]
+    pub fn primary_trap_dc_sq_exp(&self) -> i32 {
+        self.primary_trap_dc_sq_exp
+    }
+    #[wasm_bindgen(getter)]
+    pub fn critical_cycle_start(&self) -> u32 {
+        self.critical_cycle_start
+    }
+    #[wasm_bindgen(getter)]
+    pub fn critical_cycle_period(&self) -> u32 {
+        self.critical_cycle_period
+    }
 }
 
 /// Compute single-reference orbit(s) and linear BLA table(s) for Mandelbrot or Julia deep zoom.
@@ -165,19 +205,33 @@ pub fn compute_deep_zoom_payload(
     };
 
     let primary_bla = build_bla_table(&selected.primary.points, max_dc, is_julia);
+    let primary_trap = compute_interior_trap(
+        &selected.primary.points,
+        selected.primary.cycle_start,
+        selected.primary.cycle_period,
+        max_dc,
+        is_julia,
+    );
     let p_orb = pack_orbit_u32(&selected.primary);
     let p_bla = primary_bla.pack_nodes_u32();
 
-    let (c_orb, c_bla, c_bla_offsets, critical_len) = if let Some(ref critical) = selected.critical
-    {
-        let critical_bla = build_bla_table(&critical.points, FloatExp::ZERO, true);
-        let c_orb = pack_orbit_u32(critical);
-        let c_bla = critical_bla.pack_nodes_u32();
-        let len = critical.points.len() as u32;
-        (c_orb, c_bla, critical_bla.level_offsets, len)
-    } else {
-        (Vec::new(), Vec::new(), Vec::new(), 0)
-    };
+    let (c_orb, c_bla, c_bla_offsets, critical_len, critical_cycle_start, critical_cycle_period) =
+        if let Some(ref critical) = selected.critical {
+            let critical_bla = build_bla_table(&critical.points, FloatExp::ZERO, true);
+            let c_orb = pack_orbit_u32(critical);
+            let c_bla = critical_bla.pack_nodes_u32();
+            let len = critical.points.len() as u32;
+            (
+                c_orb,
+                c_bla,
+                critical_bla.level_offsets,
+                len,
+                critical.cycle_start,
+                critical.cycle_period,
+            )
+        } else {
+            (Vec::new(), Vec::new(), Vec::new(), 0, 0, 0)
+        };
 
     Ok(DeepZoomPayload {
         primary_orbit: js_sys::Uint32Array::from(&p_orb[..]),
@@ -194,6 +248,14 @@ pub fn compute_deep_zoom_payload(
         ref_offset_x_exp: selected.ref_offset_x.exp,
         ref_offset_y_m: selected.ref_offset_y.m,
         ref_offset_y_exp: selected.ref_offset_y.exp,
+        primary_cycle_start: selected.primary.cycle_start,
+        primary_cycle_period: selected.primary.cycle_period,
+        primary_trap_r_sq_m: primary_trap.r_sq.m,
+        primary_trap_r_sq_exp: primary_trap.r_sq.exp,
+        primary_trap_dc_sq_m: primary_trap.max_dc_sq.m,
+        primary_trap_dc_sq_exp: primary_trap.max_dc_sq.exp,
+        critical_cycle_start,
+        critical_cycle_period,
     })
 }
 

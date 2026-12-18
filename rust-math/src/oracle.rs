@@ -1,4 +1,4 @@
-use crate::bla::BLATable;
+use crate::bla::{BLATable, InteriorTrap};
 use crate::fixed::{frac_limbs_for_zoom, Fixed};
 use crate::float_exp::{ComplexExp, FloatExp};
 use crate::orbit::{ReferenceOrbit, ESCAPE_RADIUS_SQ};
@@ -11,6 +11,8 @@ pub struct PixelResult {
     pub rebases: u32,
     pub bla_skips: u32,
     pub bla_steps_skipped: u32,
+    pub work_steps: u32,
+    pub interior_early_out: bool,
 }
 
 /// Layer 1: Arbitrary-precision ground-truth evaluator for a single pixel.
@@ -47,6 +49,8 @@ pub fn evaluate_pixel_oracle(
                 rebases: 0,
                 bla_skips: 0,
                 bla_steps_skipped: 0,
+                work_steps: iter + 1,
+                interior_early_out: false,
             };
         }
 
@@ -68,6 +72,8 @@ pub fn evaluate_pixel_oracle(
         rebases: 0,
         bla_skips: 0,
         bla_steps_skipped: 0,
+        work_steps: max_iter,
+        interior_early_out: false,
     }
 }
 
@@ -85,6 +91,7 @@ pub fn evaluate_pixel_oracle(
 pub fn evaluate_pixel_perturbation(
     primary_orbit: &ReferenceOrbit,
     primary_bla: Option<&BLATable>,
+    primary_trap: Option<InteriorTrap>,
     critical_orbit: Option<&ReferenceOrbit>,
     critical_bla: Option<&BLATable>,
     pixel_delta: ComplexExp,
@@ -98,6 +105,7 @@ pub fn evaluate_pixel_perturbation(
     } else {
         (ComplexExp::ZERO, pixel_delta)
     };
+    let dc_norm_sq = dc.norm_sq();
 
     let mut iter: u32 = 0;
     let mut ref_iter: usize = 0;
@@ -105,8 +113,11 @@ pub fn evaluate_pixel_perturbation(
     let mut rebases: u32 = 0;
     let mut bla_skips: u32 = 0;
     let mut bla_steps_skipped: u32 = 0;
+    let mut work_steps: u32 = 0;
 
     while iter < max_iter {
+        work_steps += 1;
+
         let active_orbit = if on_critical {
             critical_orbit.unwrap_or(primary_orbit)
         } else {
@@ -122,6 +133,7 @@ pub fn evaluate_pixel_perturbation(
         if ref_len == 0 {
             break;
         }
+        let is_periodic = active_orbit.cycle_period > 0;
 
         // Current full position z = Z_{ref_iter} + dz
         let z_ref = active_orbit.points[ref_iter];
@@ -140,15 +152,43 @@ pub fn evaluate_pixel_perturbation(
                 rebases,
                 bla_skips,
                 bla_steps_skipped,
+                work_steps,
+                interior_early_out: false,
             };
         }
 
         let dz_norm_sq = dz.norm_sq();
 
-        // Inline Zhuoran rebasing:
-        // If |Z_n + dz|^2 < |dz|^2 OR we hit the end of the active reference orbit,
+        // 1. Contraction interior early-out BEFORE rebasing and BEFORE BLA.
+        if (!is_julia || !on_critical)
+            && is_periodic
+            && ref_iter == active_orbit.cycle_start as usize
+        {
+            if let Some(trap) = primary_trap {
+                if !trap.r_sq.is_zero()
+                    && dz_norm_sq.lt(trap.r_sq)
+                    && (is_julia || (!trap.max_dc_sq.is_zero() && dc_norm_sq.le(trap.max_dc_sq)))
+                {
+                    return PixelResult {
+                        iter: max_iter,
+                        escaped: false,
+                        smooth_iter: max_iter as f32,
+                        rebases,
+                        bla_skips,
+                        bla_steps_skipped,
+                        work_steps,
+                        interior_early_out: true,
+                    };
+                }
+            }
+        }
+
+        // 2. Inline Zhuoran rebasing:
+        // If |Z_n + dz|^2 < |dz|^2 OR we hit the end of a non-periodic reference orbit,
         // rebase onto the critical orbit (index 0, where Z_0 = 0).
-        if (z_norm_sq.lt(dz_norm_sq) && (ref_iter > 0 || !on_critical)) || ref_iter + 1 >= ref_len {
+        // Periodic orbits wrap to cycle_start instead of rebasing at ref_len - 1.
+        let hit_end = !is_periodic && ref_iter + 1 >= ref_len;
+        if (z_norm_sq.lt(dz_norm_sq) && (ref_iter > 0 || !on_critical)) || hit_end {
             dz = z_full;
             on_critical = true;
             rebases += 1;
@@ -157,19 +197,23 @@ pub fn evaluate_pixel_perturbation(
             // dz_{next} = dz^2 + dc  (since Z_0 = 0 => 2 * Z_0 * dz = 0).
             dz = dz.sq().add(dc);
             iter += 1;
-            ref_iter = 1.min(
-                critical_orbit
-                    .unwrap_or(primary_orbit)
-                    .points
-                    .len()
-                    .saturating_sub(1),
-            );
+            let crit_orbit = critical_orbit.unwrap_or(primary_orbit);
+            let crit_len = crit_orbit.points.len();
+            ref_iter = if crit_orbit.cycle_period > 0 {
+                if 1 >= crit_len {
+                    crit_orbit.cycle_start as usize
+                } else {
+                    1
+                }
+            } else {
+                1.min(crit_len.saturating_sub(1))
+            };
             continue;
         }
 
-        // Try linear BLA skip when enabled.
+        // 3. Try linear BLA skip when enabled.
         if let Some(bla) = active_bla {
-            if let Some(node) = bla.lookup(ref_iter, dz_norm_sq, max_iter - iter) {
+            if let Some(node) = bla.lookup(ref_iter, dz_norm_sq, max_iter - iter, is_periodic) {
                 let a = ComplexExp {
                     re: node.a_re,
                     im: node.a_im,
@@ -187,18 +231,24 @@ pub fn evaluate_pixel_perturbation(
                 };
                 iter += node.steps;
                 ref_iter += node.steps as usize;
+                if is_periodic && ref_iter >= ref_len {
+                    ref_iter = active_orbit.cycle_start as usize;
+                }
                 bla_skips += 1;
                 bla_steps_skipped += node.steps;
                 continue;
             }
         }
 
-        // Standard single perturbation step:
+        // 4. Standard single perturbation step:
         // dz_{n+1} = (2 * Z_n + dz_n) * dz_n + dc
         let two_z_plus_dz = z_ref.scale_2(1).add(dz);
         dz = two_z_plus_dz.mul(dz).add(dc);
         iter += 1;
         ref_iter += 1;
+        if is_periodic && ref_iter >= ref_len {
+            ref_iter = active_orbit.cycle_start as usize;
+        }
     }
 
     PixelResult {
@@ -208,6 +258,8 @@ pub fn evaluate_pixel_perturbation(
         rebases,
         bla_skips,
         bla_steps_skipped,
+        work_steps,
+        interior_early_out: false,
     }
 }
 
