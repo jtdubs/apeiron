@@ -15,7 +15,7 @@ Operational batch plan for expanding Apeiron's curated fractal bookmarks into a 
 
 ## Batches
 
-- [ ] **Batch 1: Expanded Curated Catalog, Generalized Preset Model & Filter Helpers**
+- [x] **Batch 1: Expanded Curated Catalog, Generalized Preset Model & Filter Helpers**
   - **Scope & Primary Files**:
     - Update `src/ui/presets/deepZoomPresets.ts`:
       - Refactor `DeepZoomPreset` to replace `fractalType` with `fractalFamily: 'mandelbrot' | 'julia' | 'multibrot' | 'julibrot'`, `tags: readonly PresetTag[]`, `thumbnailPath: string` (`bookmarks/<id>.png`), and `source: 'curated'`.

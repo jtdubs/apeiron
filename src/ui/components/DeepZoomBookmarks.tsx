@@ -1,6 +1,7 @@
 import React from 'react';
 import {
   DEEP_ZOOM_PRESETS,
+  FRACTAL_FAMILY_LABELS,
   applyDeepZoomPreset,
   type DeepZoomPreset,
 } from '../presets/deepZoomPresets';
@@ -27,10 +28,10 @@ export const DeepZoomBookmarks: React.FC<DeepZoomBookmarksProps> = ({ onSelect }
             <span className="hud-bookmark-badges">
               <span
                 className={`hud-bookmark-type ${
-                  preset.fractalType === 'Julia' ? 'is-julia' : 'is-mandelbrot'
+                  preset.fractalFamily === 'julia' ? 'is-julia' : 'is-mandelbrot'
                 }`}
               >
-                {preset.fractalType}
+                {FRACTAL_FAMILY_LABELS[preset.fractalFamily]}
               </span>
               <span className="hud-bookmark-zoom">{preset.zoomLabel}</span>
             </span>

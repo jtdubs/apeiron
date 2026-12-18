@@ -84,7 +84,7 @@ const SHOTS: ShotSpec[] = [
   {
     id: 'julia-spiral',
     outPath: 'book/src/assets/julia-spiral.png',
-    presetId: 'julia-spiral-35',
+    presetId: 'julia-spiral-100',
     width: 960,
     height: 540,
     paletteName: 'neon',
@@ -312,7 +312,7 @@ async function main() {
 
     const t0 = performance.now();
     const isDeep = floatExpCompare(preset.zoomExp, deepThreshold) < 0;
-    const isJulia = preset.fractalType === 'Julia';
+    const isJulia = preset.fractalFamily === 'julia';
     const maxIter = shot.maxIterOverride ?? calculateMaxIter(preset.zoomExp);
     const aspect = shot.width / shot.height;
     const palette = THEMES[shot.paletteName];
