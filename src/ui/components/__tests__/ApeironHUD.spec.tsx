@@ -34,6 +34,7 @@ describe('ApeironHUD Deep-Zoom Controls & Bookmarks', () => {
       exponent: 2.0,
       hasDeepOrbit: false,
       isWorkerBusy: false,
+      interactionTool: 'pan',
     });
     renderStore.getState().setRenderMode('auto');
   });
@@ -157,5 +158,42 @@ describe('ApeironHUD Deep-Zoom Controls & Bookmarks', () => {
     expect(viewportStore.getState().anchorCr).toBe(seahorse.anchorCr);
     expect(viewportStore.getState().anchorCi).toBe(seahorse.anchorCi);
     expect(viewportStore.getState().zoomExp.exp).toBe(seahorse.zoomExp.exp);
+  });
+
+  it('toggles box-zoom tool via toolbar button and B shortcut while ignoring inputs and modifiers', () => {
+    const { getByTestId } = render(<ApeironHUD />);
+    const btn = getByTestId('hud-box-zoom-btn');
+
+    expect(viewportStore.getState().interactionTool).toBe('pan');
+    expect(btn.classList.contains('is-active')).toBe(false);
+    expect(btn.getAttribute('aria-pressed')).toBe('false');
+
+    // Click button -> activates box-zoom
+    fireEvent.click(btn);
+    expect(viewportStore.getState().interactionTool).toBe('box-zoom');
+    expect(btn.classList.contains('is-active')).toBe(true);
+    expect(btn.getAttribute('aria-pressed')).toBe('true');
+
+    // Press B -> deactivates box-zoom
+    fireEvent.keyDown(window, { key: 'b' });
+    expect(viewportStore.getState().interactionTool).toBe('pan');
+    expect(btn.classList.contains('is-active')).toBe(false);
+
+    // Modifier combos (Ctrl+B, Meta+B, Alt+B) must not toggle
+    fireEvent.keyDown(window, { key: 'b', ctrlKey: true });
+    fireEvent.keyDown(window, { key: 'b', metaKey: true });
+    fireEvent.keyDown(window, { key: 'b', altKey: true });
+    expect(viewportStore.getState().interactionTool).toBe('pan');
+
+    // Pressing B inside an input or select must not toggle
+    const input = document.createElement('input');
+    document.body.appendChild(input);
+    fireEvent.keyDown(input, { key: 'b' });
+    expect(viewportStore.getState().interactionTool).toBe('pan');
+    document.body.removeChild(input);
+
+    // Uppercase B toggles back on
+    fireEvent.keyDown(window, { key: 'B' });
+    expect(viewportStore.getState().interactionTool).toBe('box-zoom');
   });
 });

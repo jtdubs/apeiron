@@ -45,6 +45,8 @@ export function calculateMaxIter(zoom: FloatExp | number): number {
   return Math.min(iterations, 50000);
 }
 
+export type InteractionTool = 'pan' | 'box-zoom';
+
 export interface ViewportState {
   anchorZr: string;
   anchorZi: string;
@@ -76,12 +78,14 @@ export interface ViewportState {
   paletteMaxIter: number;
 
   interactionState: 'STATIC' | 'INTERACT_SAFE' | 'INTERACT_FAST';
+  interactionTool: InteractionTool;
   debugViewMode: number;
   isTelemetryOpen: boolean;
   telemetryDock: 'bottom' | 'right' | 'left';
   isWorkerBusy: boolean;
 
   setInteractionState: (state: 'STATIC' | 'INTERACT_SAFE' | 'INTERACT_FAST') => void;
+  setInteractionTool: (tool: InteractionTool) => void;
   setDebugViewMode: (mode: number) => void;
   setIsTelemetryOpen: (isOpen: boolean) => void;
   setTelemetryDock: (dock: 'bottom' | 'right' | 'left') => void;
@@ -140,6 +144,7 @@ export const viewportStore = createStore<ViewportState>((set) => ({
   paletteMaxIter: calculateMaxIter(INITIAL_ZOOM_EXP),
 
   interactionState: 'STATIC',
+  interactionTool: 'pan',
   debugViewMode: 0,
   isTelemetryOpen:
     typeof window !== 'undefined' && localStorage.getItem('apeiron_telemetry_open') === 'true',
@@ -150,6 +155,7 @@ export const viewportStore = createStore<ViewportState>((set) => ({
   isWorkerBusy: false,
 
   setInteractionState: (interactionState) => set({ interactionState }),
+  setInteractionTool: (interactionTool) => set({ interactionTool }),
   setDebugViewMode: (debugViewMode) => set({ debugViewMode }),
   setIsTelemetryOpen: (isTelemetryOpen) => {
     if (typeof window !== 'undefined') {

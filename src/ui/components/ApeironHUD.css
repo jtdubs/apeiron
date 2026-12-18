@@ -202,13 +202,19 @@
 
   .hud-lens-controls {
     width: 100%;
-    padding: 0 16px;
+    padding: 0 8px;
   }
 
   .hud-actions {
     grid-area: actions;
     justify-self: end;
     margin-left: auto;
+    gap: 4px;
+  }
+
+  .hud-icon-btn {
+    width: 34px;
+    height: 34px;
   }
 
   .hud-mobile-only {
@@ -293,6 +299,16 @@
 
   .hud-settings-panel {
     right: 12px;
+  }
+
+  .hud-icon-btn {
+    width: 30px;
+    height: 30px;
+  }
+
+  .hud-tier-badge {
+    padding: 3px 6px;
+    font-size: 10px;
   }
 }
 

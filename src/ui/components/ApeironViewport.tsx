@@ -13,9 +13,17 @@ import { DeepZoomOrchestrator } from '../../engine/DeepZoomOrchestrator';
 
 import { TelemetryRegistry } from '../../engine/debug/TelemetryRegistry';
 import { floatExpCompare } from '../../util/floatExp';
+import {
+  type BoxZoomRect,
+  boxRectToViewportTransform,
+  computeAspectLockedBox,
+  getBoxZoomMinPx,
+  meetsBoxZoomThreshold,
+} from '../../util/boxZoom';
 
 export const ApeironViewport: React.FC = () => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const overlayRef = useRef<HTMLDivElement>(null);
   const engineRef = useRef<ApeironEngine | null>(null);
   const requestRef = useRef<number | null>(null);
 
@@ -26,6 +34,14 @@ export const ApeironViewport: React.FC = () => {
     let isMounted = true;
     const activePointers = new Map<number, { x: number; y: number }>();
     let isMiddleMouseDragging = false;
+    let boxZoomActive = false;
+    let boxZoomPointerId: number | null = null;
+    let boxZoomPointerType = 'mouse';
+    let boxZoomStartX = 0;
+    let boxZoomStartY = 0;
+    let boxZoomCurrentX = 0;
+    let boxZoomCurrentY = 0;
+    let boxZoomRect: BoxZoomRect | null = null;
     let lastCentroid = { x: 0, y: 0 };
     let lastDistance = 0;
     let wheelTimeoutId: number | null = null;
@@ -37,6 +53,51 @@ export const ApeironViewport: React.FC = () => {
     const dpr = window.devicePixelRatio || 1;
     canvas.width = Math.max(1, Math.floor(cssWidth * dpr));
     canvas.height = Math.max(1, Math.floor(cssHeight * dpr));
+
+    const syncCursor = () => {
+      const desired =
+        boxZoomActive || viewportStore.getState().interactionTool === 'box-zoom' ? 'crosshair' : '';
+      if (canvas.style.cursor !== desired) {
+        canvas.style.cursor = desired;
+      }
+    };
+    syncCursor();
+
+    const hideBoxOverlay = () => {
+      const overlay = overlayRef.current;
+      if (overlay) {
+        overlay.style.display = 'none';
+      }
+    };
+
+    const updateBoxOverlay = (box: BoxZoomRect, meetsThreshold: boolean) => {
+      const overlay = overlayRef.current;
+      if (!overlay) return;
+      overlay.style.display = 'block';
+      overlay.style.left = `${box.left}px`;
+      overlay.style.top = `${box.top}px`;
+      overlay.style.width = `${box.width}px`;
+      overlay.style.height = `${box.height}px`;
+      overlay.style.opacity = meetsThreshold ? '1' : '0.45';
+    };
+
+    const cancelBoxZoom = (releaseActivePointer = false) => {
+      if (!boxZoomActive) return;
+      const pid = boxZoomPointerId;
+      boxZoomActive = false;
+      boxZoomPointerId = null;
+      boxZoomRect = null;
+      hideBoxOverlay();
+      if (releaseActivePointer && pid !== null) {
+        activePointers.delete(pid);
+        try {
+          canvas.releasePointerCapture(pid);
+        } catch {
+          /* ignore */
+        }
+      }
+      syncCursor();
+    };
 
     const getPointersMetrics = () => {
       if (activePointers.size === 0) return null;
@@ -64,9 +125,46 @@ export const ApeironViewport: React.FC = () => {
         lastCentroid = { x: metrics.cx, y: metrics.cy };
         lastDistance = metrics.distance;
       }
-      if (e.pointerType === 'mouse' && (e.button === 1 || e.shiftKey || e.altKey || e.ctrlKey)) {
-        isMiddleMouseDragging = true;
+
+      // Touching a second finger during box-zoom cancels the box immediately
+      // and hands off cleanly to 2-finger pinch-zoom.
+      if (boxZoomActive && activePointers.size >= 2) {
+        cancelBoxZoom(false);
+        viewportStore.getState().setInteractionState('INTERACT_SAFE');
+        canvas.setPointerCapture(e.pointerId);
+        return;
       }
+
+      if (activePointers.size === 1) {
+        const isSliceRotate =
+          e.pointerType === 'mouse' && (e.button === 1 || e.altKey || e.ctrlKey);
+        const isShiftBoxZoom =
+          e.pointerType === 'mouse' && e.button === 0 && e.shiftKey && !e.altKey && !e.ctrlKey;
+        const isToolBoxZoom =
+          viewportStore.getState().interactionTool === 'box-zoom' &&
+          (e.pointerType !== 'mouse' || (e.button === 0 && !e.altKey && !e.ctrlKey));
+
+        if (!isSliceRotate && (isShiftBoxZoom || isToolBoxZoom)) {
+          const rect = canvas.getBoundingClientRect();
+          boxZoomActive = true;
+          boxZoomPointerId = e.pointerId;
+          boxZoomPointerType = e.pointerType || 'mouse';
+          boxZoomStartX = e.clientX - rect.left;
+          boxZoomStartY = e.clientY - rect.top;
+          boxZoomCurrentX = boxZoomStartX;
+          boxZoomCurrentY = boxZoomStartY;
+          boxZoomRect = null;
+          // Keep interactionState at STATIC so ADRS does not downscale while aiming.
+          syncCursor();
+          canvas.setPointerCapture(e.pointerId);
+          return;
+        }
+
+        if (isSliceRotate) {
+          isMiddleMouseDragging = true;
+        }
+      }
+
       viewportStore.getState().setInteractionState('INTERACT_SAFE');
       canvas.setPointerCapture(e.pointerId);
     };
@@ -74,6 +172,38 @@ export const ApeironViewport: React.FC = () => {
     const onPointerMove = (e: PointerEvent) => {
       if (!activePointers.has(e.pointerId)) return;
       activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+      if (boxZoomActive) {
+        if (e.pointerId !== boxZoomPointerId) return;
+        const rect = canvas.getBoundingClientRect();
+        boxZoomCurrentX = e.clientX - rect.left;
+        boxZoomCurrentY = e.clientY - rect.top;
+        const box = computeAspectLockedBox(
+          boxZoomStartX,
+          boxZoomStartY,
+          boxZoomCurrentX,
+          boxZoomCurrentY,
+          rect.width,
+          rect.height,
+        );
+        boxZoomRect = box;
+        const minPx = getBoxZoomMinPx(boxZoomPointerType);
+        const meetsThreshold = meetsBoxZoomThreshold(
+          boxZoomStartX,
+          boxZoomStartY,
+          boxZoomCurrentX,
+          boxZoomCurrentY,
+          minPx,
+        );
+        updateBoxOverlay(box, meetsThreshold);
+
+        const metrics = getPointersMetrics();
+        if (metrics) {
+          lastCentroid = { x: metrics.cx, y: metrics.cy };
+          lastDistance = metrics.distance;
+        }
+        return;
+      }
 
       const metrics = getPointersMetrics();
       if (!metrics) return;
@@ -108,7 +238,40 @@ export const ApeironViewport: React.FC = () => {
       lastDistance = metrics.distance;
     };
 
-    const onPointerUp = (e: PointerEvent) => {
+    const finishPointer = (e: PointerEvent, commitBoxZoom: boolean) => {
+      if (boxZoomActive && e.pointerId === boxZoomPointerId) {
+        if (commitBoxZoom) {
+          const minPx = getBoxZoomMinPx(boxZoomPointerType);
+          const meetsThreshold = meetsBoxZoomThreshold(
+            boxZoomStartX,
+            boxZoomStartY,
+            boxZoomCurrentX,
+            boxZoomCurrentY,
+            minPx,
+          );
+          if (meetsThreshold && boxZoomRect && boxZoomRect.width > 0 && boxZoomRect.height > 0) {
+            const rect = canvas.getBoundingClientRect();
+            const { ndcDx, ndcDy, zoomFactor } = boxRectToViewportTransform(
+              boxZoomRect,
+              rect.width,
+              rect.height,
+            );
+            viewportStore.getState().panAndZoom(ndcDx, ndcDy, zoomFactor, 0.0);
+            if (boxZoomPointerType === 'touch') {
+              viewportStore.getState().setInteractionTool('pan');
+            }
+          }
+        }
+        cancelBoxZoom(false);
+        activePointers.delete(e.pointerId);
+        try {
+          canvas.releasePointerCapture(e.pointerId);
+        } catch {
+          /* ignore */
+        }
+        return;
+      }
+
       activePointers.delete(e.pointerId);
       const metrics = getPointersMetrics();
       if (metrics) {
@@ -125,6 +288,16 @@ export const ApeironViewport: React.FC = () => {
         canvas.releasePointerCapture(e.pointerId);
       } catch {
         /* ignore */
+      }
+    };
+
+    const onPointerUp = (e: PointerEvent) => finishPointer(e, true);
+    const onPointerCancel = (e: PointerEvent) => finishPointer(e, false);
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && boxZoomActive) {
+        e.preventDefault();
+        cancelBoxZoom(true);
       }
     };
 
@@ -152,8 +325,9 @@ export const ApeironViewport: React.FC = () => {
     canvas.addEventListener('pointerdown', onPointerDown);
     canvas.addEventListener('pointermove', onPointerMove);
     canvas.addEventListener('pointerup', onPointerUp);
-    canvas.addEventListener('pointercancel', onPointerUp);
+    canvas.addEventListener('pointercancel', onPointerCancel);
     canvas.addEventListener('wheel', onWheel, { passive: false });
+    window.addEventListener('keydown', onKeyDown);
 
     const initialize = async () => {
       try {
@@ -324,7 +498,10 @@ export const ApeironViewport: React.FC = () => {
       },
     );
 
-    const onStoreChange = () => deepZoomOrchestrator.notifyStateChanged();
+    const onStoreChange = () => {
+      syncCursor();
+      deepZoomOrchestrator.notifyStateChanged();
+    };
     const unsubViewport = viewportStore.subscribe(onStoreChange);
     const unsubRender = renderStore.subscribe(onStoreChange);
 
@@ -371,8 +548,9 @@ export const ApeironViewport: React.FC = () => {
       canvas.removeEventListener('pointerdown', onPointerDown);
       canvas.removeEventListener('pointermove', onPointerMove);
       canvas.removeEventListener('pointerup', onPointerUp);
-      canvas.removeEventListener('pointercancel', onPointerUp);
+      canvas.removeEventListener('pointercancel', onPointerCancel);
       canvas.removeEventListener('wheel', onWheel);
+      window.removeEventListener('keydown', onKeyDown);
     };
   }, []);
 
@@ -387,6 +565,46 @@ export const ApeironViewport: React.FC = () => {
           touchAction: 'none',
         }}
       />
+      <div
+        ref={overlayRef}
+        data-testid="box-zoom-overlay"
+        aria-hidden="true"
+        style={{
+          display: 'none',
+          position: 'absolute',
+          pointerEvents: 'none',
+          zIndex: 1000,
+          boxSizing: 'border-box',
+          border: '1.5px solid rgba(129, 140, 248, 0.95)',
+          backgroundColor: 'rgba(79, 70, 229, 0.16)',
+          boxShadow: '0 0 0 1px rgba(0, 0, 0, 0.45), inset 0 0 0 1px rgba(255, 255, 255, 0.25)',
+        }}
+      >
+        <div
+          style={{
+            position: 'absolute',
+            left: '50%',
+            top: '50%',
+            width: '12px',
+            height: '1px',
+            transform: 'translate(-50%, -50%)',
+            backgroundColor: 'rgba(255, 255, 255, 0.85)',
+            boxShadow: '0 0 2px rgba(0, 0, 0, 0.8)',
+          }}
+        />
+        <div
+          style={{
+            position: 'absolute',
+            left: '50%',
+            top: '50%',
+            width: '1px',
+            height: '12px',
+            transform: 'translate(-50%, -50%)',
+            backgroundColor: 'rgba(255, 255, 255, 0.85)',
+            boxShadow: '0 0 2px rgba(0, 0, 0, 0.8)',
+          }}
+        />
+      </div>
     </>
   );
 };

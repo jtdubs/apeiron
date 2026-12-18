@@ -4,6 +4,12 @@ import { ApeironViewport } from '../ApeironViewport';
 import { viewportStore } from '../../stores/viewportStore';
 import { renderStore } from '../../stores/renderStore';
 import type { RenderFrameDescriptor } from '../../../engine/RenderFrameDescriptor';
+import {
+  FLOAT_EXP_ZERO,
+  floatExpFromNumber,
+  floatExpFromPowerOf10,
+  floatExpLog10,
+} from '../../../util/floatExp';
 
 // Mock the WebGPU engine initialization since it crashes in JSDOM (no virtual GPU adapter)
 const { renderFrameMock, initEngineMock } = vi.hoisted(() => {
@@ -66,10 +72,15 @@ describe('ApeironViewport Orchestration', () => {
       deltaZi: 0,
       deltaCr: 0,
       deltaCi: 0,
+      panOffsetX: FLOAT_EXP_ZERO,
+      panOffsetY: FLOAT_EXP_ZERO,
       zoom: 1.5,
+      zoomExp: floatExpFromNumber(1.5),
       sliceAngle: 0,
       exponent: 2.0,
       paletteMaxIter: 150,
+      interactionState: 'STATIC',
+      interactionTool: 'pan',
     });
   });
 
@@ -218,5 +229,284 @@ describe('ApeironViewport Orchestration', () => {
     // blendWeight must be 0.0 again — geometry change resets accumulationCount to 0
     desc = renderFrameMock.mock.calls[0][0];
     expect(desc.command.blendWeight).toBe(0.0);
+  });
+
+  it('commits aspect-locked Shift+drag box-zoom while keeping interactionState STATIC', () => {
+    const { container, getByTestId } = render(<ApeironViewport />);
+    const canvas = container.querySelector('canvas')!;
+    const overlay = getByTestId('box-zoom-overlay');
+
+    canvas.getBoundingClientRect = vi
+      .fn()
+      .mockReturnValue({ left: 0, top: 0, width: 1000, height: 500 });
+
+    expect(overlay.style.display).toBe('none');
+
+    // Drag a box covering the top-right quarter: (500, 0) -> (1000, 250)
+    fireEvent.pointerDown(canvas, {
+      pointerId: 1,
+      pointerType: 'mouse',
+      button: 0,
+      shiftKey: true,
+      clientX: 500,
+      clientY: 0,
+    });
+    expect(viewportStore.getState().interactionState).toBe('STATIC');
+
+    fireEvent.pointerMove(canvas, {
+      pointerId: 1,
+      pointerType: 'mouse',
+      shiftKey: true,
+      clientX: 1000,
+      clientY: 250,
+    });
+
+    // Overlay is updated directly via DOM ref style without React state
+    expect(overlay.style.display).toBe('block');
+    expect(overlay.style.left).toBe('500px');
+    expect(overlay.style.top).toBe('0px');
+    expect(overlay.style.width).toBe('500px');
+    expect(overlay.style.height).toBe('250px');
+    expect(viewportStore.getState().interactionState).toBe('STATIC');
+
+    fireEvent.pointerUp(canvas, { pointerId: 1, pointerType: 'mouse', button: 0 });
+
+    expect(overlay.style.display).toBe('none');
+    const state = viewportStore.getState();
+    // Zoom halved from 1.5 -> 0.75
+    expect(state.zoom).toBeCloseTo(0.75, 6);
+    // Top-right quarter center is ndc (+0.5, +0.5), aspect = 2 -> ndcDx = +1.0, ndcDy = +0.5
+    // Multiplied by oldZoom (1.5): deltaCr = +1.5, deltaCi = +0.75
+    expect(state.deltaCr).toBeCloseTo(1.5, 6);
+    expect(state.deltaCi).toBeCloseTo(0.75, 6);
+    expect(state.interactionTool).toBe('pan');
+  });
+
+  it('keeps Alt+drag for 4D slice rotation rather than box-zoom', () => {
+    const { container, getByTestId } = render(<ApeironViewport />);
+    const canvas = container.querySelector('canvas')!;
+    const overlay = getByTestId('box-zoom-overlay');
+
+    canvas.getBoundingClientRect = vi
+      .fn()
+      .mockReturnValue({ left: 0, top: 0, width: 1000, height: 1000 });
+
+    fireEvent.pointerDown(canvas, {
+      pointerId: 1,
+      pointerType: 'mouse',
+      button: 0,
+      altKey: true,
+      clientX: 100,
+      clientY: 100,
+    });
+    fireEvent.pointerMove(canvas, {
+      pointerId: 1,
+      pointerType: 'mouse',
+      altKey: true,
+      clientX: 250,
+      clientY: 100,
+    });
+
+    expect(overlay.style.display).toBe('none');
+    expect(viewportStore.getState().sliceAngle).toBeGreaterThan(0);
+
+    fireEvent.pointerUp(canvas, { pointerId: 1, pointerType: 'mouse', button: 0 });
+  });
+
+  it('cancels active box-zoom on Escape without modifying viewport state', () => {
+    const { container, getByTestId } = render(<ApeironViewport />);
+    const canvas = container.querySelector('canvas')!;
+    const overlay = getByTestId('box-zoom-overlay');
+
+    canvas.getBoundingClientRect = vi
+      .fn()
+      .mockReturnValue({ left: 0, top: 0, width: 1000, height: 1000 });
+
+    fireEvent.pointerDown(canvas, {
+      pointerId: 1,
+      pointerType: 'mouse',
+      button: 0,
+      shiftKey: true,
+      clientX: 200,
+      clientY: 200,
+    });
+    fireEvent.pointerMove(canvas, {
+      pointerId: 1,
+      pointerType: 'mouse',
+      clientX: 600,
+      clientY: 600,
+    });
+    expect(overlay.style.display).toBe('block');
+
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(overlay.style.display).toBe('none');
+
+    // Subsequent move + release after Escape must not pan or commit zoom
+    fireEvent.pointerMove(canvas, {
+      pointerId: 1,
+      pointerType: 'mouse',
+      clientX: 700,
+      clientY: 700,
+    });
+    fireEvent.pointerUp(canvas, { pointerId: 1, pointerType: 'mouse', button: 0 });
+
+    expect(viewportStore.getState().zoom).toBeCloseTo(1.5, 6);
+    expect(viewportStore.getState().deltaCr).toBe(0);
+    expect(viewportStore.getState().deltaCi).toBe(0);
+  });
+
+  it('ignores drags below the minimum pixel threshold', () => {
+    const { container } = render(<ApeironViewport />);
+    const canvas = container.querySelector('canvas')!;
+    canvas.getBoundingClientRect = vi
+      .fn()
+      .mockReturnValue({ left: 0, top: 0, width: 1000, height: 1000 });
+
+    fireEvent.pointerDown(canvas, {
+      pointerId: 1,
+      pointerType: 'mouse',
+      button: 0,
+      shiftKey: true,
+      clientX: 500,
+      clientY: 500,
+    });
+    fireEvent.pointerMove(canvas, {
+      pointerId: 1,
+      pointerType: 'mouse',
+      clientX: 505,
+      clientY: 503,
+    });
+    fireEvent.pointerUp(canvas, { pointerId: 1, pointerType: 'mouse', button: 0 });
+
+    expect(viewportStore.getState().zoom).toBeCloseTo(1.5, 6);
+    expect(viewportStore.getState().deltaCr).toBe(0);
+  });
+
+  it('handles touch box-zoom one-shot reset, desktop sticky toggle, and 2-finger pinch handoff', () => {
+    const { container, getByTestId } = render(<ApeironViewport />);
+    const canvas = container.querySelector('canvas')!;
+    const overlay = getByTestId('box-zoom-overlay');
+
+    canvas.getBoundingClientRect = vi
+      .fn()
+      .mockReturnValue({ left: 0, top: 0, width: 1000, height: 1000 });
+
+    // Enable toolbar box-zoom tool -> crosshair cursor
+    viewportStore.getState().setInteractionTool('box-zoom');
+    expect(canvas.style.cursor).toBe('crosshair');
+
+    // 1) Desktop mouse drag keeps toolbar tool sticky
+    fireEvent.pointerDown(canvas, {
+      pointerId: 1,
+      pointerType: 'mouse',
+      button: 0,
+      clientX: 250,
+      clientY: 250,
+    });
+    fireEvent.pointerMove(canvas, {
+      pointerId: 1,
+      pointerType: 'mouse',
+      clientX: 750,
+      clientY: 750,
+    });
+    fireEvent.pointerUp(canvas, { pointerId: 1, pointerType: 'mouse', button: 0 });
+    expect(viewportStore.getState().zoom).toBeCloseTo(0.75, 6);
+    expect(viewportStore.getState().interactionTool).toBe('box-zoom');
+
+    // 2) Touch drag with 2nd finger arriving mid-drag cancels box and hands off to pinch-zoom
+    fireEvent.pointerDown(canvas, {
+      pointerId: 10,
+      pointerType: 'touch',
+      clientX: 400,
+      clientY: 500,
+    });
+    fireEvent.pointerMove(canvas, {
+      pointerId: 10,
+      pointerType: 'touch',
+      clientX: 450,
+      clientY: 550,
+    });
+    expect(overlay.style.display).toBe('block');
+
+    // Second finger arrives -> cancels box-zoom immediately
+    fireEvent.pointerDown(canvas, {
+      pointerId: 11,
+      pointerType: 'touch',
+      clientX: 600,
+      clientY: 500,
+    });
+    expect(overlay.style.display).toBe('none');
+    expect(viewportStore.getState().interactionState).toBe('INTERACT_SAFE');
+
+    const zoomBeforePinch = viewportStore.getState().zoom;
+    fireEvent.pointerMove(canvas, {
+      pointerId: 10,
+      pointerType: 'touch',
+      clientX: 300,
+      clientY: 500,
+    });
+    fireEvent.pointerMove(canvas, {
+      pointerId: 11,
+      pointerType: 'touch',
+      clientX: 700,
+      clientY: 500,
+    });
+    expect(viewportStore.getState().zoom).toBeLessThan(zoomBeforePinch);
+
+    fireEvent.pointerUp(canvas, { pointerId: 10, pointerType: 'touch' });
+    fireEvent.pointerUp(canvas, { pointerId: 11, pointerType: 'touch' });
+    expect(viewportStore.getState().interactionTool).toBe('box-zoom');
+
+    // 3) Completed single-finger touch box-zoom auto-resets interactionTool to 'pan'
+    const zoomBeforeTouchBox = viewportStore.getState().zoom;
+    fireEvent.pointerDown(canvas, {
+      pointerId: 20,
+      pointerType: 'touch',
+      clientX: 250,
+      clientY: 250,
+    });
+    fireEvent.pointerMove(canvas, {
+      pointerId: 20,
+      pointerType: 'touch',
+      clientX: 750,
+      clientY: 750,
+    });
+    fireEvent.pointerUp(canvas, { pointerId: 20, pointerType: 'touch' });
+
+    expect(viewportStore.getState().zoom).toBeCloseTo(zoomBeforeTouchBox * 0.5, 6);
+    expect(viewportStore.getState().interactionTool).toBe('pan');
+    expect(canvas.style.cursor).toBe('');
+  });
+
+  it('preserves FloatExp deep-zoom precision at 1e-400 during box-zoom', () => {
+    viewportStore.setState({
+      zoom: 0,
+      zoomExp: floatExpFromPowerOf10(-400),
+    });
+
+    const { container } = render(<ApeironViewport />);
+    const canvas = container.querySelector('canvas')!;
+    canvas.getBoundingClientRect = vi
+      .fn()
+      .mockReturnValue({ left: 0, top: 0, width: 1000, height: 1000 });
+
+    fireEvent.pointerDown(canvas, {
+      pointerId: 1,
+      pointerType: 'mouse',
+      button: 0,
+      shiftKey: true,
+      clientX: 450,
+      clientY: 450,
+    });
+    fireEvent.pointerMove(canvas, {
+      pointerId: 1,
+      pointerType: 'mouse',
+      clientX: 550,
+      clientY: 550,
+    });
+    fireEvent.pointerUp(canvas, { pointerId: 1, pointerType: 'mouse', button: 0 });
+
+    // 100px box on 1000px viewport -> 0.1x zoom -> 1e-401
+    expect(floatExpLog10(viewportStore.getState().zoomExp)).toBeCloseTo(-401, 4);
   });
 });

@@ -585,6 +585,7 @@ export const ApeironHUD: React.FC = () => {
   const shareTimerRef = useRef<number | null>(null);
 
   const zoomExp = useStore(viewportStore, (s) => s.zoomExp);
+  const interactionTool = useStore(viewportStore, (s) => s.interactionTool);
   const deepLocked = isDeepZoomLocked(zoomExp);
 
   useEffect(() => {
@@ -593,6 +594,22 @@ export const ApeironHUD: React.FC = () => {
         e.preventDefault();
         const state = viewportStore.getState();
         state.setIsTelemetryOpen(!state.isTelemetryOpen);
+        return;
+      }
+      if ((e.key === 'b' || e.key === 'B') && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        const target = e.target as HTMLElement | null;
+        const tag = target?.tagName;
+        if (
+          tag === 'INPUT' ||
+          tag === 'TEXTAREA' ||
+          tag === 'SELECT' ||
+          target?.isContentEditable
+        ) {
+          return;
+        }
+        e.preventDefault();
+        const state = viewportStore.getState();
+        state.setInteractionTool(state.interactionTool === 'box-zoom' ? 'pan' : 'box-zoom');
       }
     };
     window.addEventListener('keydown', handleKeyDown);
@@ -641,6 +658,36 @@ export const ApeironHUD: React.FC = () => {
 
         <div className="hud-actions">
           <HUDMathTierBadge />
+          <button
+            type="button"
+            onClick={() => {
+              const state = viewportStore.getState();
+              state.setInteractionTool(state.interactionTool === 'box-zoom' ? 'pan' : 'box-zoom');
+            }}
+            className={`hud-icon-btn ${interactionTool === 'box-zoom' ? 'is-active' : ''}`}
+            aria-label="Box-Zoom Tool (B)"
+            aria-pressed={interactionTool === 'box-zoom'}
+            title={
+              interactionTool === 'box-zoom'
+                ? 'Box-Zoom Active (B to exit, Shift+Drag anytime)'
+                : 'Box-Zoom Tool (B, or Shift+Drag)'
+            }
+            data-testid="hud-box-zoom-btn"
+          >
+            <svg
+              width="16"
+              height="16"
+              viewBox="0 0 16 16"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.5"
+              aria-hidden="true"
+            >
+              <rect x="2" y="2" width="12" height="12" rx="1.5" strokeDasharray="3 2" />
+              <line x1="8" y1="5" x2="8" y2="11" />
+              <line x1="5" y1="8" x2="11" y2="8" />
+            </svg>
+          </button>
           <button
             type="button"
             onClick={handleCopyShareUrl}

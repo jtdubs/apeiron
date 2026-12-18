@@ -9,7 +9,7 @@ Operational batch plan for **Phase 22** of [docs/roadmap.md](../roadmap.md):
 
 ## Batches
 
-- [ ] **Batch 1: Aspect-Locked Box-Zoom Navigation**
+- [x] **Batch 1: Aspect-Locked Box-Zoom Navigation**
   - **Scope & Primary Files**:
     - Create `src/util/boxZoom.ts` — pure geometry and coordinate-mapping helpers: aspect-locked drag-rectangle calculation (clamped to viewport bounds, minimum drag threshold), and conversion from screen rectangle to `(ndcDx, ndcDy, zoomFactor)` for `viewportStore.panAndZoom(...)`.
     - Create `src/util/__tests__/boxZoom.spec.ts` — unit tests covering aspect-ratio locking across all drag quadrants, clamping, threshold rejection, and exact NDC/scale mapping.
