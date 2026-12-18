@@ -36,7 +36,7 @@ Operational batch plan for expanding Apeiron's curated fractal bookmarks into a 
   - **Verification Tier**: Tier 1: Pure Host
   - **Suggested Worktree Name**: `.worktrees/bookmarks-catalog`
 
-- [ ] **Batch 2: Headless WebGPU Thumbnail Generator & Pre-Rendered Assets**
+- [x] **Batch 2: Headless WebGPU Thumbnail Generator & Pre-Rendered Assets**
   - **Scope & Primary Files**:
     - Create `scripts/generateBookmarkThumbnails.ts` (Deno + WebGPU, mirroring `scripts/renderBookAssets.ts`'s ESLint/TS header):
       - Renders every entry in `DEEP_ZOOM_PRESETS` at `320×200` (16:10) with 4× jittered supersampling through Apeiron's headless WebGPU pipeline (`OffscreenExporter` + `rust-math` WASM `compute_deep_zoom_payload` when `isPerturbationMathMode(effectiveMathMode)`) using `resolveEffectiveMathMode` from `src/engine/mathTier.ts` (SSOT), zeroing `cr/ci/zr/zi` with `panOffsetX/Y = floatExpNeg(refOffsetX/Y)` in perturbation modes, populating all 8 Phase 23 periodicity & trap fields on `DeepZoomOrbitPayload`, capping thumbnail `maxIter` at `Math.min(calculateMaxIter(preset.zoomExp), 4000)`, and encoding PNGs via pure `node:zlib` `deflateSync` into `public/bookmarks/<id>.png`.

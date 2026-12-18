@@ -53,6 +53,7 @@
     "presubmit:tier1": "npm run build:deps && npm run fmt:check:ts && npm run fmt:check:rust && npm run typecheck && npm run lint:ts && npm run lint:rust && npm run lint:licenses && npm run test:math && npm run test:ui",
     "presubmit": "npm run presubmit:tier1 && npm run lint:wgsl && npm run test:engine && npm run test:deep-zoom",
     "render:docs": "deno run --unstable-webgpu --allow-read --allow-env --allow-write --no-check scripts/renderBookAssets.ts",
+    "render:thumbnails": "deno run --unstable-webgpu --allow-read --allow-env --allow-write --no-check scripts/generateBookmarkThumbnails.ts",
     "preview": "vite preview"
   },
   "dependencies": {

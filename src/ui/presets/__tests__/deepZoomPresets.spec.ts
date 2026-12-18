@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { describe, it, expect, beforeEach } from 'vitest';
 import {
   DEEP_ZOOM_PRESETS,
@@ -41,6 +43,24 @@ describe('deepZoomPresets', () => {
       expect(preset.zoomExp.mantissa).toBeLessThan(1.0);
       expect(Number.isInteger(preset.zoomExp.exp)).toBe(true);
       expect(calculateMaxIter(preset.zoomExp)).toBeGreaterThanOrEqual(150);
+    }
+  });
+
+  it('has a valid pre-rendered PNG thumbnail under public/ for every preset', () => {
+    const pngSignature = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    const publicDir = path.resolve(process.cwd(), 'public');
+
+    for (const preset of DEEP_ZOOM_PRESETS) {
+      const fullPath = path.resolve(publicDir, preset.thumbnailPath);
+      expect(fs.existsSync(fullPath), `Missing thumbnail: ${preset.thumbnailPath}`).toBe(true);
+      const bytes = fs.readFileSync(fullPath);
+      expect(bytes.length, `Empty thumbnail: ${preset.thumbnailPath}`).toBeGreaterThan(
+        pngSignature.length,
+      );
+      expect(
+        bytes.subarray(0, pngSignature.length).equals(pngSignature),
+        `Invalid PNG header: ${preset.thumbnailPath}`,
+      ).toBe(true);
     }
   });
 
