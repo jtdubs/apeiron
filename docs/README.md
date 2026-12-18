@@ -29,8 +29,9 @@ Welcome to the Apeiron documentation! This index serves as the entry point for a
 ## Workflow & Development
 
 - [Architecture Decision Records (ADRs)](adr/0001-record-architecture-decisions.md): The mutable historic record of major technological pivots.
-- [Development Guide](process/development.md): Rules for local orchestration, NPM usage as the single source of truth, and system tooling.
+- [Development Guide](process/development.md): Rules for local orchestration (`direnv` + `npm`), presubmit gates, and releases.
 - [Best Practices](process/best-practices.md): Core coding standards regarding cross-boundary data, FSM execution, shader modularization, and headless WGSL unit testing.
-- [Task Management](tasks/template.md): The protocol for tracking, executing, and resolving architectural implementations.
+- [Active Work Plans](plans/README.md): Ephemeral batch execution plans managed via `/plan-work`, `/implement`, `/review`, `/land`, and `/orchestrate`.
+- [Legacy Task Archive](tasks/template.md): Historical task tracking format and archived tickets from Phases 1–20.
 - [Roadmap](roadmap.md): Our strategic, phased sequencing plan.
 - [Test Plan & Diagnostics](process/test-plan.md): The execution model outlining headless "Fuzzy" Correctness data-testing against Rust buffers vs strict "Bit-Perfect" WebGPU regressions.

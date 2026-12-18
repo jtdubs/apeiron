@@ -1,40 +1,34 @@
 # Apeiron Development Guide
 
-## 1. Local Development
+## 1. Local Environment (`flake.nix` + `direnv`)
 
-To start working on Apeiron locally, utilize our unified orchestration scripts.
+Apeiron manages its full toolchain (Node.js, Deno, Rust with `wasm32-unknown-unknown`, `wasm-pack`, `clippy`, `rustfmt`, and `vulkan-loader`) via Nix and `direnv` ([flake.nix](../../flake.nix), [.envrc](../../.envrc)).
 
-- **Installation:** `npm install`
-- **Development Server:** `npm run dev` launches the primary Vite server for the frontend application.
+- **Interactive shell**: Run `direnv allow` once at the repo root.
+- **Non-interactive agent shells**: Run commands via `direnv exec <repo-root> <command>` (passing `<repo-root>` even when working inside `.worktrees/<feature>` so the cached dev shell is reused).
+- **Install dependencies**: `npm ci` (or `npm install` when updating packages).
+- **Development server**: `npm run dev` builds shared dependencies and launches Vite.
 
 ## 2. NPM Orchestration (Singular Orchestrator)
 
-As we build out complex, disjointed architecture layers (Rust `math-core`, Headless WebGPU testing arrays, and the React UI frontend), we explicitly require **NPM to be the single source of truth for orchestration**.
+Because Apeiron spans TypeScript/Vite, Rust/WASM (`rust-math/`), WGSL shaders, and Deno WebGPU tests, **`package.json` is the single source of truth for all project commands**:
 
-We will not rely on disparate bash execution or executing cargo scripts manually in sub-directories.
+- `npm run build:deps` — Compile `schema/MemoryLayout.json`, bundle WGSL shaders, and build `rust-math` WASM.
+- `npm run build` — Build dependencies, typecheck (`tsc -b`), and produce the Vite production bundle.
+- `npm run fmt` — Format TS/CSS with Prettier and Rust with `cargo fmt`.
+- `npm run lint` — Run ESLint, WGSL lint (Deno), and `cargo clippy --all-targets -- -D warnings`.
+- `npm run presubmit:tier1` — Fast host gate (`build:deps`, `fmt:check:rust`, `typecheck`, `lint:ts`, `lint:rust`, `test:math`, `test:ui`). Runs in GitHub Actions CI.
+- `npm run presubmit` — Full local gate (`presubmit:tier1` + `lint:wgsl` + `test:engine` + `test:deep-zoom`).
 
-- All Rust/WASM builds must be abstracted into an `npm run build:deps` or equivalent script via toolchains like `wasm-pack`.
-- All Node/Deno headless tests must be abstracted into `npm run test` or `npm run test:headless`.
-- The `package.json` file is the master index of our operational capability.
+## 3. Automated Enforcement (Presubmit & CI)
 
-_(Detailed architecture-specific development guides (e.g. testing structures, rust commands) are TBD and will be fleshed out as the foundation is established in Phase 1)._
+Apeiron uses Jujutsu (`.jj`) colocated with Git (`.git`) rather than Git-only pre-commit hooks:
 
-## 3. Automated Enforcement (Husky)
-
-To programmatically enforce the architectural boundaries (such as the "Zero React DOM in Hot Paths" rule) without relying entirely on manual agent review, Apeiron relies heavily on **Husky Git hooks**.
-
-- **Pre-Commit Linting:** We port the aggressive ESLint and formatting bounds from the legacy `frac/` project. Commits that violate core boundary rules (e.g. importing `useState` into a WebGPU engine file) will instantly fail the hook.
-- **Workflow:** Agents and developers MUST NOT bypass these hooks (e.g. using `git commit --no-verify`). If Husky rejects a commit, the architectural code—not the hook—must be rewritten.
+- **Local Gate**: Every feature worktree must pass `npm run presubmit` (and independent `/review`) before landing onto `main` via `/land`.
+- **CI Gate**: [.github/workflows/ci.yml](../../.github/workflows/ci.yml) runs `npm run presubmit:tier1` and `npm run build` on every push to `main` and every pull request.
 
 ## 4. Release Protocol
 
-Releases are fully automated via GitHub Actions, but they require a specific Git tagging structure to trigger the Continuous Delivery pipeline.
+Releases are deployed automatically to GitHub Pages via [.github/workflows/release.yml](../../.github/workflows/release.yml) when a `v*` tag is pushed.
 
-To cut a new release:
-
-1. Ensure all tests and hooks are passing and the workspace is clean.
-2. Update the `version` field in `package.json` to the next logical version (e.g., `0.0.5`).
-3. Create a chore commit: `git commit -am "chore: release version 0.0.5"`
-4. Tag the commit exactly matching the version: `git tag v0.0.5`
-5. Push the commit and the tags: `git push && git push --tags`
-6. Monitor the GitHub Actions console to ensure the release artifact builds and deploys correctly.
+Use the `/release` skill (`.agents/skills/release/SKILL.md`) to bump `package.json`, verify `npm run presubmit` and `npm run build` in an isolated worktree, land onto `main`, and (after confirmation) push `main` and the annotated `v<version>` tag.

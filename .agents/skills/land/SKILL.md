@@ -1,0 +1,53 @@
+---
+name: land
+description: >-
+  Land a reviewed feature worktree onto main: verify cleanliness and Tier 3 checklist, rebase onto main,
+  run npm presubmit, advance the main bookmark, prune the worktree, and delete completed work plans.
+  Activate when the user invokes /land, /finalize, or /rebase for an Apeiron feature workspace.
+---
+
+# Land Feature Workflow (`/land`)
+
+Use this workflow after a completed worktree under `.worktrees/` has been reviewed and approved to land onto `main`.
+
+## Core Rules
+
+- **Linear History**: Rebase cleanly onto `main`; never create merge commits.
+- **Always `--no-pager`**: Append `--no-pager` to every `jj` command. Never run raw `git` commands.
+- **Verify Before Advancing**: Never move `main` if there are conflicts, failing checks, or unresolved `/review` P0/P1 blockers. Never push or publish to remotes autonomously.
+- **Tier 3 Browser Checklist**: Tier 3 (interactive canvas/UI/visual) changes may land onto local `main` once Tier 1/2 checks and independent `/review` (`APPROVE`) pass, but MUST include a concrete browser smoke-test checklist in the final report.
+- **Clean Root Workspace**: Leave `<repo-root>` cleanly positioned on `main` (never disturb uncommitted work in `<repo-root>` if another session is active — check `jj status` first).
+
+## Procedure
+
+1. **Identify Worktree**:
+   - Use the user-specified worktree name, or inspect `jj workspace list --no-pager -R <repo-root>`. If ambiguous, ask the user.
+2. **Check Status & Commits**:
+   ```bash
+   jj status --no-pager -R .worktrees/<name>
+   jj log --no-pager -R .worktrees/<name> -r 'main..@'
+   ```
+   - If `@` is an empty untitled commit sitting on top of the actual feature commit, abandon `@` first.
+   - Note any Tier 3 interactive UI/visual files touched so they are included in the final browser smoke-test checklist.
+3. **Rebase onto `main`**:
+   ```bash
+   jj rebase -b <tip-change-id> -d main --no-pager -R <repo-root>
+   ```
+   - If conflicts occur, resolve them cleanly inside `.worktrees/<name>`.
+4. **Verify Presubmit**:
+   - Run `cd .worktrees/<name> && direnv exec <repo-root> npm run presubmit`.
+5. **Completed Plan Cleanup (if applicable)**:
+   - Check if any plan file in `docs/plans/` touched by this worktree now has **100%** of its checkboxes marked `- [x]`.
+   - If so, delete that completed plan file and remove its row from `docs/plans/README.md` (amended into the tip commit or as a tiny `docs: remove completed <name> plan` commit on top).
+6. **Advance `main` & Prune Worktree**:
+   ```bash
+   jj bookmark set main -r <tip-change-id> --no-pager -R <repo-root>
+   jj workspace forget <name> --no-pager -R <repo-root>
+   rm -rf .worktrees/<name>
+   ```
+   - If `<repo-root>` has no active uncommitted edits, advance it onto the new `main`:
+     ```bash
+     jj new main --no-pager -R <repo-root>
+     ```
+7. **Confirm Clean State**:
+   - Run `jj status --no-pager -R <repo-root>` and report the landed commit ID and summary to the user.

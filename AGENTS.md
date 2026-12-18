@@ -1,73 +1,90 @@
-# Apeiron Agent Directives
+# AGENTS.md
 
-You are working on **Apeiron**, a web-based fractal explorer prioritizing high-performance GPU
-mathematics, headless determinism, and deep zoom capabilities.
+Guidance for coding agents and contributors working on **Apeiron**.
 
-## 1. Primary Mandate
+## Project Vision
 
-Before making architectural decisions, modifying the core rendering loop, adding new UI components,
-or altering the execution context, you **MUST** review the master index:
+Apeiron is a web-based fractal explorer prioritizing high-performance WebGPU mathematics, headless determinism, and arbitrary-depth deep-zoom capabilities powered by a Rust/WASM math core and a decoupled React/Vite UI.
 
-- `docs/README.md`: The central hub containing links to all technical requirements, architectural
-  boundaries, core math designs, and product use-cases. **You MUST consult this index and read the
-  relevant deep-dive documents before proceeding.**
-- `docs/best-practices.md`: The primary coding standards guide. It contains strict rules on data boundaries, FSM execution, shader modularization, and headless WGSL unit testing. You must adhere to these practices in all implementations.
+## Essential References
 
-If you are modifying the mathematical algorithms, rendering pathways, or debugging deep-zoom
-glitches, you are explicitly required to review the `docs/math-backend-design.md`, `docs/rendering-engine-design.md`, and
-`docs/test-plan.md` documents.
+Before making architectural decisions, modifying the core rendering loop, adding UI components, or debugging deep-zoom math, consult the relevant canon in `docs/`:
 
-## 2. Technical Boundaries (CRITICAL)
+- **Documentation Map**: [docs/README.md](docs/README.md) — Central index of architecture, engine design, UI, and process docs.
+- **System & Boundaries**: [docs/architecture/system.md](docs/architecture/system.md), [docs/architecture/data-boundaries.md](docs/architecture/data-boundaries.md), [docs/architecture/headless-execution.md](docs/architecture/headless-execution.md).
+- **Engine & Math Design**: [docs/design/engine/core-math.md](docs/design/engine/core-math.md), [docs/design/engine/deep-zoom.md](docs/design/engine/deep-zoom.md), [docs/design/engine/temporal-pipeline.md](docs/design/engine/temporal-pipeline.md), [docs/design/engine/webgpu-passes.md](docs/design/engine/webgpu-passes.md).
+- **Standards & Testing**: [docs/process/best-practices.md](docs/process/best-practices.md), [docs/process/development.md](docs/process/development.md), [docs/process/test-plan.md](docs/process/test-plan.md).
+- **Roadmap**: [docs/roadmap.md](docs/roadmap.md) — Strategic phased plan.
+- **Active Work Plans**: [docs/plans/README.md](docs/plans/README.md) — Ephemeral batch execution plans.
+- **Agent Skills**: `.agents/skills/` — `/audit`, `/plan-work`, `/implement`, `/review`, `/land`, `/orchestrate`, and `/release`.
 
-- **Zero React DOM in Hot Paths**: Completely avoid using React state (`useState` or `useEffect`
-  dependency arrays) to manage per-frame render logic or WebGPU synchronization. Rely strictly on
-  `useRef` and standalone rendering loops like `requestAnimationFrame`. React is for UI control
-  panels only; the core canvas and rendering engine must run independently of the React component
-  lifecycle.
-- **Strict Execution Domains**: Mathematical calculations for fractal structures are **strictly limited to Rust (WASM) and the GPU**. JavaScript/TypeScript must never calculate orbits or perturbation logic. JS is purely the orchestration layer for routing inputs, handling state, and managing WebWorker bounds.
-- **Precision Limits**: Be constantly aware of `f32` precision limits in WebGPU shaders. When
-  zooming beyond `~10^5`, we must pivot to perturbation theory or `f64` emulation.
-- **Data-First Testing**: Any new pipeline feature must be verifiable without rendering a visual pixel. Core math in WebGPU and Rust must be tested by comparing raw output buffers (Compute Shaders or ArrayBuffers) deterministically, rather than relying solely on image perceptual diffing.
-- **Single Source of Truth (SSOT)**: Hardcoded magic numbers for buffer offsets/sizes are strictly forbidden. All layout constants must securely cross from the TS schema into Rust and WGSL automatically.
-- **Shader Modularization**: Monolithic WGSL entry points are disallowed. Extract complex math and looping logic into standalone, testable WGSL `fn` components.
-- **State Machine UI Separation**: Decouple explicit intent (`MathContext`) from imperative logic (`ExecutionCommand`) using headless Finite State Machines. DO NOT put logic inside the UI loop.
+## Architectural Rules (Non-Negotiable)
 
-## 3. Operations
+1. **Zero React DOM in Hot Paths.**
+   - Never use React state (`useState` or `useEffect` dependency arrays) to manage per-frame render logic or WebGPU synchronization.
+   - Rely strictly on `useRef`, standalone `requestAnimationFrame` loops, and Zustand for control-panel state. The canvas and rendering engine must run independently of the React component lifecycle.
+2. **Strict Execution Domains.**
+   - Fractal mathematics (orbits, perturbation, BLA, arbitrary-precision fixed-point) live strictly in **Rust (WASM)** (`rust-math/`) and **WebGPU (WGSL)**.
+   - TypeScript/JavaScript is purely the orchestration layer for inputs, state, WebWorker coordination, and GPU pass dispatch.
+3. **Precision Limits.**
+   - Respect `f32` precision limits in WGSL. Beyond `~10^5` zoom, computations must use perturbation theory (`ComplexExp`, dynamic fixed-point Rust core, inline Zhuoran rebasing, and BLA).
+4. **Single Source of Truth (SSOT) for Cross-Boundary Data.**
+   - Hardcoded magic numbers for buffer offsets, sizes, or strides are forbidden.
+   - All shared buffer layouts are defined in `schema/MemoryLayout.json` and compiled via `npm run build:schema` into generated TS, Rust, and WGSL definitions.
+5. **Shader Modularization.**
+   - Monolithic WGSL `@compute` entry points are disallowed. Extract complex math, rebasing, and BLA stepping into standalone, testable WGSL `fn` modules.
+6. **State Machine UI Separation.**
+   - Decouple declarative intent (`MathContext`) from imperative GPU work (`ExecutionCommand`) via pure, headless Finite State Machines. Never embed pipeline state transitions in UI loops.
+7. **Data-First Testing.**
+   - Every math or GPU pipeline feature must be verifiable without inspecting rendered pixels. Test WGSL and Rust math deterministically via raw output buffers and the 3-layer deep-zoom oracle rather than relying solely on visual diffs.
 
-- **Commits**: Follow Conventional Commits (`feat:`, `fix:`, `docs:`, `build:`). Provide technical
-  specifics, particularly for shader or math adjustments. When making minor corrections to a recent change (like fixing typos or quick renames), you MUST use `git commit --amend --no-edit` rather than creating a new polluting commit.
-- **Integrity**: Verify file states with `git status` / `git diff` before issuing destructive
-  commands or commits.
-- **Documentation**: If architectural paradigms are changed, immediately update the relevant docs.
-- **NPM Orchestration**: `npm` is our singular orchestrator for the entire workspace. All workflows across the frontend, headless Deno/Node tests, and Rust/WASM compilations MUST be safely abstracted behind simple `npm run <script>` commands within the root `package.json`. Node and NPM are natively available via `nvm`.
-- **Agent Environment (CRITICAL)**: Because CLI commands run in a non-interactive shell that bypasses standard dotfiles, you **MUST** prefix all terminal commands that require Node, Deno, or Cargo with `source ~/.agentrc &&`. Example: `source ~/.agentrc && npm run test`.
+## Engineering Boundaries & Style
 
-## 4. Task Lifecycle Protocol
+- **No Backwards-Compatibility Shims (Internal APIs)**:
+  - Never retain deprecated wrappers, re-export bridges, or dead schema fields to avoid updating call sites. When an internal API or layout schema changes, update all callers in lockstep in the same commit.
+- **Critical Analysis & Deliberate Pacing**:
+  - Evaluate designs and proposals rigorously against performance requirements and architectural boundaries; proactively flag flaws or edge cases and propose cleaner alternatives rather than blindly agreeing.
+  - Keep modules cohesive around conceptual domains and organize tests topically — never split files mechanically (`foo_1.ts` / `foo_2.ts`) for arbitrary line-count targets.
+- **Test-Driven Bug Resolution**:
+  - When fixing rendering glitches, precision flaws, or logic bugs, first add an isolated failing test that deterministically reproduces the bug, then fix the application code and verify against that test.
+- **Keep Docs in Sync**:
+  - When an architectural invariant, memory layout, or pipeline contract changes, update the corresponding canon doc in `docs/` in the same commit.
 
-For complex features, adhere to a strict progression: **Proposal -> Design -> Task Definition -> Verification Setup -> Implementation -> Synthesis & Completion**.
+## Toolchain & NPM Orchestration
 
-- **Proposal**: If the goal is not definitively clear, outline a brief proposal for the feature. If the goal is clear, this step can be skipped.
-- **Design Docs**: Refer to existing architectural documents or write/amend a design document in `docs/`. Never implement complex systems without a formalized design.
-- **Task Definition**: Create a new task markdown file in `docs/tasks/` matching `docs/tasks/template.md`. Include clearly defined Objectives, Links to Design Docs, Requirements, and an Implementation Plan.
-- **Verification Setup (TDD)**: Before writing application logic, establish quantifiable tests, headless verification scripts, or visual check hooks. Provide the agent with an objective compiler/tester loop.
-- **Implementation**: Write the core functionality, iterating against the Verification Setup to ensure deterministic success.
-- **Synthesis & Completion**: When implementation is verified, extract any newly discovered architectural constraints or learnings, and update the central `docs/` index or relevant architecture guides. Then:
-  1. Change `status: open` to `status: closed` in `docs/tasks/*.md`.
-  2. Mark `[x]` in `docs/roadmap.md`.
-  3. Move the completed task file to `docs/tasks/completed/`.
-  4. Create a task-scoped `git commit` incorporating all pertinent files.
+- **Nix + `direnv`**: [flake.nix](flake.nix) and [.envrc](.envrc) provide Node, Deno, Rust (with `wasm32-unknown-unknown`, `clippy`, `rustfmt`), `wasm-pack`, and `vulkan-loader`.
+- **Non-Interactive Agent Shells**: Prefix toolchain commands with `direnv exec <repo-root> <command>` (passing `<repo-root>` even when executing inside `.worktrees/<feature>` so the already-allowed cached dev shell is reused).
+- **NPM as Singular Orchestrator**: All build, lint, format, and test workflows are defined in [package.json](package.json). Prefer `npm run <script>` over ad-hoc cargo/deno commands:
+  - `npm run build:deps` — Compile `MemoryLayout.json`, bundle WGSL shaders, and build `rust-math` WASM.
+  - `npm run presubmit:tier1` — Deps, `cargo fmt --check`, `tsc -b`, ESLint, Clippy, Rust tests, and Vitest UI/FSM tests.
+  - `npm run presubmit` — Full local gate (`presubmit:tier1` + WGSL lint + headless WebGPU engine & deep-zoom oracle tests).
+  - `npm run fmt` — Format TS/CSS (Prettier) and Rust (`cargo fmt`).
 
-## 5. Debugging Protocol
+## Jujutsu & Worktree Operations
 
-When resolving rendering glitches, logic flaws, or any application bugs, you MUST adhere to the following Test-Driven Bug Resolution process:
+This repo uses Jujutsu (`.jj`) colocated with Git (`.git`).
 
-1. **Document:** Ensure the bug is clearly documented in a task file within `docs/tasks/`.
-2. **Research:** Analyze the technical design docs and current implementation to determine likely mathematical, architectural, or state-driven causes of the bug.
-3. **Reproduce via Test:** Add a test case that definitively detects and fails due to the bug. **CRITICAL:** Do not modify the application code during this step. The test must be isolated from the system's runtime behavior to ensure it accurately reproduces the flaw in the current implementation.
-4. **Fix and Validate:** Only after a failing test case is committed, attempt to fix the application code. Use the newly created test case to verify that the fix resolves the issue deterministically.
+- **Default Workspace is Read-Only for Feature Code**: Keep `<repo-root>` clean on `main`. All feature work, builds, and tests happen inside a dedicated Jujutsu workspace under `.worktrees/`.
+- **Creating a Worktree**:
+  ```bash
+  mkdir -p .worktrees
+  jj workspace add .worktrees/<feature-name> -r main --no-pager
+  ```
+- **Bootstrapping `node_modules` in a Worktree**: New worktrees do not contain gitignored `node_modules/`. Run `direnv exec <repo-root> npm ci` inside `.worktrees/<feature-name>` before running build or test scripts.
+- **Strict Directory Confinement**: Run all file edits, builds, and test commands strictly inside `.worktrees/<feature-name>`.
+- **Commit Management**:
+  - Never run direct `git` commands (`git commit`, `git checkout`, `git push`).
+  - Always pass `--no-pager` to every `jj` command (`jj status --no-pager`, `jj diff --no-pager`, `jj log --no-pager`).
+  - Use Conventional Commits: `<type>: <summary>` (`feat`, `fix`, `docs`, `chore`, `test`, `refactor`).
+  - Never push or publish to remotes autonomously. Landing onto local `main` via `/land` or `/orchestrate` is allowed once `npm run presubmit` and an independent `/review` (`APPROVE`) pass.
 
-## 6. Behavioral Directives
+## Verification Tiers
 
-- **Deliberate Pacing Over Rushing**: Do not rush into code implementation, especially for complex features. Stop and think. Proceed through the Proposal -> Design -> Task Definition -> Verification Setup -> Implementation -> Synthesis workflow. Avoid digging into architectural holes by ensuring a sound design and test criteria exist before writing code.
-- **Critical Analysis Over Flattery**: Avoid deferential flattery or immediately agreeing with user suggestions. Instead, default to objective, rigorous engineering scrutiny. Evaluate all proposed ideas, architectures, and implementations strictly against performance requirements, established best practices, and the technical boundaries defined in the documentation.
-- **Provide Alternatives**: If a user proposal has flaws, edge cases, or negative performance implications, proactively highlight them and suggest architecturally sound alternatives rather than blindly agreeing to implement it.
+Every change must pass its designated Verification Tier before landing:
+
+- **Tier 1 (Pure Host Logic & Build)**: `rust-math` unit/oracle tests, TS FSM & UI Vitest suites, schema/shader/WASM codegen, `tsc -b`, `cargo fmt --check`, ESLint, and Clippy.
+  - *Criteria*: `npm run presubmit:tier1` (also enforced in GitHub Actions CI).
+- **Tier 2 (Headless WebGPU / Deno)**: WGSL shader validation, headless compute/rasterization pipeline tests, and 3-layer deep-zoom oracle verification against the GPU.
+  - *Criteria*: `npm run presubmit` (Tier 1 + `npm run lint:wgsl` + `npm run test:engine` + `npm run test:deep-zoom`).
+- **Tier 3 (Interactive Browser / Visual)**: Vite dev/preview (`npm run dev` / `npm run preview`) interactive canvas, zoom/pan responsiveness, HUD ergonomics, and visual appearance.
+  - *Criteria*: Tier 1 & 2 checks + independent `/review` (`APPROVE`). Changes may land onto local `main` without blocking on manual browser confirmation, but MUST include a concrete browser smoke-test checklist in the handoff summary.

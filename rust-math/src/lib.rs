@@ -27,8 +27,8 @@ pub fn rebase_anchor(
 ) -> Result<String, JsValue> {
     let zoom_fe = FloatExp::new(0.5, zoom_exp);
     let frac_limbs = frac_limbs_for_zoom(zoom_fe);
-    let anchor = Fixed::from_decimal_str(anchor_str, frac_limbs)
-        .map_err(|e| JsValue::from_str(&e))?;
+    let anchor =
+        Fixed::from_decimal_str(anchor_str, frac_limbs).map_err(|e| JsValue::from_str(&e))?;
     let delta = Fixed::from_f64_exp(delta_m, delta_exp, frac_limbs);
     let sum = anchor.add(&delta);
 

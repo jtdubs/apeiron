@@ -170,10 +170,7 @@ impl Fixed {
         let bits = abs.to_bits();
         let raw_exp = ((bits >> 52) & 0x7FF) as i32;
         let (sig, exp_lsb): (u64, i64) = if raw_exp == 0 {
-            (
-                bits & 0x000F_FFFF_FFFF_FFFF,
-                -1074_i64 + (extra_exp as i64),
-            )
+            (bits & 0x000F_FFFF_FFFF_FFFF, -1074_i64 + (extra_exp as i64))
         } else {
             (
                 (1_u64 << 52) | (bits & 0x000F_FFFF_FFFF_FFFF),
@@ -238,15 +235,14 @@ impl Fixed {
             (false, trimmed)
         };
 
-        let (mant_str, exp10): (&str, i32) =
-            if let Some(pos) = rest.find(['e', 'E']) {
-                let e = rest[pos + 1..]
-                    .parse::<i32>()
-                    .map_err(|_| format!("invalid exponent in '{s}'"))?;
-                (&rest[..pos], e)
-            } else {
-                (rest, 0)
-            };
+        let (mant_str, exp10): (&str, i32) = if let Some(pos) = rest.find(['e', 'E']) {
+            let e = rest[pos + 1..]
+                .parse::<i32>()
+                .map_err(|_| format!("invalid exponent in '{s}'"))?;
+            (&rest[..pos], e)
+        } else {
+            (rest, 0)
+        };
 
         let (int_raw, frac_raw) = if let Some(dot) = mant_str.find('.') {
             (&mant_str[..dot], &mant_str[dot + 1..])

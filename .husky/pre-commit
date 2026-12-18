@@ -1,3 +1,0 @@
-npx tsc -b
-npx lint-staged
-npm run test

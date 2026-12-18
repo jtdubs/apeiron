@@ -148,9 +148,7 @@ pub fn evaluate_pixel_perturbation(
         // Inline Zhuoran rebasing:
         // If |Z_n + dz|^2 < |dz|^2 OR we hit the end of the active reference orbit,
         // rebase onto the critical orbit (index 0, where Z_0 = 0).
-        if (z_norm_sq.lt(dz_norm_sq) && (ref_iter > 0 || !on_critical))
-            || ref_iter + 1 >= ref_len
-        {
+        if (z_norm_sq.lt(dz_norm_sq) && (ref_iter > 0 || !on_critical)) || ref_iter + 1 >= ref_len {
             dz = z_full;
             on_critical = true;
             rebases += 1;
@@ -159,8 +157,13 @@ pub fn evaluate_pixel_perturbation(
             // dz_{next} = dz^2 + dc  (since Z_0 = 0 => 2 * Z_0 * dz = 0).
             dz = dz.sq().add(dc);
             iter += 1;
-            ref_iter =
-                1.min(critical_orbit.unwrap_or(primary_orbit).points.len().saturating_sub(1));
+            ref_iter = 1.min(
+                critical_orbit
+                    .unwrap_or(primary_orbit)
+                    .points
+                    .len()
+                    .saturating_sub(1),
+            );
             continue;
         }
 

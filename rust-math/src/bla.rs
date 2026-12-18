@@ -73,7 +73,7 @@ pub fn build_bla_table(orbit: &[ComplexExp], max_dc: FloatExp, is_julia: bool) -
     let mut current_level: Vec<BuildNode> = Vec::with_capacity(n);
     for (i, &z) in orbit.iter().enumerate() {
         let a = z.scale_2(1); // 2 * Z_i
-        // Never allow BLA to skip from index 0 (critical point / start) or zero Z_i.
+                              // Never allow BLA to skip from index 0 (critical point / start) or zero Z_i.
         let r = if i == 0 || z.is_zero() {
             FloatExp::ZERO
         } else {

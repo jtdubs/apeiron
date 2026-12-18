@@ -19,11 +19,17 @@
     "test:ui": "vitest run",
     "test:update": "UPDATE_SNAPSHOTS=true deno test --unstable-webgpu --allow-read --allow-env --allow-write --reload --no-check tests/engine.deno.ts",
     "lint": "npm run lint:ts && npm run lint:wgsl && npm run lint:rust",
-    "lint:rust": "cd rust-math && cargo clippy -- -D warnings",
+    "lint:rust": "cd rust-math && cargo clippy --all-targets -- -D warnings",
     "lint:ts": "eslint .",
     "lint:wgsl": "deno run --unstable-webgpu --allow-read scripts/lintWgsl.ts",
-    "preview": "vite preview",
-    "prepare": "husky"
+    "typecheck": "tsc -b",
+    "fmt": "npm run fmt:ts && npm run fmt:rust",
+    "fmt:ts": "prettier --write \"src/**/*.{ts,tsx,css}\" \"tests/**/*.ts\"",
+    "fmt:rust": "cd rust-math && cargo fmt",
+    "fmt:check:rust": "cd rust-math && cargo fmt -- --check",
+    "presubmit:tier1": "npm run build:deps && npm run fmt:check:rust && npm run typecheck && npm run lint:ts && npm run lint:rust && npm run test:math && npm run test:ui",
+    "presubmit": "npm run presubmit:tier1 && npm run lint:wgsl && npm run test:engine && npm run test:deep-zoom",
+    "preview": "vite preview"
   },
   "dependencies": {
     "react": "^19.2.4",
@@ -45,9 +51,7 @@
     "eslint-plugin-react-hooks": "^7.0.1",
     "eslint-plugin-react-refresh": "^0.5.2",
     "globals": "^17.4.0",
-    "husky": "^9.1.7",
     "jsdom": "^27.0.1",
-    "lint-staged": "^16.4.0",
     "prettier": "^3.8.2",
     "tsx": "^4.21.0",
     "typescript": "~6.0.2",
@@ -55,20 +59,5 @@
     "vite": "^8.0.4",
     "vitest": "^4.1.4",
     "wesl-link": "^0.7.24"
-  },
-  "lint-staged": {
-    "*.{ts,tsx,js,jsx}": [
-      "eslint --fix",
-      "prettier --write"
-    ],
-    "*.{json,md,css}": [
-      "prettier --write"
-    ],
-    "*.wgsl": [
-      "npm run lint:wgsl"
-    ],
-    "*.rs": [
-      "bash -c 'npm run lint:rust'"
-    ]
   }
 }

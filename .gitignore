@@ -36,5 +36,8 @@ scratch/
 # Nix / direnv
 .direnv/
 
+# Jujutsu worktrees
+.worktrees/
+
 # External git repos
 external/
