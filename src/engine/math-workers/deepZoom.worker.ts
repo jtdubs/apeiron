@@ -5,6 +5,7 @@ import initWasm, {
   rebase_anchor,
 } from './wasm/rust_math.js';
 import type { FloatExp } from '../../util/floatExp';
+import { OrbitLruCache } from './OrbitLruCache';
 
 export interface DeepZoomOrbitRequest {
   type: 'deep-zoom';
@@ -66,6 +67,7 @@ export interface DeepZoomOrbitResponse {
   criticalCyclePeriod: number;
   escapedIter: number;
   escaped: boolean;
+  cacheHit?: boolean;
   error?: string;
 }
 
@@ -82,6 +84,7 @@ export interface FindNucleusResponse {
 export type DeepZoomWorkerResponse = DeepZoomOrbitResponse | FindNucleusResponse;
 
 let wasmInitPromise: Promise<unknown> | null = null;
+const orbitCache = new OrbitLruCache();
 
 function ensureWasmReady(): Promise<unknown> {
   if (!wasmInitPromise) {
@@ -113,6 +116,64 @@ async function handleDeepZoomOrbit(req: DeepZoomOrbitRequest): Promise<void> {
     if (req.panOffsetY.mantissa !== 0) {
       newCi = rebase_anchor(newCi, req.panOffsetY.mantissa, req.panOffsetY.exp, req.zoomExp.exp);
     }
+  }
+
+  const cached = orbitCache.get({
+    anchorCr: newCr,
+    anchorCi: newCi,
+    anchorZr: newZr,
+    anchorZi: newZi,
+    zoomExp: req.zoomExp,
+    maxIter: req.maxIter,
+    isJulia: req.isJulia,
+    aspect: req.aspect,
+  });
+
+  if (cached) {
+    const response: DeepZoomOrbitResponse = {
+      type: 'deep-zoom',
+      requestId: req.requestId,
+      exportOnly: req.exportOnly,
+      newAnchorCr: newCr,
+      newAnchorCi: newCi,
+      newAnchorZr: newZr,
+      newAnchorZi: newZi,
+      appliedPanX: req.panOffsetX,
+      appliedPanY: req.panOffsetY,
+      refOffsetX: cached.refOffsetX,
+      refOffsetY: cached.refOffsetY,
+      primaryOrbit: cached.primaryOrbit,
+      primaryLen: cached.primaryLen,
+      primaryBla: cached.primaryBla,
+      primaryBlaOffsets: cached.primaryBlaOffsets,
+      criticalOrbit: cached.criticalOrbit,
+      criticalLen: cached.criticalLen,
+      criticalBla: cached.criticalBla,
+      criticalBlaOffsets: cached.criticalBlaOffsets,
+      primaryCycleStart: cached.primaryCycleStart,
+      primaryCyclePeriod: cached.primaryCyclePeriod,
+      primaryTrapRSqM: cached.primaryTrapRSqM,
+      primaryTrapRSqExp: cached.primaryTrapRSqExp,
+      primaryTrapDcSqM: cached.primaryTrapDcSqM,
+      primaryTrapDcSqExp: cached.primaryTrapDcSqExp,
+      criticalCycleStart: cached.criticalCycleStart,
+      criticalCyclePeriod: cached.criticalCyclePeriod,
+      escapedIter: cached.escapedIter,
+      escaped: cached.escaped,
+      cacheHit: true,
+    };
+
+    const transferables: Transferable[] = [
+      cached.primaryOrbit.buffer,
+      cached.primaryBla.buffer,
+      cached.primaryBlaOffsets.buffer,
+      cached.criticalOrbit.buffer,
+      cached.criticalBla.buffer,
+      cached.criticalBlaOffsets.buffer,
+    ];
+
+    self.postMessage(response, transferables);
+    return;
   }
 
   const payload = compute_deep_zoom_payload(
@@ -157,6 +218,38 @@ async function handleDeepZoomOrbit(req: DeepZoomOrbitRequest): Promise<void> {
   // Immediately free WASM linear memory to prevent heap leaks during continuous panning.
   payload.free();
 
+  // Store a cloned copy in the LRU cache BEFORE transferring the outgoing buffers.
+  orbitCache.put({
+    anchorCr: newCr,
+    anchorCi: newCi,
+    anchorZr: newZr,
+    anchorZi: newZi,
+    zoomExp: req.zoomExp,
+    maxIter: req.maxIter,
+    isJulia: req.isJulia,
+    aspect: req.aspect,
+    refOffsetX,
+    refOffsetY,
+    primaryOrbit,
+    primaryLen,
+    primaryBla,
+    primaryBlaOffsets,
+    criticalOrbit,
+    criticalLen,
+    criticalBla,
+    criticalBlaOffsets,
+    primaryCycleStart,
+    primaryCyclePeriod,
+    primaryTrapRSqM,
+    primaryTrapRSqExp,
+    primaryTrapDcSqM,
+    primaryTrapDcSqExp,
+    criticalCycleStart,
+    criticalCyclePeriod,
+    escapedIter,
+    escaped,
+  });
+
   const response: DeepZoomOrbitResponse = {
     type: 'deep-zoom',
     requestId: req.requestId,
@@ -187,6 +280,7 @@ async function handleDeepZoomOrbit(req: DeepZoomOrbitRequest): Promise<void> {
     criticalCyclePeriod,
     escapedIter,
     escaped,
+    cacheHit: false,
   };
 
   const transferables: Transferable[] = [

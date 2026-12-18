@@ -610,6 +610,133 @@ describe('DeepZoomOrchestrator (Latest-Only Dispatch)', () => {
 
     errorSpy.mockRestore();
   });
+
+  it('passes through cacheHit metadata on both live and export orbit responses', async () => {
+    const { worker } = createMockWorker();
+    const liveCacheHits: Array<boolean | undefined> = [];
+
+    const orch = new DeepZoomOrchestrator(
+      (res) => liveCacheHits.push(res.cacheHit),
+      () => ({
+        anchorCr: '-0.75',
+        anchorCi: '0.1',
+        anchorZr: '0',
+        anchorZi: '0',
+        panOffsetX: FLOAT_EXP_ZERO,
+        panOffsetY: FLOAT_EXP_ZERO,
+        zoomExp: floatExpFromPowerOf10(-30),
+        maxIter: 2000,
+        isJulia: false,
+        aspect: 1.5,
+      }),
+      undefined,
+      () => worker,
+    );
+
+    // 1) Live orbit cache miss -> cacheHit: false
+    orch.notifyStateChanged();
+    worker.onmessage!({
+      data: {
+        type: 'deep-zoom',
+        requestId: 1,
+        newAnchorCr: '-0.75',
+        newAnchorCi: '0.1',
+        newAnchorZr: '0',
+        newAnchorZi: '0',
+        appliedPanX: FLOAT_EXP_ZERO,
+        appliedPanY: FLOAT_EXP_ZERO,
+        refOffsetX: FLOAT_EXP_ZERO,
+        refOffsetY: FLOAT_EXP_ZERO,
+        primaryOrbit: new Uint32Array(4),
+        primaryLen: 1,
+        primaryBla: new Uint32Array(12),
+        primaryBlaOffsets: new Uint32Array([0]),
+        criticalOrbit: new Uint32Array(0),
+        criticalLen: 0,
+        criticalBla: new Uint32Array(0),
+        criticalBlaOffsets: new Uint32Array(0),
+        escapedIter: 2000,
+        escaped: false,
+        cacheHit: false,
+      },
+    } as MessageEvent);
+
+    // 2) Live orbit cache hit -> cacheHit: true
+    orch.notifyStateChanged();
+    worker.onmessage!({
+      data: {
+        type: 'deep-zoom',
+        requestId: 2,
+        newAnchorCr: '-0.75',
+        newAnchorCi: '0.1',
+        newAnchorZr: '0',
+        newAnchorZi: '0',
+        appliedPanX: FLOAT_EXP_ZERO,
+        appliedPanY: FLOAT_EXP_ZERO,
+        refOffsetX: FLOAT_EXP_ZERO,
+        refOffsetY: FLOAT_EXP_ZERO,
+        primaryOrbit: new Uint32Array(4),
+        primaryLen: 1,
+        primaryBla: new Uint32Array(12),
+        primaryBlaOffsets: new Uint32Array([0]),
+        criticalOrbit: new Uint32Array(0),
+        criticalLen: 0,
+        criticalBla: new Uint32Array(0),
+        criticalBlaOffsets: new Uint32Array(0),
+        escapedIter: 2000,
+        escaped: false,
+        cacheHit: true,
+      },
+    } as MessageEvent);
+
+    expect(liveCacheHits).toEqual([false, true]);
+
+    // 3) Export orbit cache hit -> cacheHit: true
+    const exportPromise = orch.computeExportOrbit({
+      anchorCr: '-0.75',
+      anchorCi: '0.1',
+      anchorZr: '0',
+      anchorZi: '0',
+      panOffsetX: FLOAT_EXP_ZERO,
+      panOffsetY: FLOAT_EXP_ZERO,
+      zoomExp: floatExpFromPowerOf10(-30),
+      maxIter: 2000,
+      isJulia: false,
+      aspect: 1.5,
+    });
+    worker.onmessage!({
+      data: {
+        type: 'deep-zoom',
+        requestId: 3,
+        exportOnly: true,
+        newAnchorCr: '-0.75',
+        newAnchorCi: '0.1',
+        newAnchorZr: '0',
+        newAnchorZi: '0',
+        appliedPanX: FLOAT_EXP_ZERO,
+        appliedPanY: FLOAT_EXP_ZERO,
+        refOffsetX: FLOAT_EXP_ZERO,
+        refOffsetY: FLOAT_EXP_ZERO,
+        primaryOrbit: new Uint32Array(4),
+        primaryLen: 1,
+        primaryBla: new Uint32Array(12),
+        primaryBlaOffsets: new Uint32Array([0]),
+        criticalOrbit: new Uint32Array(0),
+        criticalLen: 0,
+        criticalBla: new Uint32Array(0),
+        criticalBlaOffsets: new Uint32Array(0),
+        escapedIter: 2000,
+        escaped: false,
+        cacheHit: true,
+      },
+    } as MessageEvent);
+
+    const exportRes = await exportPromise;
+    expect(exportRes.cacheHit).toBe(true);
+    expect(liveCacheHits).toEqual([false, true]);
+
+    orch.destroy();
+  });
 });
 
 describe('viewportStore Deep Zoom & UX Locking', () => {

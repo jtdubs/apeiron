@@ -33,9 +33,9 @@ Strategic phased roadmap for **Apeiron**. Active batch execution plans live in [
 
 ## Phase 23: Ultra-Deep Engine Performance (`1e-100` → `1e-1000+`)
 
-- [ ] **Karatsuba Multiplication (`rust-math/src/fixed.rs`)**: Sub-quadratic fixed-point multiplication for fast reference orbit computation at `1e-300`–`1e-1000+`.
-- [ ] **Reference-Orbit Periodicity & Interior Early-Out**: Limit-cycle / periodicity detection in `rust-math` to halt redundant reference iterations inside minibrots and accelerate interior pixels.
-- [ ] **WebWorker Orbit & BLA LRU Cache**: Cache recently computed reference orbits and BLA tables in the worker for instant bookmark jumps, zoom-out, and navigation undo/redo.
+- [x] **Karatsuba Multiplication (`rust-math/src/fixed.rs`)**: Sub-quadratic fixed-point multiplication for fast reference orbit computation at `1e-300`–`1e-1000+`.
+- [x] **Reference-Orbit Periodicity & Interior Early-Out**: Limit-cycle / periodicity detection in `rust-math` to halt redundant reference iterations inside minibrots and accelerate interior pixels.
+- [x] **WebWorker Orbit & BLA LRU Cache**: Cache recently computed reference orbits and BLA tables in the worker for instant bookmark jumps, zoom-out, and navigation undo/redo.
 
 ---
 
