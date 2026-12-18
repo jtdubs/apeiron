@@ -42,9 +42,9 @@ To prevent exponent underflow at $10^{-38}$ (GPU `f32`) and $10^{-308}$ (JS `f64
 
 The previous `bigdecimal` backend (base-10, hardcoded `.with_prec(100)`, per-op heap allocations) is replaced with a **dynamic-precision binary fixed-point** engine:
 
-- **Fixed-Point Format (`Q16.N`):** Because non-escaped Mandelbrot/Julia orbits satisfy $|Z_n| < 16$ (supporting escape radii up to $R = 16$, $R^2 = 256$ for smooth coloring), signed fixed-point binary limbs (`u32` or `u64` slices) with $N = \lceil -\log_2(\text{zoom}) + \text{guard\_bits} \rceil$ scale dynamically to the exact zoom depth.
-- **Zero Inner-Loop Allocations:** Scratch buffers are allocated once per orbit calculation and reused across iterations.
-- **Multiplication:** Schoolbook for modest depths ($< 1000$ bits); Karatsuba for extreme depths ($10^{-1000}+$).
+- **Fixed-Point Format (`Q32.N`):** Because non-escaped Mandelbrot/Julia orbits satisfy $|Z_n| < 16$ (supporting escape radii up to $R = 16$, $R^2 = 256$ for smooth coloring), signed fixed-point binary limbs (`u32` slices of length `total_limbs = frac_limbs + 1`, where `limbs[frac_limbs]` is the 32-bit integer limb) with $N = 32 \cdot \text{frac\_limbs} \ge \lceil -\log_2(\text{zoom}) + 64 \rceil$ scale dynamically to the exact zoom depth.
+- **Zero Inner-Loop Allocations & Scratch Contract:** Callers of `Fixed::mul_into` allocate a reusable `Vec<u32>` once per orbit/search via `Fixed::mul_scratch_len(total_limbs)` (`2 * total_limbs` below the Karatsuba cutoff; `2 * total_limbs + karatsuba_work_len(total_limbs) <= 6 * total_limbs` above it) and reuse it across every iteration with zero heap allocations.
+- **Multiplication:** Schoolbook $O(n^2)$ below `KARATSUBA_THRESHOLD = 24` `u32` limbs (768 bits / ~230 decimal digits); recursive zero-allocation Karatsuba $O(n^{\log_2 3})$ at and above `24` limbs (`1e-300`..`1e-1000+`), partitioning the caller's `scratch` slice across recursion levels and handling odd splits (`lo = n / 2`, `hi = n - lo`) plus `(a_lo + a_hi)` / `(b_lo + b_hi)` carry bits via conditional limb-adds so results are bit-for-bit identical to schoolbook multiplication.
 
 ## 5. Single-Reference Inline Zhuoran Rebasing
 

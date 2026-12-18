@@ -28,6 +28,192 @@ pub fn frac_limbs_for_zoom(zoom: FloatExp) -> usize {
     bits.div_ceil(32).max(2)
 }
 
+/// Limb cutoff (`u32` limbs) above which [`Fixed::mul_into`] switches from schoolbook
+/// multiplication to recursive Karatsuba multiplication.
+///
+/// 24 `u32` limbs = 768 bits (~230 decimal digits), keeping shallow/medium zooms on the
+/// tight schoolbook loop while giving ultra-deep zooms (`1e-300`..`1e-1000+`) sub-quadratic
+/// $O(n^{\log_2 3})$ scaling.
+pub const KARATSUBA_THRESHOLD: usize = 24;
+
+/// Extra `u32` working scratch required by [`mul_karatsuba_into`] beyond the `2 * n` output slice.
+#[inline]
+fn karatsuba_work_len(n: usize) -> usize {
+    if n < KARATSUBA_THRESHOLD {
+        0
+    } else {
+        let hi = n - n / 2;
+        4 * hi + karatsuba_work_len(hi)
+    }
+}
+
+/// Schoolbook unsigned limb multiplication: `out[..2*n] = a[..n] * b[..n]`.
+fn mul_schoolbook_into(a: &[u32], b: &[u32], out: &mut [u32]) {
+    let n = a.len();
+    debug_assert_eq!(b.len(), n);
+    debug_assert_eq!(out.len(), 2 * n);
+
+    out.fill(0);
+    for (i, &ai_u32) in a.iter().enumerate() {
+        let ai = ai_u32 as u64;
+        if ai == 0 {
+            continue;
+        }
+        let mut carry: u64 = 0;
+        for (j, &bj) in b.iter().enumerate() {
+            let idx = i + j;
+            let prod = ai * (bj as u64) + (out[idx] as u64) + carry;
+            out[idx] = prod as u32;
+            carry = prod >> 32;
+        }
+        out[i + n] = (out[i + n] as u64 + carry) as u32;
+    }
+}
+
+/// Add `lo_part` (length `lo`) and `hi_part` (length `hi`, where `hi == lo` or `hi == lo + 1`)
+/// into `sum` (length `hi`), returning the top carry bit (`0` or `1`).
+#[inline]
+fn add_split_halves(lo_part: &[u32], hi_part: &[u32], sum: &mut [u32]) -> u32 {
+    let lo = lo_part.len();
+    let hi = hi_part.len();
+    debug_assert!(hi == lo || hi == lo + 1);
+    debug_assert_eq!(sum.len(), hi);
+
+    let mut carry: u64 = 0;
+    for i in 0..lo {
+        let s = (lo_part[i] as u64) + (hi_part[i] as u64) + carry;
+        sum[i] = s as u32;
+        carry = s >> 32;
+    }
+    if hi > lo {
+        let s = (hi_part[lo] as u64) + carry;
+        sum[lo] = s as u32;
+        carry = s >> 32;
+    }
+    carry as u32
+}
+
+/// Add `rhs` into `acc` (same length), returning carry-out (`0` or `1`).
+#[inline]
+fn add_assign_limbs(acc: &mut [u32], rhs: &[u32]) -> u64 {
+    debug_assert_eq!(acc.len(), rhs.len());
+    let mut carry: u64 = 0;
+    for i in 0..acc.len() {
+        let s = (acc[i] as u64) + (rhs[i] as u64) + carry;
+        acc[i] = s as u32;
+        carry = s >> 32;
+    }
+    carry
+}
+
+/// Subtract `rhs` (`rhs.len() <= acc.len()`) from `acc`, returning borrow-out (`0` or `1`).
+#[inline]
+fn sub_assign_limbs(acc: &mut [u32], rhs: &[u32]) -> u64 {
+    debug_assert!(rhs.len() <= acc.len());
+    let mut borrow: i64 = 0;
+    for i in 0..rhs.len() {
+        let diff = (acc[i] as i64) - (rhs[i] as i64) - borrow;
+        if diff < 0 {
+            acc[i] = (diff + (1_i64 << 32)) as u32;
+            borrow = 1;
+        } else {
+            acc[i] = diff as u32;
+            borrow = 0;
+        }
+    }
+    for limb in &mut acc[rhs.len()..] {
+        if borrow == 0 {
+            break;
+        }
+        let diff = (*limb as i64) - borrow;
+        if diff < 0 {
+            *limb = (diff + (1_i64 << 32)) as u32;
+            borrow = 1;
+        } else {
+            *limb = diff as u32;
+            borrow = 0;
+        }
+    }
+    borrow as u64
+}
+
+/// Recursive zero-allocation Karatsuba unsigned limb multiplication:
+/// `out[..2*n] = a[..n] * b[..n]`.
+///
+/// Handles odd-length splits (`lo = n / 2`, `hi = n - lo`) and the top carry bits of
+/// `(a_lo + a_hi)` / `(b_lo + b_hi)` explicitly via conditional limb-adds rather than
+/// recursing on `hi + 1` limbs, keeping scratch bounds tight and guaranteeing termination.
+fn mul_karatsuba_into(a: &[u32], b: &[u32], out: &mut [u32], work: &mut [u32]) {
+    let n = a.len();
+    debug_assert_eq!(b.len(), n);
+    debug_assert_eq!(out.len(), 2 * n);
+
+    if n < KARATSUBA_THRESHOLD {
+        mul_schoolbook_into(a, b, out);
+        return;
+    }
+
+    let lo = n / 2;
+    let hi = n - lo;
+    debug_assert!(work.len() >= 4 * hi + karatsuba_work_len(hi));
+
+    let (a_lo, a_hi) = a.split_at(lo);
+    let (b_lo, b_hi) = b.split_at(lo);
+
+    // Partition `work` into: s_a (hi), s_b (hi), p (2 * hi), child_work (rest).
+    let (s_a, rest) = work.split_at_mut(hi);
+    let (s_b, rest) = rest.split_at_mut(hi);
+    let (p, child_work) = rest.split_at_mut(2 * hi);
+
+    // 1. z0 = a_lo * b_lo -> out[0 .. 2 * lo]
+    // 2. z2 = a_hi * b_hi -> out[2 * lo .. 2 * n]
+    {
+        let (out_z0, out_z2) = out.split_at_mut(2 * lo);
+        mul_karatsuba_into(a_lo, b_lo, out_z0, child_work);
+        mul_karatsuba_into(a_hi, b_hi, out_z2, child_work);
+    }
+
+    // 3. s_a = a_lo + a_hi (carry ca), s_b = b_lo + b_hi (carry cb)
+    let ca = add_split_halves(a_lo, a_hi, s_a);
+    let cb = add_split_halves(b_lo, b_hi, s_b);
+
+    // 4. P = (s_a + ca * 2^(32*hi)) * (s_b + cb * 2^(32*hi))
+    //      = s_a * s_b + (ca * s_b + cb * s_a) * 2^(32*hi) + (ca * cb) * 2^(64*hi)
+    mul_karatsuba_into(s_a, s_b, p, child_work);
+    let mut p_top: u64 = 0;
+    if ca != 0 {
+        p_top += add_assign_limbs(&mut p[hi..2 * hi], s_b);
+    }
+    if cb != 0 {
+        p_top += add_assign_limbs(&mut p[hi..2 * hi], s_a);
+    }
+    if ca != 0 && cb != 0 {
+        p_top += 1;
+    }
+
+    // 5. z1 = P - z0 - z2 (mathematically guaranteed >= 0)
+    let borrow0 = sub_assign_limbs(p, &out[..2 * lo]);
+    debug_assert!(p_top >= borrow0);
+    p_top -= borrow0;
+
+    let borrow2 = sub_assign_limbs(p, &out[2 * lo..]);
+    debug_assert!(p_top >= borrow2);
+    p_top -= borrow2;
+
+    // 6. out += z1 * 2^(32 * lo)
+    let carry_mid = add_assign_limbs(&mut out[lo..lo + 2 * hi], p);
+    let mut carry = p_top + carry_mid;
+    for limb in &mut out[lo + 2 * hi..] {
+        if carry == 0 {
+            break;
+        }
+        let s = (*limb as u64) + carry;
+        *limb = s as u32;
+        carry = s >> 32;
+    }
+    debug_assert_eq!(carry, 0);
+}
+
 impl Fixed {
     #[inline]
     pub fn zero(frac_limbs: usize) -> Self {
@@ -539,7 +725,14 @@ impl Fixed {
         }
     }
 
-    /// `out = a * b` using reusable `scratch` (`scratch.len() >= 2 * a.limbs.len()`).
+    /// Minimum `u32` scratch slice length required by [`Fixed::mul_into`] for operands
+    /// with `total_limbs = frac_limbs + 1` limbs.
+    #[inline]
+    pub fn mul_scratch_len(total_limbs: usize) -> usize {
+        2 * total_limbs + karatsuba_work_len(total_limbs)
+    }
+
+    /// `out = a * b` using reusable `scratch` (`scratch.len() >= Fixed::mul_scratch_len(a.limbs.len())`).
     /// Zero heap allocations.
     #[inline]
     pub fn mul_into(a: &Self, b: &Self, out: &mut Self, scratch: &mut [u32]) {
@@ -547,27 +740,14 @@ impl Fixed {
         let k = n - 1;
         debug_assert_eq!(b.limbs.len(), n);
         debug_assert_eq!(out.limbs.len(), n);
-        debug_assert!(scratch.len() >= 2 * n);
+        debug_assert!(scratch.len() >= Self::mul_scratch_len(n));
 
-        scratch[..2 * n].fill(0);
-        for i in 0..n {
-            let ai = a.limbs[i] as u64;
-            if ai == 0 {
-                continue;
-            }
-            let mut carry: u64 = 0;
-            for (j, &bj) in b.limbs.iter().enumerate() {
-                let idx = i + j;
-                let prod = ai * (bj as u64) + (scratch[idx] as u64) + carry;
-                scratch[idx] = prod as u32;
-                carry = prod >> 32;
-            }
-            scratch[i + n] = (scratch[i + n] as u64 + carry) as u32;
-        }
+        let (prod, work) = scratch.split_at_mut(2 * n);
+        mul_karatsuba_into(&a.limbs, &b.limbs, prod, work);
 
-        // Copy aligned limbs `[k .. k + n]` and round to nearest using bit 31 of `scratch[k - 1]`.
-        out.limbs.copy_from_slice(&scratch[k..k + n]);
-        if k > 0 && (scratch[k - 1] & 0x8000_0000) != 0 {
+        // Copy aligned limbs `[k .. k + n]` and round to nearest using bit 31 of `prod[k - 1]`.
+        out.limbs.copy_from_slice(&prod[k..k + n]);
+        if k > 0 && (prod[k - 1] & 0x8000_0000) != 0 {
             let mut carry: u64 = 1;
             for limb in &mut out.limbs {
                 let sum = (*limb as u64) + carry;
@@ -595,7 +775,7 @@ impl Fixed {
 
     pub fn mul(&self, rhs: &Self) -> Self {
         let mut out = Self::zero(self.frac_limbs());
-        let mut scratch = vec![0u32; 2 * self.limbs.len()];
+        let mut scratch = vec![0u32; Self::mul_scratch_len(self.limbs.len())];
         Self::mul_into(self, rhs, &mut out, &mut scratch);
         out
     }
@@ -683,5 +863,274 @@ mod tests {
         let (m, exp) = fx.to_f64_exp();
         assert_eq!(m, 0.5);
         assert_eq!(exp, 1);
+    }
+
+    /// Deterministic SplitMix64 PRNG for repeatable differential tests.
+    struct SplitMix64(u64);
+
+    impl SplitMix64 {
+        fn next_u64(&mut self) -> u64 {
+            self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+            let mut z = self.0;
+            z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+            z ^ (z >> 31)
+        }
+
+        fn next_u32(&mut self) -> u32 {
+            (self.next_u64() >> 32) as u32
+        }
+    }
+
+    /// Reference schoolbook `Fixed` multiplication for differential testing against Karatsuba.
+    fn mul_schoolbook_fixed(a: &Fixed, b: &Fixed) -> Fixed {
+        let n = a.limbs.len();
+        let k = n - 1;
+        let mut prod = vec![0u32; 2 * n];
+        mul_schoolbook_into(&a.limbs, &b.limbs, &mut prod);
+
+        let mut out = Fixed::zero(k);
+        out.limbs.copy_from_slice(&prod[k..k + n]);
+        if k > 0 && (prod[k - 1] & 0x8000_0000) != 0 {
+            let mut carry: u64 = 1;
+            for limb in &mut out.limbs {
+                let sum = (*limb as u64) + carry;
+                *limb = sum as u32;
+                carry = sum >> 32;
+                if carry == 0 {
+                    break;
+                }
+            }
+        }
+        out.neg = (a.neg ^ b.neg) && !out.is_zero();
+        out
+    }
+
+    fn assert_karatsuba_matches_schoolbook(a: &Fixed, b: &Fixed, label: &str) {
+        let n = a.limbs.len();
+        assert_eq!(b.limbs.len(), n);
+
+        // 1. Verify raw 2*n-limb unsigned product bit-for-bit using exact scratch length.
+        let mut school_prod = vec![0u32; 2 * n];
+        mul_schoolbook_into(&a.limbs, &b.limbs, &mut school_prod);
+
+        // Fill scratch with poison bytes to ensure no stale-memory reliance.
+        let mut exact_scratch = vec![0xA5A5_A5A5_u32; Fixed::mul_scratch_len(n)];
+        let (kara_prod, kara_work) = exact_scratch.split_at_mut(2 * n);
+        mul_karatsuba_into(&a.limbs, &b.limbs, kara_prod, kara_work);
+        assert_eq!(
+            kara_prod,
+            school_prod.as_slice(),
+            "raw 2*n product mismatch for {label} (n={n})"
+        );
+
+        // 2. Verify rounded Fixed::mul_into output bit-for-bit with poisoned exact-size scratch.
+        let expected = mul_schoolbook_fixed(a, b);
+        let mut actual = Fixed::zero(n - 1);
+        exact_scratch.fill(0x5A5A_5A5A);
+        Fixed::mul_into(a, b, &mut actual, &mut exact_scratch);
+        assert_eq!(
+            actual, expected,
+            "Fixed::mul_into mismatch for {label} (n={n})"
+        );
+    }
+
+    #[test]
+    fn mul_scratch_len_exact_below_and_above_threshold() {
+        for n in 2..KARATSUBA_THRESHOLD {
+            assert_eq!(Fixed::mul_scratch_len(n), 2 * n);
+        }
+        for n in [
+            KARATSUBA_THRESHOLD,
+            KARATSUBA_THRESHOLD + 1,
+            35,
+            64,
+            107,
+            150,
+        ] {
+            let len = Fixed::mul_scratch_len(n);
+            assert!(len > 2 * n, "expected extra work scratch for n={n}");
+            assert!(
+                len <= 6 * n,
+                "scratch len {len} unexpectedly exceeded 6 * n for n={n}"
+            );
+        }
+    }
+
+    #[test]
+    fn karatsuba_matches_schoolbook_across_sizes_and_random_inputs() {
+        let mut rng = SplitMix64(0xDEAD_BEEF_CAFE_BABE);
+        let sizes = [
+            2,
+            8,
+            KARATSUBA_THRESHOLD - 1,
+            KARATSUBA_THRESHOLD,
+            KARATSUBA_THRESHOLD + 1,
+            KARATSUBA_THRESHOLD + 2,
+            31,
+            32,
+            33,
+            35, // ~1e-300
+            47,
+            48,
+            49,
+            64,
+            73,
+            107, // ~1e-1000
+            150,
+        ];
+
+        for &n in &sizes {
+            for trial in 0..12 {
+                let mut a = Fixed::zero(n - 1);
+                let mut b = Fixed::zero(n - 1);
+                for limb in &mut a.limbs {
+                    *limb = rng.next_u32();
+                }
+                for limb in &mut b.limbs {
+                    *limb = rng.next_u32();
+                }
+                // Keep integer limb small on half the trials (typical orbit values) and full u32 on the rest.
+                if trial % 2 == 0 {
+                    a.limbs[n - 1] &= 0xF;
+                    b.limbs[n - 1] &= 0xF;
+                }
+                a.neg = (trial & 1) != 0;
+                b.neg = (trial & 2) != 0;
+                assert_karatsuba_matches_schoolbook(&a, &b, &format!("random trial={trial}"));
+            }
+        }
+    }
+
+    #[test]
+    fn karatsuba_carry_stress_all_max_limbs_and_signs() {
+        let sizes = [
+            KARATSUBA_THRESHOLD - 1,
+            KARATSUBA_THRESHOLD,
+            KARATSUBA_THRESHOLD + 1,
+            35,
+            49,
+            107,
+            150,
+        ];
+
+        for &n in &sizes {
+            for &(neg_a, neg_b) in &[(false, false), (false, true), (true, false), (true, true)] {
+                let mut a = Fixed::zero(n - 1);
+                let mut b = Fixed::zero(n - 1);
+                a.limbs.fill(u32::MAX);
+                b.limbs.fill(u32::MAX);
+                a.neg = neg_a;
+                b.neg = neg_b;
+                assert_karatsuba_matches_schoolbook(
+                    &a,
+                    &b,
+                    &format!("all-max neg=({neg_a},{neg_b})"),
+                );
+
+                // Asymmetric carry stress: all-MAX * (all-MAX with alternating zeros)
+                for (i, limb) in b.limbs.iter_mut().enumerate() {
+                    *limb = if i % 2 == 0 { u32::MAX } else { 0 };
+                }
+                assert_karatsuba_matches_schoolbook(
+                    &a,
+                    &b,
+                    &format!("max-vs-alt neg=({neg_a},{neg_b})"),
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn karatsuba_zero_and_sparse_inputs() {
+        let sizes = [KARATSUBA_THRESHOLD, KARATSUBA_THRESHOLD + 1, 35, 107];
+
+        for &n in &sizes {
+            let zero = Fixed::zero(n - 1);
+            let mut neg_one = Fixed::from_f64(-1.0, n - 1);
+            assert_karatsuba_matches_schoolbook(&zero, &zero, "zero*zero");
+            assert_karatsuba_matches_schoolbook(&zero, &neg_one, "zero*neg");
+            assert_karatsuba_matches_schoolbook(&neg_one, &zero, "neg*zero");
+
+            // Ensure result of multiplying by zero always has neg == false.
+            let prod = neg_one.mul(&zero);
+            assert!(!prod.neg && prod.is_zero());
+
+            // Sparse single-limb probes at boundary indices (LSB, split boundaries, MSB).
+            let lo = n / 2;
+            let probe_indices = [0, 1, lo - 1, lo, lo + 1, n - 2, n - 1];
+            for &ia in &probe_indices {
+                for &ib in &probe_indices {
+                    let mut a = Fixed::zero(n - 1);
+                    let mut b = Fixed::zero(n - 1);
+                    a.limbs[ia] = 0x8000_0001;
+                    b.limbs[ib] = 0xFFFF_FFFF;
+                    a.neg = ia % 2 == 1;
+                    b.neg = ib % 2 == 0;
+                    assert_karatsuba_matches_schoolbook(
+                        &a,
+                        &b,
+                        &format!("sparse ia={ia}, ib={ib}"),
+                    );
+                }
+            }
+            neg_one.neg = false;
+            assert_karatsuba_matches_schoolbook(&neg_one, &neg_one, "one*one");
+        }
+    }
+
+    #[test]
+    fn karatsuba_rounding_bit_boundary_and_full_carry_propagation() {
+        // Construct exact Fixed inputs above KARATSUBA_THRESHOLD that exercise:
+        // 1. prod[k - 1] == 0x7FFF_FFFF (just below round-up threshold)
+        // 2. prod[k - 1] == 0x8000_0000 (exact half -> rounds up)
+        // 3. Full carry propagation across all limbs when rounding up from all-0xFFFF_FFFF.
+        for &n in &[KARATSUBA_THRESHOLD, KARATSUBA_THRESHOLD + 1, 35, 107] {
+            let k = n - 1;
+
+            // Case 1: a = 1.0 (limbs[k] = 1), b has limbs[k-1] = 0x7FFF_FFFF -> prod[k-1] = 0x7FFF_FFFF.
+            // Wait: 1.0 * b shifts b by k limbs, so prod[k..2*k] = b[0..k], prod[0..k] = 0.
+            // To place bits at prod[k-1], multiply by 2^-32 (limbs[k-1] = 1).
+            let mut shift_down_1 = Fixed::zero(k);
+            shift_down_1.limbs[k - 1] = 1; // value = 2^-32
+
+            let mut b_no_round = Fixed::zero(k);
+            b_no_round.limbs[0] = 0x7FFF_FFFF;
+            b_no_round.limbs[1] = 0x1234_5678;
+            assert_karatsuba_matches_schoolbook(&shift_down_1, &b_no_round, "round-bit-0x7fffffff");
+            let res_no_round = shift_down_1.mul(&b_no_round);
+            assert_eq!(res_no_round.limbs[0], 0x1234_5678);
+
+            let mut b_round_up = Fixed::zero(k);
+            b_round_up.limbs[0] = 0x8000_0000;
+            b_round_up.limbs[1] = 0x1234_5678;
+            assert_karatsuba_matches_schoolbook(&shift_down_1, &b_round_up, "round-bit-0x80000000");
+            let res_round_up = shift_down_1.mul(&b_round_up);
+            assert_eq!(res_round_up.limbs[0], 0x1234_5679);
+
+            // Case 3: Carry propagation across all fractional limbs into the integer limb.
+            // b = 0xFFFF_FFFF in limbs[1..k] and 0x8000_0000 in limbs[0]; multiplied by 2^-32,
+            // prod[k-1] = 0x8000_0000, prod[k..2k-1] = all 0xFFFF_FFFF, prod[2k-1] = 0 ->
+            // rounding carry ripples across (k - 1) limbs into out.limbs[k - 1] = 1.
+            let mut b_cascade = Fixed::zero(k);
+            b_cascade.limbs[0] = 0x8000_0000;
+            b_cascade.limbs[1..k].fill(u32::MAX);
+            assert_karatsuba_matches_schoolbook(&shift_down_1, &b_cascade, "round-carry-cascade");
+            let res_cascade = shift_down_1.mul(&b_cascade);
+            for (i, &limb) in res_cascade.limbs[..k - 1].iter().enumerate() {
+                assert_eq!(limb, 0, "expected carry ripple at limb {i}");
+            }
+            assert_eq!(res_cascade.limbs[k - 1], 1);
+
+            // Case 4: Carry propagation across ALL n limbs (including integer limb wrap).
+            // b = all 0xFFFF_FFFF; multiplied by (1 + 2^-32) = limbs[k]=1, limbs[k-1]=1:
+            // prod[k-1] = 0xFFFF_FFFF (bit 31 set), and every limb in prod[k..k+n] is stressed.
+            let mut one_plus_eps = Fixed::zero(k);
+            one_plus_eps.limbs[k] = 1;
+            one_plus_eps.limbs[k - 1] = 1;
+            let mut all_max = Fixed::zero(k);
+            all_max.limbs.fill(u32::MAX);
+            assert_karatsuba_matches_schoolbook(&one_plus_eps, &all_max, "round-carry-all-limbs");
+        }
     }
 }

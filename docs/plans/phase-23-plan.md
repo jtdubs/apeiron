@@ -9,7 +9,7 @@ Operational batch plan for **Phase 23** of [docs/roadmap.md](../roadmap.md):
 
 ## Batches
 
-- [ ] **Batch 1: Sub-Quadratic Karatsuba Multiplication (`rust-math`)**
+- [x] **Batch 1: Sub-Quadratic Karatsuba Multiplication (`rust-math`)**
   - **Scope & Primary Files**:
     - Update `rust-math/src/fixed.rs` — add `Fixed::mul_scratch_len(total_limbs: usize) -> usize` and recursive Karatsuba unsigned limb multiplication (`mul_karatsuba_into`) above a limb cutoff (`KARATSUBA_THRESHOLD`, ~24–32 `u32` limbs / ~768–1024 bits), falling back to the existing schoolbook loop below threshold. Dispatch inside `Fixed::mul_into` with **zero heap allocations** by partitioning the caller-provided `scratch: &mut [u32]` slice across recursive levels. Handle odd-length splits (`lo = n / 2`, `hi = n - lo`) and the top carry bit of `(a_lo + a_hi)` / `(b_lo + b_hi)` explicitly via conditional limb-adds rather than recursing on `hi + 1` limbs.
     - Update scratch-buffer allocations at all `Fixed::mul_into` call sites in lockstep (`rust-math/src/fixed.rs` including `Fixed::mul`, `rust-math/src/orbit.rs`, `rust-math/src/oracle.rs`, `rust-math/src/nucleus.rs`) to use `Fixed::mul_scratch_len(total_limbs)`.

@@ -30,7 +30,7 @@ pub fn evaluate_pixel_oracle(
     let mut diff_xy = Fixed::zero(frac_limbs);
     let mut next_x = Fixed::zero(frac_limbs);
     let mut next_y = Fixed::zero(frac_limbs);
-    let mut scratch = vec![0u32; 2 * total_limbs];
+    let mut scratch = vec![0u32; Fixed::mul_scratch_len(total_limbs)];
 
     for iter in 0..max_iter {
         let x = zx.to_f64_approx();

@@ -361,7 +361,7 @@ impl FixedIterScratch {
             diff_xy: Fixed::zero(frac_limbs),
             next_x: Fixed::zero(frac_limbs),
             next_y: Fixed::zero(frac_limbs),
-            mul_scratch: vec![0u32; 2 * total_limbs],
+            mul_scratch: vec![0u32; Fixed::mul_scratch_len(total_limbs)],
         }
     }
 

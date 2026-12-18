@@ -38,7 +38,7 @@ pub fn compute_reference_orbit(
     let mut diff_xy = Fixed::zero(frac_limbs);
     let mut next_x = Fixed::zero(frac_limbs);
     let mut next_y = Fixed::zero(frac_limbs);
-    let mut scratch = vec![0u32; 2 * total_limbs];
+    let mut scratch = vec![0u32; Fixed::mul_scratch_len(total_limbs)];
 
     let mut points = Vec::with_capacity((max_iter as usize).min(65536));
     let mut escaped = false;
