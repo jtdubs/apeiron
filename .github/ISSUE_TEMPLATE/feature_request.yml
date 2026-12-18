@@ -1,0 +1,28 @@
+name: Feature Request
+description: Suggest a new fractal formula, coloring mode, deep-zoom optimization, or UI improvement.
+title: "feat: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Motivation / Use Case
+      description: What problem does this solve, or what creative/mathematical capability would it unlock?
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed Design
+      description: Describe the desired behavior, mathematical basis, or UI interaction.
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives Considered
+      description: Any alternative approaches, references, or prior art (e.g., papers or other renderers).
+    validations:
+      required: false

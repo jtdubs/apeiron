@@ -2,6 +2,27 @@
   "name": "apeiron",
   "private": true,
   "version": "0.0.9",
+  "description": "Boundless fractal exploration in the browser.",
+  "license": "MIT-0",
+  "homepage": "https://jtdubs.github.io/apeiron/",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/jtdubs/apeiron.git"
+  },
+  "bugs": {
+    "url": "https://github.com/jtdubs/apeiron/issues"
+  },
+  "keywords": [
+    "fractal",
+    "mandelbrot",
+    "julia-set",
+    "webgpu",
+    "wgsl",
+    "rust",
+    "wasm",
+    "deep-zoom",
+    "perturbation-theory"
+  ],
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -18,16 +39,18 @@
     "test:deep-zoom": "deno test --unstable-webgpu --allow-read --allow-env --allow-write --no-check tests/engine/DeepZoomOracle.deno.ts",
     "test:ui": "vitest run",
     "test:update": "UPDATE_SNAPSHOTS=true deno test --unstable-webgpu --allow-read --allow-env --allow-write --reload --no-check tests/engine.deno.ts",
-    "lint": "npm run lint:ts && npm run lint:wgsl && npm run lint:rust",
+    "lint": "npm run lint:ts && npm run lint:wgsl && npm run lint:rust && npm run lint:licenses",
+    "lint:licenses": "node scripts/checkLicenses.js",
     "lint:rust": "cd rust-math && cargo clippy --all-targets -- -D warnings",
     "lint:ts": "eslint .",
     "lint:wgsl": "deno run --unstable-webgpu --allow-read scripts/lintWgsl.ts",
     "typecheck": "tsc -b",
     "fmt": "npm run fmt:ts && npm run fmt:rust",
     "fmt:ts": "prettier --write \"src/**/*.{ts,tsx,css}\" \"tests/**/*.ts\"",
+    "fmt:check:ts": "prettier --check \"src/**/*.{ts,tsx,css}\" \"tests/**/*.ts\"",
     "fmt:rust": "cd rust-math && cargo fmt",
     "fmt:check:rust": "cd rust-math && cargo fmt -- --check",
-    "presubmit:tier1": "npm run build:deps && npm run fmt:check:rust && npm run typecheck && npm run lint:ts && npm run lint:rust && npm run test:math && npm run test:ui",
+    "presubmit:tier1": "npm run build:deps && npm run fmt:check:ts && npm run fmt:check:rust && npm run typecheck && npm run lint:ts && npm run lint:rust && npm run lint:licenses && npm run test:math && npm run test:ui",
     "presubmit": "npm run presubmit:tier1 && npm run lint:wgsl && npm run test:engine && npm run test:deep-zoom",
     "preview": "vite preview"
   },

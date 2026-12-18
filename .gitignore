@@ -38,6 +38,3 @@ scratch/
 
 # Jujutsu worktrees
 .worktrees/
-
-# External git repos
-external/

@@ -1,32 +1,47 @@
-name: Deploy to GitHub Pages
+name: Release & Deploy to GitHub Pages
 
 on:
   workflow_dispatch: {}
   push:
     tags:
-      - 'v*' # Trigger deployment when a version tag is pushed
+      - 'v*.*.*'
 
-# Sets permissions of the GITHUB_TOKEN to allow deployment to GitHub Pages
 permissions:
-  contents: read
+  contents: write
   pages: write
   id-token: write
 
-# Allow only one concurrent deployment, skipping runs queued between the run in-progress and latest queued.
-# However, do NOT cancel in-progress runs as we want to allow these production deployments to complete.
 concurrency:
   group: "pages"
   cancel-in-progress: false
 
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: "1"
+
 jobs:
-  deploy:
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    runs-on: ubuntu-latest
+  build:
+    name: Verify & Build Release Bundle
+    runs-on: ubuntu-24.04
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Verify tag matches package.json and rust-math/Cargo.toml
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          TAG_VERSION="${GITHUB_REF_NAME#v}"
+          PKG_VERSION="$(node -p "require('./package.json').version")"
+          CARGO_VERSION="$(awk -F'"' '/^version = / { print $2; exit }' rust-math/Cargo.toml)"
+          echo "Tag: ${TAG_VERSION}, package.json: ${PKG_VERSION}, rust-math/Cargo.toml: ${CARGO_VERSION}"
+          if [[ "${TAG_VERSION}" != "${PKG_VERSION}" ]]; then
+            echo "::error::Tag version (${TAG_VERSION}) does not match package.json (${PKG_VERSION})"
+            exit 1
+          fi
+          if [[ "${TAG_VERSION}" != "${CARGO_VERSION}" ]]; then
+            echo "::error::Tag version (${TAG_VERSION}) does not match rust-math/Cargo.toml (${CARGO_VERSION})"
+            exit 1
+          fi
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -38,29 +53,102 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
         with:
           targets: wasm32-unknown-unknown
+          components: rustfmt, clippy
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust-math -> target
 
       - name: Install wasm-pack
         uses: jetli/wasm-pack-action@v0.4.0
         with:
           version: 'latest'
 
+      - name: Install cargo-deny
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deny
+
       - name: Install npm dependencies
         run: npm ci
 
-      - name: Build Shared Dependencies
-        run: npm run build:deps
+      - name: Check Rust dependency licenses and sources
+        run: cargo deny --manifest-path rust-math/Cargo.toml check licenses sources
 
-      - name: Build React / Web UI
+      - name: Run Tier 1 presubmit
+        run: npm run presubmit:tier1
+
+      - name: Build production web bundle
         run: npm run build
+
+      - name: Install mdBook (if book is present)
+        if: hashFiles('book/book.toml') != ''
+        uses: taiki-e/install-action@v2
+        with:
+          tool: mdbook
+
+      - name: Build mdBook documentation into dist/docs (if present)
+        if: hashFiles('book/book.toml') != ''
+        run: |
+          mdbook build book
+          rm -rf dist/docs
+          cp -r book/book dist/docs
 
       - name: Setup GitHub Pages
         uses: actions/configure-pages@v4
 
-      - name: Upload artifact
+      - name: Upload GitHub Pages artifact
         uses: actions/upload-pages-artifact@v3
         with:
-          path: './dist' # Vite builds output to 'dist' folder
+          path: './dist'
 
+  deploy:
+    name: Deploy to GitHub Pages
+    needs: build
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-24.04
+    steps:
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4
+
+  release:
+    name: Publish GitHub Release
+    needs: deploy
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Extract release notes from CHANGELOG.md
+        id: notes
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          NOTES_FILE="/tmp/release-notes.md"
+          awk -v ver="${VERSION}" '
+            $0 ~ "^## \\[" ver "\\]" { found=1; next }
+            found && /^## \[/ { exit }
+            found { print }
+          ' CHANGELOG.md > "${NOTES_FILE}"
+
+          if [[ ! -s "${NOTES_FILE}" ]]; then
+            echo "Release ${GITHUB_REF_NAME} — live at https://jtdubs.github.io/apeiron/" > "${NOTES_FILE}"
+          fi
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          PRERELEASE_FLAG=""
+          if [[ "${TAG}" == *-* ]]; then
+            PRERELEASE_FLAG="--prerelease"
+          fi
+          gh release create "${TAG}" \
+            --title "Apeiron ${TAG}" \
+            --notes-file /tmp/release-notes.md \
+            ${PRERELEASE_FLAG}

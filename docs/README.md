@@ -30,7 +30,9 @@ Welcome to the Apeiron documentation! This index serves as the entry point for a
 
 - [Architecture Decision Records (ADRs)](adr/0001-record-architecture-decisions.md): The mutable historic record of major technological pivots.
 - [Development Guide](process/development.md): Rules for local orchestration (`direnv` + `npm`), presubmit gates, and releases.
+- [Releasing Apeiron](releasing.md): Tag-driven SemVer release process, `CHANGELOG.md` policy, and GitHub Pages/Release automation.
 - [Best Practices](process/best-practices.md): Core coding standards regarding cross-boundary data, FSM execution, shader modularization, and headless WGSL unit testing.
+- [Mathematical Reference & Prior Art](reference/README.md): Whitepapers, literature citations, and inspirational open-source deep-zoom engines.
 - [Active Work Plans](plans/README.md): Ephemeral batch execution plans managed via `/plan-work`, `/implement`, `/review`, `/land`, and `/orchestrate`.
 - [Roadmap](roadmap.md): Our strategic, phased sequencing plan.
 - [Test Plan & Diagnostics](process/test-plan.md): The execution model outlining headless "Fuzzy" Correctness data-testing against Rust buffers vs strict "Bit-Perfect" WebGPU regressions.

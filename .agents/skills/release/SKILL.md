@@ -15,14 +15,17 @@ Use this workflow to prepare, verify, tag, and deploy a SemVer release of **Apei
 
 1. **Never Push or Tag Autonomously**: Per [AGENTS.md](../../../AGENTS.md), never push commits or tags to `origin` without explicit user authorization. Always pause at the **Push & Tag Confirmation Gate** (Stage 3) to show the target version, commit summary, and exact push/tag commands unless the user explicitly authorized pushing and tagging in their `/release` request.
 2. **Strict Worktree Isolation**: Perform all release-prep edits and `npm run presubmit` / `npm run build` runs inside `.worktrees/release-v<version>`, never directly in `<repo-root>`. Always pass `--no-pager` to `jj` commands.
-3. **Lockstep Version Manifests**: Every release commit MUST update the version in lockstep across:
+3. **Lockstep Version Manifests & Changelog**: Every release commit MUST update the version in lockstep across:
    - `package.json` (`"version"`)
    - `package-lock.json` (refreshed via `npm install --package-lock-only`)
+   - `rust-math/Cargo.toml` (`version`)
+   - `rust-math/Cargo.lock` (refreshed via `npm run build:deps && (cd rust-math && cargo check --tests)`)
+   - `CHANGELOG.md` (move `## [Unreleased]` items under `## [<version>] - YYYY-MM-DD`, leaving a fresh `## [Unreleased]` header)
 4. **Conventional Release Commit**: Always describe the release commit as:
    ```text
    chore(release): prepare v<version>
    ```
-5. **Post-Push CI & Pages Validation**: Never consider a release complete until GitHub Actions `CI` (`ci.yml`) and `Deploy to GitHub Pages` (`release.yml`) both finish green.
+5. **Post-Push CI, Pages & Release Validation**: Never consider a release complete until GitHub Actions `CI` (`ci.yml`) and `Release & Deploy to GitHub Pages` (`release.yml`) finish green and `gh release view v<version>` shows the expected notes.
 
 ## Versioning Policy & SemVer Recommendation Rules
 
@@ -65,8 +68,8 @@ Present a concise summary:
    jj describe -m "chore(release): prepare v<version>" --no-pager -R .worktrees/release-v<version>
    cd .worktrees/release-v<version> && direnv exec <repo-root> npm ci
    ```
-2. Update `package.json` (`"version": "<version>"`) and refresh `package-lock.json` via `direnv exec <repo-root> npm install --package-lock-only`.
-3. Verify full presubmit and production Vite build inside `.worktrees/release-v<version>`:
+2. Update `package.json` (`"version": "<version>"`), refresh `package-lock.json` via `direnv exec <repo-root> npm install --package-lock-only`, update `rust-math/Cargo.toml` (`version = "<version>"`), and update `CHANGELOG.md` with a dated `## [<version>] - YYYY-MM-DD` section (preserving `## [Unreleased]` at the top).
+3. Verify full presubmit (which also refreshes `rust-math/Cargo.lock`) and production Vite build inside `.worktrees/release-v<version>`:
    ```bash
    direnv exec <repo-root> npm run presubmit && direnv exec <repo-root> npm run build
    ```

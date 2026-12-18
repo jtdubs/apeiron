@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Live App (GitHub Pages)
+    url: https://jtdubs.github.io/apeiron/
+    about: Try the latest release of Apeiron directly in a WebGPU-capable browser
+  - name: Architecture & Engineering Docs
+    url: https://github.com/jtdubs/apeiron/blob/main/docs/README.md
+    about: System architecture, deep-zoom math design, and development guide
+  - name: Roadmap
+    url: https://github.com/jtdubs/apeiron/blob/main/docs/roadmap.md
+    about: Check completed phases and upcoming milestones

@@ -1,7 +1,4 @@
-import type {
-  DeepZoomWorkerRequest,
-  DeepZoomWorkerResponse,
-} from './math-workers/deepZoom.worker';
+import type { DeepZoomWorkerRequest, DeepZoomWorkerResponse } from './math-workers/deepZoom.worker';
 
 export interface WorkerLike {
   postMessage(message: unknown, transfer?: Transferable[]): void;

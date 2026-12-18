@@ -1,0 +1,43 @@
+# cargo-deny configuration for Apeiron (rust-math).
+# Enforces that all workspace and transitive crate dependencies use permissive
+# licenses compatible with Apeiron's MIT-0 license.
+#
+# Run locally (if cargo-deny is installed):
+#   cargo deny --manifest-path rust-math/Cargo.toml check licenses sources
+
+[graph]
+targets = [
+    "wasm32-unknown-unknown",
+    "x86_64-unknown-linux-gnu",
+    "aarch64-unknown-linux-gnu",
+]
+all-features = false
+
+[licenses]
+version = 2
+confidence-threshold = 0.8
+# Permissive licenses compatible with Apeiron's MIT-0 license.
+# Any copyleft (GPL/LGPL/AGPL/MPL/EPL/CDDL) or non-commercial license is
+# denied by default.
+allow = [
+    "MIT-0",
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Zlib",
+    "0BSD",
+    "Unlicense",
+    "Unicode-3.0",
+]
+
+[licenses.private]
+ignore = false
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

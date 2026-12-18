@@ -152,7 +152,8 @@ export class RenderOrchestrator {
     // Gate on didLastFrameDispatch so we never transition to ACCUMULATING if the previous frame
     // skipped compute dispatch (e.g. while an async pipeline was still compiling on initial load).
     const effectiveTargetMet =
-      isTargetMet || (!isInteracting && didLastFrameDispatch && stepLimit >= context.computeMaxIter);
+      isTargetMet ||
+      (!isInteracting && didLastFrameDispatch && stepLimit >= context.computeMaxIter);
 
     // Feed FSM (never stall on worker busy — inline Zhuoran rebasing renders smoothly with panOffset)
     const command = this.scheduler.update(

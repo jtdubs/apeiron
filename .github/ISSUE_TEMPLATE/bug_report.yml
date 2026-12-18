@@ -1,0 +1,54 @@
+name: Bug Report
+description: Report a rendering glitch, deep-zoom precision bug, crash, or UI issue in Apeiron.
+title: "bug: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting an issue! Please include your browser/GPU details and, if possible, a Share URL or coordinates so we can reproduce it deterministically.
+
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Describe the bug, visual glitch, or unexpected behavior clearly.
+    validations:
+      required: true
+
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to reproduce / Share URL
+      description: Paste the Apeiron URL (including `#...` hash) or exact coordinates, zoom level, and settings.
+      placeholder: |
+        1. Open https://jtdubs.github.io/apeiron/#...
+        2. Zoom in to ~1e-30
+        3. Observe ...
+    validations:
+      required: true
+
+  - type: input
+    id: browser
+    attributes:
+      label: Browser & Version
+      placeholder: "e.g., Chrome 131, Edge 131, Firefox Nightly, Safari 18"
+    validations:
+      required: true
+
+  - type: input
+    id: os_gpu
+    attributes:
+      label: OS & GPU
+      placeholder: "e.g., Linux (NVIDIA RTX 4070 Ti), macOS 15 (Apple M3), Windows 11 (AMD RX 7800 XT)"
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Console errors or screenshots
+      description: Paste any DevTools console / WebGPU validation errors or drag-and-drop screenshots.
+      render: text
+    validations:
+      required: false

@@ -1,7 +1,12 @@
 [package]
 name = "rust-math"
-version = "0.2.0"
+version = "0.0.9"
 edition = "2021"
+rust-version = "1.88"
+license = "MIT-0"
+description = "Arbitrary-precision fixed-point and perturbation math core for Apeiron"
+repository = "https://github.com/jtdubs/apeiron"
+publish = false
 
 [lib]
 crate-type = ["cdylib", "rlib"]
