@@ -38,3 +38,6 @@ scratch/
 
 # Jujutsu worktrees
 .worktrees/
+
+# mdBook build output
+book/book/

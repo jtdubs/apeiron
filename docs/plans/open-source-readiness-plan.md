@@ -29,12 +29,12 @@ Operational batch plan to prepare **Apeiron** for public open-source release on 
 
 ## Wave 2 — User-Facing Assets, Book & Public Launch (Blocked on Phase 21)
 
-- [ ] **Batch 4: Headless Asset Renderer & Root `README.md`**
+- [x] **Batch 4: Headless Asset Renderer & Root `README.md`**
   - **Objective**: Extend `TestRenderSession` with `scripts/renderBookAssets.ts` (`npm run render:docs`) to deterministically render hero and tutorial fractal PNG/WebP stills from Phase 21 presets + Histogram Coloring (with multi-frame supersampling), capture HUD/Telemetry screenshots, and author the root `README.md`.
   - **Scope & Primary Files**: `scripts/renderBookAssets.ts`, `assets/`, `README.md`, `package.json`.
   - **Verification Tier**: Tier 2 (headless WebGPU render script + `npm run presubmit`).
 
-- [ ] **Batch 5: `mdBook` Guide & Interactive Tutorial (`book/`)**
+- [x] **Batch 5: `mdBook` Guide & Interactive Tutorial (`book/`)**
   - **Objective**: Author an `mdBook` user guide and 5-part tutorial with live deep links directly into `https://jtdubs.github.io/apeiron/#...`, validate `mdbook build book` in `ci.yml`, and bundle `book/book` into `dist/docs/` in `release.yml` (plus `docs.yml` for `book/**` updates on `main`).
   - **Scope & Primary Files**: `book/book.toml`, `book/src/**`, `book/theme/**`, `.github/workflows/ci.yml`, `.github/workflows/release.yml`, `.github/workflows/docs.yml`, `README.md`.
   - **Verification Tier**: Tier 1 (`mdbook build book` + `npm run presubmit:tier1` + `npm run build`).

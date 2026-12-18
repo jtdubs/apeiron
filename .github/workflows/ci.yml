@@ -46,19 +46,22 @@ jobs:
         with:
           version: 'latest'
 
-      - name: Install cargo-deny
+      - name: Install cargo-deny and mdBook
         uses: taiki-e/install-action@v2
         with:
-          tool: cargo-deny
+          tool: cargo-deny,mdbook
 
       - name: Install npm dependencies
         run: npm ci
 
       - name: Check Rust dependency licenses and sources
-        run: cargo deny --manifest-path rust-math/Cargo.toml check licenses sources
+        run: cargo deny --manifest-path rust-math/Cargo.toml --config rust-math/deny.toml check licenses sources
 
       - name: Run Tier 1 presubmit (deps, fmt, typecheck, lint, licenses, Rust & UI tests)
         run: npm run presubmit:tier1
 
       - name: Build production bundle
         run: npm run build
+
+      - name: Build mdBook user guide
+        run: mdbook build book

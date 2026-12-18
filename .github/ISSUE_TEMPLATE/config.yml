@@ -3,6 +3,9 @@ contact_links:
   - name: Live App (GitHub Pages)
     url: https://jtdubs.github.io/apeiron/
     about: Try the latest release of Apeiron directly in a WebGPU-capable browser
+  - name: User Guide & Troubleshooting
+    url: https://jtdubs.github.io/apeiron/docs/reference/troubleshooting.html
+    about: Interactive tutorial, controls cheat sheet, and WebGPU troubleshooting
   - name: Architecture & Engineering Docs
     url: https://github.com/jtdubs/apeiron/blob/main/docs/README.md
     about: System architecture, deep-zoom math design, and development guide

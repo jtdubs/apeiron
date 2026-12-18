@@ -1,0 +1,23 @@
+/* Subtle polish for Apeiron's mdBook documentation */
+.content main img {
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+  max-width: 100%;
+  height: auto;
+}
+
+.launch-link {
+  display: inline-block;
+  margin: 0.4rem 0 1.2rem;
+  padding: 0.45rem 0.9rem;
+  border-radius: 6px;
+  background: rgba(124, 92, 255, 0.18);
+  border: 1px solid rgba(124, 92, 255, 0.45);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.launch-link:hover {
+  background: rgba(124, 92, 255, 0.3);
+}
