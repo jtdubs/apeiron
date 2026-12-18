@@ -43,7 +43,7 @@ fn continue_mandelbrot_iterations(start_z: vec2<f32>, start_c: vec2<f32>, start_
     let mag_sq = x * x + y * y;
     if (!(mag_sq <= 4.0)) {
       let ret = get_escape_data(iter, x, y, der_x, der_y, 1.0, tia_sum);
-      checkpoint[pixel_idx] = CheckpointState(ret.x, 0.0, ret.y, 0.0, ret.z, ret.w, -1.0, 0.0);
+      checkpoint[pixel_idx] = CheckpointState(ret.x, 0.0, ret.y, 0.0, ret.z, ret.w, -1.0, 0.0, 0, 0, 0u, 0u);
       return ret;
     }
     
@@ -80,7 +80,7 @@ fn continue_mandelbrot_iterations(start_z: vec2<f32>, start_c: vec2<f32>, start_
     let dz = vec2<f32>(x - check_z.x, y - check_z.y);
     if (dot(dz, dz) < 1e-20) {
       let ret = vec4<f32>(max_iterations, 0.0, 0.0, 0.0);
-      checkpoint[pixel_idx] = CheckpointState(ret.x, 0.0, ret.y, 0.0, ret.z, ret.w, -1.0, 0.0);
+      checkpoint[pixel_idx] = CheckpointState(ret.x, 0.0, ret.y, 0.0, ret.z, ret.w, -1.0, 0.0, 0, 0, 0u, 0u);
       return ret;
     }
     
@@ -94,11 +94,11 @@ fn continue_mandelbrot_iterations(start_z: vec2<f32>, start_c: vec2<f32>, start_
   
   if (iter >= max_iterations) {
       let ret = vec4<f32>(max_iterations, 0.0, 0.0, 0.0);
-      checkpoint[pixel_idx] = CheckpointState(ret.x, 0.0, ret.y, 0.0, ret.z, ret.w, -1.0, 0.0);
+      checkpoint[pixel_idx] = CheckpointState(ret.x, 0.0, ret.y, 0.0, ret.z, ret.w, -1.0, 0.0, 0, 0, 0u, 0u);
       return ret;
   }
   
-  checkpoint[pixel_idx] = CheckpointState(x, 0.0, y, 0.0, der_x, der_y, iter, tia_sum);
+  checkpoint[pixel_idx] = CheckpointState(x, 0.0, y, 0.0, der_x, der_y, iter, tia_sum, 0, 0, 0u, 0u);
   completion_flag[0] = 0u;
   return vec4<f32>(-2.0, 0.0, 0.0, 0.0); // Sentinel
 }
@@ -107,7 +107,7 @@ fn calculate_mandelbrot_iterations(start_z: vec2<f32>, start_c: vec2<f32>, max_i
   if (exponent_branch_mode == 1.0 && start_z.x == 0.0 && start_z.y == 0.0) {
     if (is_interior_analytic(start_c.x, start_c.y)) {
       let ret = vec4<f32>(max_iterations, 0.0, 0.0, 0.0);
-      checkpoint[pixel_idx] = CheckpointState(ret.x, 0.0, ret.y, 0.0, ret.z, ret.w, -1.0, 0.0);
+      checkpoint[pixel_idx] = CheckpointState(ret.x, 0.0, ret.y, 0.0, ret.z, ret.w, -1.0, 0.0, 0, 0, 0u, 0u);
       return ret;
     }
   }
@@ -144,7 +144,7 @@ fn continue_mandelbrot_iterations_ds(start_z: DSComplex, start_c: DSComplex, sta
     let mag_sq = z.x * z.x + z.z * z.z;
     if (!(mag_sq <= 4.0)) {
       let ret = get_escape_data(iter, z.x, z.z, der_x, der_y, 1.0, tia_sum);
-      checkpoint[pixel_idx] = CheckpointState(ret.x, 0.0, ret.y, 0.0, ret.z, ret.w, -1.0, 0.0);
+      checkpoint[pixel_idx] = CheckpointState(ret.x, 0.0, ret.y, 0.0, ret.z, ret.w, -1.0, 0.0, 0, 0, 0u, 0u);
       return ret;
     }
     
@@ -174,7 +174,7 @@ fn continue_mandelbrot_iterations_ds(start_z: DSComplex, start_c: DSComplex, sta
     let dz = vec2<f32>(z.x - check_z.x, z.z - check_z.z);
     if (dot(dz, dz) < 1e-20) {
       let ret = vec4<f32>(max_iterations, 0.0, 0.0, 0.0);
-      checkpoint[pixel_idx] = CheckpointState(ret.x, 0.0, ret.y, 0.0, ret.z, ret.w, -1.0, 0.0);
+      checkpoint[pixel_idx] = CheckpointState(ret.x, 0.0, ret.y, 0.0, ret.z, ret.w, -1.0, 0.0, 0, 0, 0u, 0u);
       return ret;
     }
     
@@ -188,11 +188,11 @@ fn continue_mandelbrot_iterations_ds(start_z: DSComplex, start_c: DSComplex, sta
   
   if (iter >= max_iterations) {
       let ret = vec4<f32>(max_iterations, 0.0, 0.0, 0.0);
-      checkpoint[pixel_idx] = CheckpointState(ret.x, 0.0, ret.y, 0.0, ret.z, ret.w, -1.0, 0.0);
+      checkpoint[pixel_idx] = CheckpointState(ret.x, 0.0, ret.y, 0.0, ret.z, ret.w, -1.0, 0.0, 0, 0, 0u, 0u);
       return ret;
   }
   
-  checkpoint[pixel_idx] = CheckpointState(z.x, z.y, z.z, z.w, der_x, der_y, iter, tia_sum);
+  checkpoint[pixel_idx] = CheckpointState(z.x, z.y, z.z, z.w, der_x, der_y, iter, tia_sum, 0, 0, 0u, 0u);
   completion_flag[0] = 0u;
   return vec4<f32>(-2.0, 0.0, 0.0, 0.0);
 }
@@ -201,7 +201,7 @@ fn calculate_mandelbrot_iterations_ds(start_z: DSComplex, start_c: DSComplex, ma
   if (start_z.x == 0.0 && start_z.z == 0.0) {
     if (is_interior_analytic(start_c.x, start_c.z)) {
       let ret = vec4<f32>(max_iterations, 0.0, 0.0, 0.0);
-      checkpoint[pixel_idx] = CheckpointState(ret.x, 0.0, ret.y, 0.0, ret.z, ret.w, -1.0, 0.0);
+      checkpoint[pixel_idx] = CheckpointState(ret.x, 0.0, ret.y, 0.0, ret.z, ret.w, -1.0, 0.0, 0, 0, 0u, 0u);
       return ret;
     }
   }

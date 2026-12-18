@@ -1,8 +1,9 @@
 import React, { useState, useEffect } from 'react';
 import { useStore } from 'zustand';
 import { useShallow } from 'zustand/react/shallow';
-import { viewportStore } from '../stores/viewportStore';
+import { isDeepZoomLocked, viewportStore } from '../stores/viewportStore';
 import type { ViewportState } from '../stores/viewportStore';
+import { floatExpFormat } from '../../util/floatExp';
 import { ScrubbableNumber } from './ScrubbableNumber';
 import { ApeironSettingsPanel } from './ApeironSettingsPanel';
 import './ApeironHUD.css';
@@ -62,6 +63,7 @@ const HUDCoordinates = () => {
       deltaCr: s.deltaCr,
       deltaCi: s.deltaCi,
       zoom: s.zoom,
+      zoomExp: s.zoomExp,
       sliceAngle: s.sliceAngle,
       exponent: s.exponent,
       setAnchorsAndDeltas: s.setAnchorsAndDeltas,
@@ -130,7 +132,7 @@ const HUDCoordinates = () => {
           }}
           step={0.01}
           isLogScale={true}
-          format={(v) => `${v.toExponential(2)}`}
+          format={() => floatExpFormat(state.zoomExp, 2)}
           onInteractionStart={() => viewportStore.getState().setInteractionState('INTERACT_SAFE')}
           onInteractionEnd={() => viewportStore.getState().setInteractionState('STATIC')}
         />
@@ -141,9 +143,12 @@ const HUDCoordinates = () => {
 
 const HUDEquation = () => {
   const exponent = useStore(viewportStore, (s) => s.exponent);
+  const zoomExp = useStore(viewportStore, (s) => s.zoomExp);
   const setAnchorsAndDeltas = useStore(viewportStore, (s) => s.setAnchorsAndDeltas);
+  const deepLocked = isDeepZoomLocked(zoomExp);
 
   const onChange = (val: number) => {
+    if (deepLocked) return;
     const clamped = Math.max(1.0, Math.min(6.0, val));
     const s = viewportStore.getState();
     setAnchorsAndDeltas(
@@ -155,14 +160,18 @@ const HUDEquation = () => {
       s.deltaZi,
       s.deltaCr,
       s.deltaCi,
-      s.zoom,
+      s.zoomExp,
       s.sliceAngle,
       clamped,
     );
   };
 
   return (
-    <div className="hud-equation" style={{ flexDirection: 'column', gap: '8px' }}>
+    <div
+      className="hud-equation"
+      style={{ flexDirection: 'column', gap: '8px' }}
+      title={deepLocked ? 'Deep zoom (< 1e-12) locks z² + c for Mandelbrot & Julia' : undefined}
+    >
       <div style={{ display: 'flex', alignItems: 'center' }}>
         <span>
           z<sub style={{ fontSize: '10px' }}>n+1</sub>
@@ -178,6 +187,8 @@ const HUDEquation = () => {
             fontSize: '12px',
             position: 'relative',
             top: '-0.4em',
+            opacity: deepLocked ? 0.55 : 1.0,
+            pointerEvents: deepLocked ? 'none' : 'auto',
           }}
         >
           <ScrubbableNumber
@@ -197,9 +208,12 @@ const HUDEquation = () => {
 
 const HUDLens = () => {
   const sliceAngle = useStore(viewportStore, (s) => s.sliceAngle);
+  const zoomExp = useStore(viewportStore, (s) => s.zoomExp);
   const setAnchorsAndDeltas = useStore(viewportStore, (s) => s.setAnchorsAndDeltas);
+  const deepLocked = isDeepZoomLocked(zoomExp);
 
   const setSliceAngle = (angle: number) => {
+    if (deepLocked) return;
     const s = viewportStore.getState();
     setAnchorsAndDeltas(
       s.anchorZr,
@@ -210,7 +224,7 @@ const HUDLens = () => {
       s.deltaZi,
       s.deltaCr,
       s.deltaCi,
-      s.zoom,
+      s.zoomExp,
       angle,
       s.exponent,
     );

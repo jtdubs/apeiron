@@ -5,11 +5,17 @@ import type { ApeironEngine } from '../../engine/initEngine';
 
 import mathAccumWgsl from '../../engine/generated/core_compute.bundled.wgsl?raw';
 import resolvePresentWgsl from '../../engine/generated/core_render.bundled.wgsl?raw';
-import { viewportStore } from '../stores/viewportStore';
+import {
+  DEEP_ZOOM_PERTURB_THRESHOLD,
+  isPurePlane,
+  viewportStore,
+} from '../stores/viewportStore';
 import { renderStore } from '../stores/renderStore';
 import { RenderOrchestrator } from '../../engine/RenderOrchestrator';
+import { DeepZoomOrchestrator } from '../../engine/DeepZoomOrchestrator';
 
 import { TelemetryRegistry } from '../../engine/debug/TelemetryRegistry';
+import { floatExpCompare } from '../../util/floatExp';
 
 export const ApeironViewport: React.FC = () => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -79,7 +85,6 @@ export const ApeironViewport: React.FC = () => {
       const dy = metrics.cy - lastCentroid.y;
 
       const rect = canvas.getBoundingClientRect();
-      const { zoom } = viewportStore.getState();
 
       if (activePointers.size === 2) {
         const distDelta = metrics.distance - lastDistance;
@@ -89,17 +94,17 @@ export const ApeironViewport: React.FC = () => {
         const ndcY = -(((metrics.cy - rect.top) / rect.height) * 2.0 - 1.0);
         const aspect = rect.width / rect.height;
 
-        const mathDx = ndcX * zoom * aspect * (1.0 - zoomFactor);
-        const mathDy = ndcY * zoom * (1.0 - zoomFactor);
+        const ndcDx = ndcX * aspect * (1.0 - zoomFactor);
+        const ndcDy = ndcY * (1.0 - zoomFactor);
 
-        viewportStore.getState().updateViewport(mathDx, mathDy, zoomFactor, 0.0);
+        viewportStore.getState().panAndZoom(ndcDx, ndcDy, zoomFactor, 0.0);
       } else if (isMiddleMouseDragging) {
         const sliceAngleDelta = (dx / rect.width) * Math.PI;
-        viewportStore.getState().updateViewport(0, 0, 1.0, sliceAngleDelta);
+        viewportStore.getState().panAndZoom(0, 0, 1.0, sliceAngleDelta);
       } else if (activePointers.size === 1) {
-        const mathDx = -2.0 * (dx / rect.width) * zoom * (rect.width / rect.height);
-        const mathDy = 2.0 * (dy / rect.height) * zoom;
-        viewportStore.getState().updateViewport(mathDx, mathDy, 1.0, 0.0);
+        const ndcDx = -2.0 * (dx / rect.width) * (rect.width / rect.height);
+        const ndcDy = 2.0 * (dy / rect.height);
+        viewportStore.getState().panAndZoom(ndcDx, ndcDy, 1.0, 0.0);
       }
 
       lastCentroid = { x: metrics.cx, y: metrics.cy };
@@ -128,7 +133,6 @@ export const ApeironViewport: React.FC = () => {
 
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
-      const { zoom } = viewportStore.getState();
       const deltaZoom = Math.pow(10, e.deltaY > 0 ? 0.1 : -0.1);
 
       const rect = canvas.getBoundingClientRect();
@@ -136,8 +140,8 @@ export const ApeironViewport: React.FC = () => {
       const ndcY = -(((e.clientY - rect.top) / rect.height) * 2.0 - 1.0);
 
       const aspect = rect.width / rect.height;
-      const mathDx = ndcX * zoom * aspect * (1.0 - deltaZoom);
-      const mathDy = ndcY * zoom * (1.0 - deltaZoom);
+      const ndcDx = ndcX * aspect * (1.0 - deltaZoom);
+      const ndcDy = ndcY * (1.0 - deltaZoom);
 
       viewportStore.getState().setInteractionState('INTERACT_SAFE');
       if (wheelTimeoutId) window.clearTimeout(wheelTimeoutId);
@@ -145,7 +149,7 @@ export const ApeironViewport: React.FC = () => {
         viewportStore.getState().setInteractionState('STATIC');
       }, 150);
 
-      viewportStore.getState().updateViewport(mathDx, mathDy, deltaZoom, 0.0);
+      viewportStore.getState().panAndZoom(ndcDx, ndcDy, deltaZoom, 0.0);
     };
 
     canvas.addEventListener('pointerdown', onPointerDown);
@@ -161,6 +165,9 @@ export const ApeironViewport: React.FC = () => {
         const engine = await initEngine(canvas, compiledMathShader, resolvePresentWgsl);
         if (!isMounted) return;
         engineRef.current = engine;
+
+        // Kick off immediately now that engineRef is ready (handles initial deep-zoom URLs).
+        deepZoomOrchestrator.notifyStateChanged();
 
         // ── Render Orchestration Loop ───────────────────────────────────────
         const orchestrator = new RenderOrchestrator();
@@ -242,6 +249,80 @@ export const ApeironViewport: React.FC = () => {
       }
     };
 
+    let lastOrbitMaxIter = 0;
+    let lastOrbitZoomExp = 0;
+
+    const getLatestDeepOrbitRequest = () => {
+      const s = viewportStore.getState();
+      const r = renderStore.getState();
+      if (s.exponent !== 2.0 || !isPurePlane(s.sliceAngle)) return null;
+      const wantsPerturb =
+        r.renderMode === 'perturbation' ||
+        (r.renderMode === 'auto' && floatExpCompare(s.zoomExp, DEEP_ZOOM_PERTURB_THRESHOLD) < 0);
+      if (!wantsPerturb) return null;
+
+      const hasResidualPan = s.panOffsetX.mantissa !== 0 || s.panOffsetY.mantissa !== 0;
+      const needsMoreIter = s.paletteMaxIter > lastOrbitMaxIter;
+      const zoomShifted = Math.abs(s.zoomExp.exp - lastOrbitZoomExp) >= 4;
+
+      if (
+        !s.hasDeepOrbit ||
+        (s.interactionState === 'STATIC' && (hasResidualPan || needsMoreIter || zoomShifted))
+      ) {
+        lastOrbitMaxIter = s.paletteMaxIter;
+        lastOrbitZoomExp = s.zoomExp.exp;
+        const aspect = cssHeight > 0 ? cssWidth / cssHeight : 1.0;
+        const isJulia = Math.abs(s.sliceAngle - Math.PI / 2) < 1e-4;
+        return {
+          anchorCr: s.anchorCr,
+          anchorCi: s.anchorCi,
+          anchorZr: s.anchorZr,
+          anchorZi: s.anchorZi,
+          panOffsetX: s.panOffsetX,
+          panOffsetY: s.panOffsetY,
+          zoomExp: s.zoomExp,
+          maxIter: s.paletteMaxIter,
+          isJulia,
+          aspect,
+        };
+      }
+      return null;
+    };
+
+    const deepZoomOrchestrator = new DeepZoomOrchestrator(
+      (res) => {
+        if (!isMounted || !engineRef.current) return;
+        engineRef.current.setDeepZoomOrbits(
+          res.primaryOrbit,
+          res.primaryLen,
+          res.criticalOrbit,
+          res.criticalLen,
+          res.primaryBla,
+          res.primaryBlaOffsets,
+          res.criticalBla,
+          res.criticalBlaOffsets,
+        );
+        viewportStore
+          .getState()
+          .applyDeepOrbitAnchor(
+            res.newAnchorCr,
+            res.newAnchorCi,
+            res.newAnchorZr,
+            res.newAnchorZi,
+            res.appliedPanX,
+            res.appliedPanY,
+          );
+      },
+      getLatestDeepOrbitRequest,
+      (busy) => {
+        viewportStore.getState().setIsWorkerBusy(busy);
+      },
+    );
+
+    const onStoreChange = () => deepZoomOrchestrator.notifyStateChanged();
+    const unsubViewport = viewportStore.subscribe(onStoreChange);
+    const unsubRender = renderStore.subscribe(onStoreChange);
+
     initialize();
 
     let resizeTimeoutId: number | null = null;
@@ -278,6 +359,9 @@ export const ApeironViewport: React.FC = () => {
       if (wheelTimeoutId) window.clearTimeout(wheelTimeoutId);
       if (resizeTimeoutId) window.clearTimeout(resizeTimeoutId);
 
+      unsubViewport();
+      unsubRender();
+      deepZoomOrchestrator.destroy();
       resizeObserver.disconnect();
       canvas.removeEventListener('pointerdown', onPointerDown);
       canvas.removeEventListener('pointermove', onPointerMove);

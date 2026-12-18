@@ -7,6 +7,16 @@ export interface ApeironEngine {
   context: GPUCanvasContext | null;
 
   renderFrame: (desc: RenderFrameDescriptor) => void;
+  setDeepZoomOrbits: (
+    primaryOrbit: Uint32Array,
+    primaryLen: number,
+    criticalOrbit?: Uint32Array,
+    criticalLen?: number,
+    primaryBla?: Uint32Array,
+    primaryBlaOffsets?: Uint32Array,
+    criticalBla?: Uint32Array,
+    criticalBlaOffsets?: Uint32Array,
+  ) => void;
   resize: () => void;
   getMathPassMs: () => number;
   isIterationTargetMet: () => boolean;
@@ -73,6 +83,29 @@ export async function initEngine(
     passManager.render(context.getCurrentTexture().createView(), canvas.width, canvas.height, desc);
   };
 
+  const setDeepZoomOrbits = (
+    primaryOrbit: Uint32Array,
+    primaryLen: number,
+    criticalOrbit?: Uint32Array,
+    criticalLen?: number,
+    primaryBla?: Uint32Array,
+    primaryBlaOffsets?: Uint32Array,
+    criticalBla?: Uint32Array,
+    criticalBlaOffsets?: Uint32Array,
+  ) => {
+    if (!passManager) return;
+    passManager.setDeepZoomOrbits(
+      primaryOrbit,
+      primaryLen,
+      criticalOrbit,
+      criticalLen,
+      primaryBla,
+      primaryBlaOffsets,
+      criticalBla,
+      criticalBlaOffsets,
+    );
+  };
+
   const resize = () => {
     if (context && canvas) {
       context.configure({
@@ -100,6 +133,7 @@ export async function initEngine(
     context,
 
     renderFrame,
+    setDeepZoomOrbits,
     resize,
     getMathPassMs,
     isIterationTargetMet,

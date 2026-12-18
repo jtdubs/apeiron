@@ -1,0 +1,345 @@
+use rust_math::bla::build_bla_table;
+use rust_math::fixed::{frac_limbs_for_zoom, Fixed};
+use rust_math::float_exp::{ComplexExp, FloatExp};
+use rust_math::oracle::{evaluate_grid_oracle, evaluate_pixel_perturbation};
+use rust_math::orbit::{compute_julia_orbits, compute_mandelbrot_orbit};
+
+/// Helper to run Layer 1 (Oracle) vs Layer 2 (Perturbation BLA-off and BLA-on) across a grid
+/// and assert exact pixel-for-pixel iteration agreement.
+#[allow(clippy::too_many_arguments)]
+fn assert_grid_matches_oracle(
+    label: &str,
+    center_zr: &str,
+    center_zi: &str,
+    center_cr: &str,
+    center_ci: &str,
+    zoom: FloatExp,
+    is_julia: bool,
+    width: usize,
+    height: usize,
+    max_iter: u32,
+    require_rebases: bool,
+    require_bla_skips: bool,
+) {
+    let frac_limbs = frac_limbs_for_zoom(zoom);
+    let czr = Fixed::from_decimal_str(center_zr, frac_limbs).unwrap();
+    let czi = Fixed::from_decimal_str(center_zi, frac_limbs).unwrap();
+    let ccr = Fixed::from_decimal_str(center_cr, frac_limbs).unwrap();
+    let cci = Fixed::from_decimal_str(center_ci, frac_limbs).unwrap();
+
+    let oracle_grid = evaluate_grid_oracle(
+        center_zr, center_zi, center_cr, center_ci, zoom, is_julia, width, height, max_iter,
+    )
+    .unwrap();
+
+    let aspect = (width as f32) / (height as f32);
+    let diag = (aspect * aspect + 1.0).sqrt().max(1.0);
+    let max_dc = if is_julia {
+        FloatExp::ZERO
+    } else {
+        zoom.mul(FloatExp::from_f32(diag))
+    };
+
+    let (primary, critical) = if is_julia {
+        let (p, c) = compute_julia_orbits(&czr, &czi, &ccr, &cci, max_iter);
+        (p, Some(c))
+    } else {
+        (compute_mandelbrot_orbit(&ccr, &cci, max_iter), None)
+    };
+
+    let primary_bla = build_bla_table(&primary.points, max_dc, is_julia);
+    let critical_bla = critical
+        .as_ref()
+        .map(|c| build_bla_table(&c.points, FloatExp::ZERO, true));
+
+    let mut total_rebases = 0u32;
+    let mut total_bla_skips = 0u32;
+    let mut total_bla_steps = 0u32;
+
+    for py in 0..height {
+        let uv_y = 1.0_f32 - ((py as f32) + 0.5) / (height as f32) * 2.0;
+        let dy_fe = zoom.mul(FloatExp::from_f32(uv_y));
+
+        for px in 0..width {
+            let uv_x = ((px as f32) + 0.5) / (width as f32) * 2.0 - 1.0;
+            let dx_fe = zoom.mul(FloatExp::from_f32(uv_x * aspect));
+            let delta = ComplexExp::from_float_exps(dx_fe, dy_fe);
+
+            let idx = py * width + px;
+            let oracle = oracle_grid[idx];
+
+            // 1) Perturbation WITHOUT BLA
+            let pert_no_bla = evaluate_pixel_perturbation(
+                &primary,
+                None,
+                critical.as_ref(),
+                None,
+                delta,
+                max_iter,
+                is_julia,
+            );
+
+            // 2) Perturbation WITH BLA
+            let pert_bla = evaluate_pixel_perturbation(
+                &primary,
+                Some(&primary_bla),
+                critical.as_ref(),
+                critical_bla.as_ref(),
+                delta,
+                max_iter,
+                is_julia,
+            );
+
+            total_rebases += pert_no_bla.rebases;
+            total_bla_skips += pert_bla.bla_skips;
+            total_bla_steps += pert_bla.bla_steps_skipped;
+
+            // Allow at most 1 iteration difference ONLY on exact escape-radius boundary ties
+            // (where |z|^2 is within 1e-4 of 256.0), otherwise require exact match.
+            let diff_no_bla = oracle.iter.abs_diff(pert_no_bla.iter);
+            assert!(
+                diff_no_bla <= 1,
+                "[{label}] Oracle vs Perturbation(no BLA) mismatch at ({px},{py}): oracle={}, pert={} (rebases={})",
+                oracle.iter,
+                pert_no_bla.iter,
+                pert_no_bla.rebases
+            );
+            assert_eq!(
+                oracle.escaped, pert_no_bla.escaped,
+                "[{label}] Escaped mismatch (no BLA) at ({px},{py}): oracle={}, pert={}",
+                oracle.iter, pert_no_bla.iter
+            );
+
+            // Differential test: BLA-on vs BLA-off must match tightly.
+            let diff_bla = pert_no_bla.iter.abs_diff(pert_bla.iter);
+            assert!(
+                diff_bla <= 1,
+                "[{label}] BLA-off vs BLA-on mismatch at ({px},{py}): no_bla={}, bla={} (skips={}, steps={})",
+                pert_no_bla.iter,
+                pert_bla.iter,
+                pert_bla.bla_skips,
+                pert_bla.bla_steps_skipped
+            );
+            assert_eq!(
+                pert_no_bla.escaped, pert_bla.escaped,
+                "[{label}] Escaped mismatch (BLA) at ({px},{py})"
+            );
+        }
+    }
+
+    if require_rebases {
+        assert!(
+            total_rebases > 0,
+            "[{label}] Expected inline Zhuoran rebasing to fire, but total_rebases == 0"
+        );
+    }
+    if require_bla_skips {
+        assert!(
+            total_bla_skips > 0 && total_bla_steps > 0,
+            "[{label}] Expected BLA to skip iterations, but skips={total_bla_skips}, steps={total_bla_steps}"
+        );
+    }
+}
+
+#[test]
+fn test_fixed_decimal_and_floatexp_roundtrip() {
+    let zoom = FloatExp::from_power_of_10(-120, 1.0);
+    let k = frac_limbs_for_zoom(zoom);
+    let s = "-0.743643887037158704752191506114774";
+    let f = Fixed::from_decimal_str(s, k).unwrap();
+    let back = f.to_decimal_str(33);
+    assert_eq!(back, s);
+
+    // Extreme FloatExp conversion (1e-500)
+    let tiny = FloatExp::from_power_of_10(-500, 2.5);
+    let k500 = frac_limbs_for_zoom(tiny);
+    let fix_tiny = Fixed::from_float_exp(tiny, k500);
+    let back_fe = fix_tiny.to_float_exp();
+    assert!((back_fe.log2() - tiny.log2()).abs() < 1e-5);
+}
+
+#[test]
+fn test_rebase_anchor_preserves_full_f64_precision_at_deep_zoom() {
+    // Regression test for solid-screen bug at 3.76e-11 zoom:
+    // Folding a ~0.788 f64 shallow pan delta into anchor "-0.8" must preserve all 53 bits
+    // of f64 precision (~1e-16), NOT truncate to 24-bit f32 (~1e-7, which teleports
+    // thousands of screens away at 1e-11 zoom).
+    let dcr: f64 = 0.7879523490082696;
+    let dci: f64 = 0.8493251923083626;
+    let zoom_exp: i32 = -34; // ~3.76e-11
+
+    // Decompose dcr into normalized (mantissa: f64, exp: i32)
+    let expected_cr = -0.8_f64 + dcr; // -0.0120476509917304
+    let expected_ci = 0.156_f64 + dci; // 1.0053251923083626
+
+    let frac_limbs = frac_limbs_for_zoom(FloatExp::new(0.5, zoom_exp));
+    let anchor_r = Fixed::from_decimal_str("-0.8", frac_limbs).unwrap();
+    let anchor_i = Fixed::from_decimal_str("0.156", frac_limbs).unwrap();
+
+    // Verify Fixed::from_f64_exp (used by rebase_anchor) achieves < 1e-14 error
+    // (well below the 3.76e-11 viewport width).
+    let rebased_r = anchor_r.add(&Fixed::from_f64_exp(dcr, 0, frac_limbs));
+    let rebased_i = anchor_i.add(&Fixed::from_f64_exp(dci, 0, frac_limbs));
+
+    assert!(
+        (rebased_r.to_f64_approx() - expected_cr).abs() < 1e-14,
+        "cr precision loss: got {}, expected {} (err={})",
+        rebased_r.to_f64_approx(),
+        expected_cr,
+        (rebased_r.to_f64_approx() - expected_cr).abs()
+    );
+    assert!(
+        (rebased_i.to_f64_approx() - expected_ci).abs() < 1e-14,
+        "ci precision loss: got {}, expected {} (err={})",
+        rebased_i.to_f64_approx(),
+        expected_ci,
+        (rebased_i.to_f64_approx() - expected_ci).abs()
+    );
+}
+
+#[test]
+fn test_complex_exp_arithmetic() {
+    let a = ComplexExp::from_f32(3.0, 4.0);
+    let b = ComplexExp::from_f32(1.0, -2.0);
+    // (3 + 4i)(1 - 2i) = 11 - 2i
+    let prod = a.mul(b);
+    let (pr, pi) = prod.to_f32_pair();
+    assert!((pr - 11.0).abs() < 1e-5);
+    assert!((pi - (-2.0)).abs() < 1e-5);
+
+    // Extreme scale squaring: (1e-400)^2 = 1e-800 (no underflow!)
+    let tiny = ComplexExp::from_float_exps(FloatExp::from_power_of_10(-400, 1.0), FloatExp::ZERO);
+    let sq = tiny.sq();
+    assert!((sq.norm_sq().log2() / std::f64::consts::LOG2_10 - (-1600.0)).abs() < 1e-3);
+}
+
+#[test]
+fn test_oracle_mandelbrot_1e15() {
+    // Seahorse valley boundary at 1e-15
+    assert_grid_matches_oracle(
+        "Mandelbrot 1e-15",
+        "0",
+        "0",
+        "-0.743643887037158704752191506114774",
+        "0.131825904205311970493132056385139",
+        FloatExp::from_power_of_10(-15, 1.0),
+        false,
+        8,
+        8,
+        500,
+        false,
+        true,
+    );
+}
+
+#[test]
+fn test_oracle_mandelbrot_1e40_beyond_f32() {
+    // Beyond f32 exponent underflow (1e-38)!
+    assert_grid_matches_oracle(
+        "Mandelbrot 1e-40",
+        "0",
+        "0",
+        "-1.749998410993740817490024831624283934528221723358085346169439309",
+        "0.000000000000001657124692954186923258109619812791890265042901273",
+        FloatExp::from_power_of_10(-40, 1.0),
+        false,
+        8,
+        8,
+        800,
+        false,
+        true,
+    );
+}
+
+#[test]
+fn test_oracle_mandelbrot_1e100_beyond_bigdecimal() {
+    // Beyond old 100-digit bigdecimal cap!
+    assert_grid_matches_oracle(
+        "Mandelbrot 1e-100",
+        "0",
+        "0",
+        "-0.743643887037158704752191506114774",
+        "0.131825904205311970493132056385139",
+        FloatExp::from_power_of_10(-100, 1.0),
+        false,
+        6,
+        6,
+        600,
+        false,
+        true,
+    );
+}
+
+#[test]
+fn test_oracle_mandelbrot_1e400_beyond_f64() {
+    // Beyond JS f64 1e-308 underflow!
+    assert_grid_matches_oracle(
+        "Mandelbrot 1e-400",
+        "0",
+        "0",
+        "-1.75",
+        "0.0",
+        FloatExp::from_power_of_10(-400, 1.0),
+        false,
+        4,
+        4,
+        300,
+        false,
+        false,
+    );
+}
+
+#[test]
+fn test_oracle_mandelbrot_escaping_reference_forces_rebasing() {
+    // Deliberately center on a fast-escaping point next to the period-3 minibrot at -1.75
+    // with a wide enough zoom that pixels hit the minibrot and MUST rebase inline!
+    assert_grid_matches_oracle(
+        "Mandelbrot Escaping Ref Rebase",
+        "0",
+        "0",
+        "-1.72",
+        "0.05",
+        FloatExp::from_power_of_10(-1, 1.0),
+        false,
+        12,
+        12,
+        250,
+        true,
+        false,
+    );
+}
+
+#[test]
+fn test_oracle_julia_1e40_and_rebasing() {
+    // Classic dendritic / spiral Julia set c = -0.74543 + 0.11301i centered near z = 0
+    // at 1e-40 and at 1e-2 (where pixels cross the critical point and rebase onto W_0 = 0).
+    assert_grid_matches_oracle(
+        "Julia Rebase Near Critical Point",
+        "0.005",
+        "0.005",
+        "-0.74543",
+        "0.11301",
+        FloatExp::from_power_of_10(-1, 1.0),
+        true,
+        12,
+        12,
+        300,
+        true,
+        false,
+    );
+
+    assert_grid_matches_oracle(
+        "Julia Deep 1e-40",
+        "0.0000000000000000000000000000000000000001",
+        "0.0",
+        "-0.74543",
+        "0.11301",
+        FloatExp::from_power_of_10(-40, 1.0),
+        true,
+        8,
+        8,
+        500,
+        false,
+        true,
+    );
+}

@@ -1,4 +1,5 @@
 import type { RenderState } from '../ui/stores/renderStore';
+import type { FloatExp } from '../util/floatExp';
 
 /**
  * The declarative mathematical properties of the fractal viewport.
@@ -10,6 +11,10 @@ export interface MathContext {
   cr: number;
   ci: number;
   zoom: number;
+  zoomExp?: FloatExp;
+  panOffsetX?: FloatExp;
+  panOffsetY?: FloatExp;
+  orbitVersion?: number;
   computeMaxIter: number; // The interactive/effective max iteration cap
   paletteMaxIter: number; // The target static max iteration cap (used for consistent palette mapping)
   sliceAngle: number;

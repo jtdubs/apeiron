@@ -7,7 +7,11 @@ import type {
   ExecutionCommand,
 } from '../src/engine/RenderFrameDescriptor.ts';
 import type { CameraParams } from '../src/engine/generated/MemoryLayout.ts';
-import { packCameraParams, CameraParams_SIZE } from '../src/engine/generated/MemoryLayout.ts';
+import {
+  packCameraParams,
+  CameraParams_SIZE,
+  CheckpointState_SIZE,
+} from '../src/engine/generated/MemoryLayout.ts';
 
 export class WebGPUTestHarness {
   private device: GPUDevice;
@@ -145,27 +149,26 @@ export class WebGPUTestHarness {
     this.device.queue.writeBuffer(cameraTestBuffer, 0, packedCamera);
 
     const checkpointBuffer = this.device.createBuffer({
-      size: Math.max(computeUnits * 32, 32),
+      size: Math.max(computeUnits * CheckpointState_SIZE * 4, CheckpointState_SIZE * 4),
       usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
     });
 
     // Pre-seed checkpoint buffer for testing FSM continuation
     let mockCheckpoint = options.checkpointData;
     if (!mockCheckpoint) {
-      mockCheckpoint = new Float32Array(Math.max(computeUnits * 8, 8));
+      mockCheckpoint = new Float32Array(
+        Math.max(computeUnits * CheckpointState_SIZE, CheckpointState_SIZE),
+      );
       for (let i = 0; i < computeUnits; i++) {
-        mockCheckpoint[i * 8] = input[i * inputStride]; // zx
-        mockCheckpoint[i * 8 + 1] = input[i * inputStride + 1]; // zy
-        mockCheckpoint[i * 8 + 2] = 1.0; // der_x
-        mockCheckpoint[i * 8 + 3] = 0.0; // der_y
+        mockCheckpoint[i * CheckpointState_SIZE] = input[i * inputStride]; // zx
+        mockCheckpoint[i * CheckpointState_SIZE + 1] = input[i * inputStride + 1]; // zy
+        mockCheckpoint[i * CheckpointState_SIZE + 2] = 1.0; // der_x
+        mockCheckpoint[i * CheckpointState_SIZE + 3] = 0.0; // der_y
         let iterVal = 0;
         if (inputStride >= 3) {
           iterVal = input[i * inputStride + 2];
         }
-        mockCheckpoint[i * 8 + 4] = iterVal; // iter
-        mockCheckpoint[i * 8 + 5] = 0.0; // tia
-        mockCheckpoint[i * 8 + 6] = 0.0;
-        mockCheckpoint[i * 8 + 7] = 0.0;
+        mockCheckpoint[i * CheckpointState_SIZE + 4] = iterVal; // iter
       }
     }
     this.device.queue.writeBuffer(checkpointBuffer, 0, mockCheckpoint);

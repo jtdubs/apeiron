@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { viewportStore } from '../../ui/stores/viewportStore';
 import { renderStore, THEMES } from '../../ui/stores/renderStore';
 import { serializeState, deserializeState } from '../urlSync';
+import { floatExpFromPowerOf10, floatExpLog10 } from '../floatExp';
 
 describe('urlSync', () => {
   beforeEach(() => {
@@ -99,5 +100,23 @@ describe('urlSync', () => {
 
     // State must be untouched
     expect(viewportStore.getState().zoom).toBe(1.5);
+  });
+
+  it('preserves arbitrarily deep FloatExp zoom (1e-500) across URL serialization', () => {
+    const deepZoom = floatExpFromPowerOf10(-500);
+    viewportStore
+      .getState()
+      .setAnchorsAndDeltas('0.0', '0.0', '-0.75', '0.1', 0, 0, 0, 0, deepZoom, 0, 2.0);
+
+    const hash = serializeState();
+    viewportStore
+      .getState()
+      .setAnchorsAndDeltas('0.0', '0.0', '0.0', '0.0', 0, 0, 0, 0, 1.0, 0, 2.0);
+
+    expect(deserializeState(hash)).toBe(true);
+    const v = viewportStore.getState();
+    expect(v.zoom).toBe(0); // underflows f64 as expected
+    expect(floatExpLog10(v.zoomExp)).toBeCloseTo(-500, 9);
+    expect(v.paletteMaxIter).toBe(50000);
   });
 });

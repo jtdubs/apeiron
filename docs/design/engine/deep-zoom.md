@@ -1,0 +1,102 @@
+# Deep Zoom Architecture (First-Principles Redesign)
+
+This document defines Apeiron's deep-zoom architecture for arbitrarily deep exploration ($10^{-1000}+$), replacing the earlier multi-reference tree, GPU→CPU glitch readback, Double-Single perturbation (`f64p`), Series Approximation (SA), and BTA designs.
+
+## 1. Scope & UX Boundaries
+
+- **Deep Zoom Formulas (`zoom < 1e-12`):** Standard Mandelbrot ($z^2 + c$, $z_0 = 0$) and Julia ($z^2 + C$, fixed $C$).
+- **Shallow / General Formulas (`zoom >= 1e-12`):** Full 4D parameter-space slicing (`sliceAngle`) and arbitrary exponents (`exponent`) remain supported on the existing brute-force `f32` and Double-Single (`ds`) pipelines.
+- **UX Transition:** Zooming below `1e-12` locks `exponent = 2` and `sliceAngle ∈ {0, π/2}` (Mandelbrot or Julia) with a clear HUD indicator; zooming back out unlocks them.
+
+## 2. Precision Escalation Ladder
+
+Perturbation tracks relative pixel offsets ($\Delta z$), where `f32`'s 24-bit mantissa (~7 decimal digits) is already more than sufficient for 4K viewports. What limits `f32` perturbation is **exponent underflow** ($\sim 10^{-38}$, and $(\Delta z)^2$ at $\sim 10^{-19}$), not mantissa width. Therefore, Double-Single perturbation (`f64p`) is unnecessary.
+
+| Tier | Zoom Range | Formula Scope | Math Kernel |
+| :--- | :--- | :--- | :--- |
+| **Tier 1 (Shallow)** | `zoom >= 1e-5` (or 4D / `d != 2` down to `1e-12`) | All 4D slices & exponents | Brute-force `f32` / `ds` (zero worker latency) |
+| **Tier 2 (Medium-Deep)** | `1e-25 <= zoom < 1e-5` | Mandelbrot / Julia ($z^2 + c$) | Single-ref `f32` perturbation + inline rebasing + `f32` BLA |
+| **Tier 3 (Ultra-Deep)** | `zoom < 1e-25` (unbounded) | Mandelbrot / Julia ($z^2 + c$) | Single-ref `ComplexExp` perturbation + inline rebasing + `ComplexExp` BLA |
+
+Tier 2 and Tier 3 share the exact same algorithm, orbit layout, and BLA structure; Tier 2 is simply the hardware-`f32` fast path.
+
+## 3. Numeric Representations
+
+### 3.1 `FloatExp` & Shared-Exponent `ComplexExp`
+
+To prevent exponent underflow at $10^{-38}$ (GPU `f32`) and $10^{-308}$ (JS `f64`), all deep-zoom scales, deltas, reference orbit points, and BLA coefficients use an explicit binary exponent:
+
+- **Scalar `FloatExp`:** `(m: f32, exp: i32)` representing $m \cdot 2^{\text{exp}}$, normalized so $|m| \in [0.5, 1.0)$ (or $m = 0, \text{exp} = 0$).
+- **Complex `ComplexExp`:** `(re: f32, im: f32, exp: i32)` representing $(re + i \cdot im) \cdot 2^{\text{exp}}$, normalized so $\max(|re|, |im|) \in [0.5, 1.0)$ (or $0$).
+  - Fits cleanly in **16 bytes** (`re`, `im`, `exp`, `pad`) on the GPU.
+  - Using one shared exponent per complex number halves register pressure, storage bandwidth, and normalization work in WGSL.
+  - Storing reference orbit points $Z_n$ as `ComplexExp` avoids underflow when a reference orbit passes near a periodic critical point ($|Z_p| \sim 10^{-100}$).
+
+### 3.2 Top-Level Coordinate State (`viewportStore` → `CameraParams`)
+
+- Center coordinates (`anchorCr`, `anchorCi`, `anchorZr`, `anchorZi`) are stored as arbitrary-precision decimal strings.
+- `zoom` (pixel spacing) is represented as a `FloatExp` (`zoomMantissa: number`, `zoomExp: number`) from `viewportStore` all the way to `CameraParams`, removing the `1e-308` JS `f64` limit and `1e-38` WGSL `f32` limit.
+- Screen-space pan deltas are tracked relative to current pixel spacing and folded into the arbitrary-precision anchor in Rust.
+
+## 4. Rust Arbitrary-Precision Core (`rust-math`)
+
+The previous `bigdecimal` backend (base-10, hardcoded `.with_prec(100)`, per-op heap allocations) is replaced with a **dynamic-precision binary fixed-point** engine:
+
+- **Fixed-Point Format (`Q16.N`):** Because non-escaped Mandelbrot/Julia orbits satisfy $|Z_n| < 16$ (supporting escape radii up to $R = 16$, $R^2 = 256$ for smooth coloring), signed fixed-point binary limbs (`u32` or `u64` slices) with $N = \lceil -\log_2(\text{zoom}) + \text{guard\_bits} \rceil$ scale dynamically to the exact zoom depth.
+- **Zero Inner-Loop Allocations:** Scratch buffers are allocated once per orbit calculation and reused across iterations.
+- **Multiplication:** Schoolbook for modest depths ($< 1000$ bits); Karatsuba for extreme depths ($10^{-1000}+$).
+
+## 5. Single-Reference Inline Zhuoran Rebasing
+
+Multi-reference trees, GPU→CPU `GlitchRecord` readbacks, K-means clustering, and `REBASING_WAIT` stalls are eliminated. Every pixel heals itself inline inside the WGSL compute loop:
+
+### 5.1 Mandelbrot ($z_0 = 0$, varying $c$)
+- Compute **one** reference orbit $Z_0 = 0, Z_{n+1} = Z_n^2 + C$ in Rust.
+- Per-pixel perturbation step: $\Delta z_{n+1} = 2 Z_n \Delta z_n + \Delta z_n^2 + \Delta c$.
+- **Inline Rebase Condition:** After stepping, let $z = Z_n + \Delta z_n$. If $|z|^2 < |\Delta z_n|^2$ (or $n = N_{\text{ref}}$):
+  $$\Delta z \leftarrow z, \quad n \leftarrow 0$$
+  Because $Z_0 = 0$, $Z_0 + \Delta z_{\text{new}} = z$ is an exact identity.
+
+### 5.2 Julia ($c = C$ fixed, varying $z_0$)
+- Compute **at most two** orbits up front in Rust:
+  1. Primary reference orbit $Z$: $Z_0 = Z_{\text{ref}}, Z_{n+1} = Z_n^2 + C$.
+  2. Critical orbit $W$: $W_0 = 0, W_{n+1} = W_n^2 + C$.
+- Per-pixel perturbation step has $\Delta c = 0$: $\Delta z_{n+1} = 2 Z_n \Delta z_n + \Delta z_n^2$.
+- **Inline Rebase Condition:** Track a single flag `on_critical`:
+  - While `!on_critical`: step against $Z$; if $|Z_n + \Delta z|^2 < |\Delta z|^2$ or $n = N_Z$, set $\Delta z \leftarrow Z_n + \Delta z$, `on_critical = true`, $n \leftarrow 0$.
+  - While `on_critical`: step against $W$; if $|W_n + \Delta z|^2 < |\Delta z|^2$ or $n = N_W$, set $\Delta z \leftarrow W_n + \Delta z$, $n \leftarrow 0$.
+
+### 5.3 Distance Estimation (DE) & Derivatives
+- Track running derivative $d_n$ in `ComplexExp`:
+  - Mandelbrot: $d_{n+1} = 2 (Z_n + \Delta z_n) d_n + 1$, $d_0 = 0$.
+  - Julia: $d_{n+1} = 2 (Z_n + \Delta z_n) d_n$, $d_0 = 1$.
+- Because $d_n$ depends only on the true orbit value $z_n = Z_n + \Delta z_n$, **rebasing does not disturb $d_n$**.
+
+## 6. Linear Bilinear Approximation (BLA)
+
+SA and BTA are replaced with a single linear BLA binary tree built in $O(N)$ time in Rust alongside the reference orbit:
+
+- Each BLA node represents a skip of $l$ iterations from reference index $n$:
+  $$\Delta z_{n+l} \approx A \Delta z_n + B \Delta c \quad (\text{with } B = 0 \text{ for Julia})$$
+  valid whenever $|\Delta z_n|^2 < R^2$.
+- **Leaf ($l = 1$):** $A = 2 Z_n$, $B = 1$ (Mandelbrot) or $0$ (Julia), $R = \epsilon |Z_n|$ (scaled by machine epsilon so the nonlinear $\Delta z^2$ error is negligible).
+- **Merge ($x$ followed by $y$):**
+  $$A_{xy} = A_y A_x, \quad B_{xy} = A_y B_x + B_y, \quad R_{xy} = \min\!\left(R_x,\; \max\!\left(0, \frac{R_y - |B_x||\Delta c|_{\max}}{|A_x|}\right)\right)$$
+- **Derivative Update Across BLA Skip:**
+  - Mandelbrot: $d_{n+l} = A \cdot d_n + B$
+  - Julia: $d_{n+l} = A \cdot d_n$
+- **Zero Silent Overshoot:** A pixel only takes a BLA skip when $|\Delta z|^2 < R^2$ and $n + l \le N_{\text{ref}}$ and $\text{iter} + l \le \text{maxIter}$.
+
+## 7. Three-Layer Deterministic Verification Architecture
+
+Because inline rebasing makes deep zoom a pure GPU function `(RefOrbit, BLATable, CameraParams) -> GBuffer`, correctness is verified deterministically without browser mocks:
+
+1. **Layer 1 — Rust Arbitrary-Precision Oracle (`cargo test`):**
+   - A curated suite of hard deep-zoom viewports (minibrot edges, escaping references, Julia critical spirals) at $10^{-15}$, $10^{-40}$, $10^{-100}$, and $10^{-500}$.
+   - Computes exact ground-truth `(iter, de)` grids (e.g., 16×16 / 32×32) directly in arbitrary precision.
+2. **Layer 2 — Rust CPU Mirror of the GPU Kernel (`cargo test`):**
+   - A 1:1 Rust mirror of the WGSL `f32`/`ComplexExp` perturbation + inline rebasing + BLA loop.
+   - Asserted pixel-for-pixel against Layer 1, providing instant per-iteration traces if any pixel diverges.
+3. **Layer 3 — Headless Deno WebGPU Differential Tests (`npm run test:engine`):**
+   - Feeds Rust-generated `(RefOrbit, BLATable)` directly into the real WGSL compute shader via `PassManager`.
+   - Verifies **Oracle vs. GPU (BLA off)** and **GPU (BLA off) vs. GPU (BLA on)** pixel-for-pixel, reporting the exact worst-diverging `(x, y)` coordinate on failure.

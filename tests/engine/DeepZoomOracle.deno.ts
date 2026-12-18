@@ -1,0 +1,562 @@
+/* eslint-disable @typescript-eslint/ban-ts-comment */
+// @ts-nocheck
+/// <reference types="@webgpu/types" />
+import path from 'node:path';
+import initWasm, {
+  compute_deep_zoom_payload,
+  evaluate_grid_oracle_wasm,
+} from '../../src/engine/math-workers/wasm/rust_math.js';
+import { initEngine } from '../../src/engine/initEngine.ts';
+import { PassManager } from '../../src/engine/PassManager.ts';
+import { getCompiledMathShader, getResolveShader } from './compileShaderHelper.ts';
+import { floatExpFromPowerOf10, floatExpToNumber } from '../../src/util/floatExp.ts';
+
+let sharedPromise: Promise<{
+  device: GPUDevice;
+  mathShader: string;
+  resolveShader: string;
+}> | null = null;
+
+function getShared() {
+  if (!sharedPromise) {
+    sharedPromise = (async () => {
+      const wasmPath = path.resolve('./src/engine/math-workers/wasm/rust_math_bg.wasm');
+      const wasmBytes = await Deno.readFile(wasmPath);
+      await initWasm({ module_or_path: wasmBytes });
+
+      const mathShader = getCompiledMathShader();
+      const resolveShader = getResolveShader();
+      const engine = await initEngine(undefined, mathShader, resolveShader);
+      return { device: engine.device, mathShader, resolveShader };
+    })();
+  }
+  return sharedPromise;
+}
+
+/**
+ * Reads back the raw rgba32float G-Buffer texture from a PassManager.
+ */
+async function readGBufferRGBA32F(
+  device: GPUDevice,
+  texture: GPUTexture,
+  width: number,
+  height: number,
+): Promise<Float32Array> {
+  const bytesPerPixel = 16; // rgba32float
+  const bytesPerRow = Math.ceil((width * bytesPerPixel) / 256) * 256;
+  const totalBytes = bytesPerRow * height;
+
+  const staging = device.createBuffer({
+    size: totalBytes,
+    usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
+  });
+
+  const enc = device.createCommandEncoder();
+  enc.copyTextureToBuffer(
+    { texture },
+    { buffer: staging, bytesPerRow, rowsPerImage: height },
+    { width, height, depthOrArrayLayers: 1 },
+  );
+  device.queue.submit([enc.finish()]);
+  await device.queue.onSubmittedWorkDone();
+
+  await staging.mapAsync(GPUMapMode.READ);
+  const mapped = new Uint8Array(staging.getMappedRange());
+  const out = new Float32Array(width * height * 4);
+  for (let y = 0; y < height; y++) {
+    const rowFloats = new Float32Array(
+      mapped.buffer,
+      mapped.byteOffset + y * bytesPerRow,
+      width * 4,
+    );
+    out.set(rowFloats, y * width * 4);
+  }
+  staging.unmap();
+  staging.destroy();
+  return out;
+}
+
+/**
+ * Runs a real WebGPU ComplexExp perturbation render and compares every pixel's
+ * smooth iteration, escape status, and DE/normal finiteness against the Layer 1
+ * Rust arbitrary-precision oracle.
+ */
+async function assertGpuMatchesOracle(
+  label: string,
+  opts: {
+    zr: string;
+    zi: string;
+    cr: string;
+    ci: string;
+    zoomExp10: number;
+    isJulia: boolean;
+    width: number;
+    height: number;
+    maxIter: number;
+    requireMixedEscape?: boolean;
+  },
+) {
+  const { device, mathShader, resolveShader } = await getShared();
+  const { zr, zi, cr, ci, zoomExp10, isJulia, width, height, maxIter, requireMixedEscape } = opts;
+
+  const zoomFe = floatExpFromPowerOf10(zoomExp10);
+  const aspect = width / height;
+
+  // 1) Layer 1 Rust arbitrary-precision oracle
+  const oracleFlat = evaluate_grid_oracle_wasm(
+    zr,
+    zi,
+    cr,
+    ci,
+    zoomFe.mantissa,
+    zoomFe.exp,
+    isJulia,
+    width,
+    height,
+    maxIter,
+  );
+
+  // 2) Rust single-reference orbit (+ critical orbit for Julia)
+  const payload = compute_deep_zoom_payload(
+    cr,
+    ci,
+    zr,
+    zi,
+    zoomFe.mantissa,
+    zoomFe.exp,
+    maxIter,
+    isJulia,
+    aspect,
+  );
+
+  const primaryOrbit = payload.primary_orbit;
+  const primaryLen = payload.primary_len;
+  const primaryBla = payload.primary_bla;
+  const primaryBlaOffsets = payload.primary_bla_offsets;
+  const criticalOrbit = payload.critical_orbit;
+  const criticalLen = payload.critical_len;
+  const criticalBla = payload.critical_bla;
+  const criticalBlaOffsets = payload.critical_bla_offsets;
+  payload.free();
+
+  // 3) Real PassManager renders using math_compute_mode == 2 (ComplexExp perturbation):
+  //    Pass A: BLA OFF, Pass B: BLA ON — verify both against Oracle and against each other!
+  const pm = new PassManager(device, width, height, 'bgra8unorm', mathShader, resolveShader);
+
+  // Wait for async pipeline compilation of (exp=1, mode=2, col=0)
+  const dummyTarget = device.createTexture({
+    size: [width, height],
+    format: 'bgra8unorm',
+    usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC,
+  });
+
+  const desc = {
+    context: {
+      zr: 0,
+      zi: 0,
+      cr: 0,
+      ci: 0,
+      zoom: floatExpToNumber(zoomFe),
+      zoomExp: zoomFe,
+      computeMaxIter: maxIter,
+      paletteMaxIter: maxIter,
+      sliceAngle: isJulia ? Math.PI / 2 : 0,
+      exponent: 2.0,
+      effectiveMathMode: 2,
+      skipIter: 0,
+      debugViewMode: 0,
+    },
+    command: {
+      renderScale: 1.0,
+      stepLimit: maxIter,
+      loadCheckpoint: false,
+      advancePingPong: true,
+      clearCheckpoint: true,
+      blendWeight: 0.0,
+      jitterX: 0.0,
+      jitterY: 0.0,
+    },
+    theme: {
+      themeVersion: 1,
+      paletteA: [0.5, 0.5, 0.5],
+      paletteB: [0.5, 0.5, 0.5],
+      paletteC: [1.0, 1.0, 1.0],
+      paletteD: [0.0, 0.33, 0.67],
+      renderMode: 'auto',
+      coloringMode: 'iteration',
+      surfaceMode: 'off',
+      glowFalloff: 20,
+      glowScatter: 1,
+      contourFrequency: 10,
+      contourThickness: 1,
+      colorDensity: 1,
+      colorPhase: 0,
+      lightAzimuth: 45,
+      lightElevation: 45,
+      diffuse: 1,
+      shininess: 32,
+      heightScale: 1,
+      ambient: 0.2,
+    },
+  };
+
+  device.pushErrorScope('validation');
+  await pm.ensurePipeline(1, 2, 0);
+
+  // Pass A: BLA OFF
+  pm.setDeepZoomOrbits(primaryOrbit, primaryLen, criticalOrbit, criticalLen);
+  pm.render(dummyTarget.createView(), width, height, desc);
+  await device.queue.onSubmittedWorkDone();
+  const gpuNoBla = await readGBufferRGBA32F(device, pm.getActiveGBuffer()!, width, height);
+
+  // Pass B: BLA ON
+  pm.setDeepZoomOrbits(
+    primaryOrbit,
+    primaryLen,
+    criticalOrbit,
+    criticalLen,
+    primaryBla,
+    primaryBlaOffsets,
+    criticalBla,
+    criticalBlaOffsets,
+  );
+  pm.render(dummyTarget.createView(), width, height, desc);
+  await device.queue.onSubmittedWorkDone();
+  const gpuBla = await readGBufferRGBA32F(device, pm.getActiveGBuffer()!, width, height);
+
+  const valErr = await device.popErrorScope();
+  if (valErr) {
+    throw new Error(`[${label}] WebGPU validation error: ${valErr.message}`);
+  }
+  dummyTarget.destroy();
+
+  // 4) Pixel-for-pixel assertions: Oracle vs BLA-off, Oracle vs BLA-on, and BLA-off vs BLA-on
+  let worstOracleDiff = 0;
+  let worstBlaDiff = 0;
+  let worstCoord = '';
+  let escapedCount = 0;
+  let boundedCount = 0;
+
+  for (let py = 0; py < height; py++) {
+    for (let px = 0; px < width; px++) {
+      const i = py * width + px;
+      const oracleIter = oracleFlat[i * 3];
+      const oracleEscaped = oracleFlat[i * 3 + 1] > 0.5;
+      const oracleSmooth = oracleFlat[i * 3 + 2];
+      if (oracleEscaped) escapedCount++;
+      else boundedCount++;
+
+      for (const [tag, pixels] of [
+        ['BLA-off', gpuNoBla],
+        ['BLA-on', gpuBla],
+      ] as const) {
+        const gpuSmooth = pixels[i * 4];
+        const gpuDe = pixels[i * 4 + 1];
+        const gpuNx = pixels[i * 4 + 2];
+        const gpuNy = pixels[i * 4 + 3];
+
+        if (
+          !Number.isFinite(gpuSmooth) ||
+          !Number.isFinite(gpuDe) ||
+          !Number.isFinite(gpuNx) ||
+          !Number.isFinite(gpuNy)
+        ) {
+          throw new Error(
+            `[${label} ${tag}] Non-finite GPU output at (${px},${py}): smooth=${gpuSmooth}, de=${gpuDe}, n=(${gpuNx},${gpuNy})`,
+          );
+        }
+
+        const gpuEscaped = gpuSmooth < maxIter - 0.001;
+        if (gpuEscaped !== oracleEscaped) {
+          throw new Error(
+            `[${label} ${tag}] Escape mismatch at (${px},${py}): oracle=(iter=${oracleIter}, esc=${oracleEscaped}), gpu=(smooth=${gpuSmooth}, esc=${gpuEscaped})`,
+          );
+        }
+
+        if (oracleEscaped) {
+          const diff = Math.abs(gpuSmooth - oracleSmooth);
+          if (diff > worstOracleDiff) {
+            worstOracleDiff = diff;
+            worstCoord = `(${px},${py}) oracle=${oracleSmooth.toFixed(4)} ${tag}=${gpuSmooth.toFixed(4)}`;
+          }
+          if (diff > 1.0) {
+            throw new Error(
+              `[${label} ${tag}] Smooth iteration mismatch at (${px},${py}): oracle=${oracleSmooth}, gpu=${gpuSmooth} (diff=${diff})`,
+            );
+          }
+        }
+      }
+
+      // Direct differential check: GPU BLA-on vs GPU BLA-off
+      if (oracleEscaped) {
+        const blaDiff = Math.abs(gpuBla[i * 4] - gpuNoBla[i * 4]);
+        if (blaDiff > worstBlaDiff) worstBlaDiff = blaDiff;
+        if (blaDiff > 0.5) {
+          throw new Error(
+            `[${label}] Differential BLA-off vs BLA-on mismatch at (${px},${py}): noBla=${gpuNoBla[i * 4]}, bla=${gpuBla[i * 4]} (diff=${blaDiff})`,
+          );
+        }
+      }
+    }
+  }
+
+  if (requireMixedEscape && (escapedCount === 0 || boundedCount === 0)) {
+    throw new Error(
+      `[${label}] Expected mixed escaping+bounded pixels, got escaped=${escapedCount}, bounded=${boundedCount}`,
+    );
+  }
+  console.log(
+    `[PASS] ${label} (${width}x${height}, esc=${escapedCount}, bnd=${boundedCount}): oracle_diff=${worstOracleDiff.toExponential(2)}, bla_diff=${worstBlaDiff.toExponential(2)} ${worstCoord}`,
+  );
+}
+
+Deno.test({
+  name: 'WGSL unit_test_complex_exp arithmetic (including 1e-400 exponents)',
+  sanitizeOps: false,
+  sanitizeResources: false,
+  async fn() {
+    const { device, mathShader } = await getShared();
+    const module = device.createShaderModule({ code: mathShader });
+    const pipeline = device.createComputePipeline({
+      layout: 'auto',
+      compute: { module, entryPoint: 'unit_test_complex_exp' },
+    });
+
+    // Item 0: (3 + 4i) * 2^0 and (1 - 2i) * 2^0 => sum = (4 + 2i), prod = (11 - 2i)
+    // Item 1: (0.5 + 0i) * 2^-1329 and (0.5 + 0i) * 2^-1329 => sum = 0.5*2^-1328, prod = 0.5*2^-2659
+    const input = new Float32Array([
+      3.0, 4.0, 0.0, 1.0, -2.0, 0.0,
+      0.5, 0.0, -1329.0, 0.5, 0.0, -1329.0,
+    ]);
+
+    const inBuf = device.createBuffer({
+      size: input.byteLength,
+      usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
+    });
+    const outBuf = device.createBuffer({
+      size: input.byteLength,
+      usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC,
+    });
+    const stageBuf = device.createBuffer({
+      size: input.byteLength,
+      usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST,
+    });
+    device.queue.writeBuffer(inBuf, 0, input);
+
+    const bg = device.createBindGroup({
+      layout: pipeline.getBindGroupLayout(0),
+      entries: [
+        { binding: 1, resource: { buffer: inBuf } },
+        { binding: 2, resource: { buffer: outBuf } },
+      ],
+    });
+
+    const enc = device.createCommandEncoder();
+    const pass = enc.beginComputePass();
+    pass.setPipeline(pipeline);
+    pass.setBindGroup(0, bg);
+    pass.dispatchWorkgroups(1);
+    pass.end();
+    enc.copyBufferToBuffer(outBuf, 0, stageBuf, 0, input.byteLength);
+    device.queue.submit([enc.finish()]);
+    await device.queue.onSubmittedWorkDone();
+
+    await stageBuf.mapAsync(GPUMapMode.READ);
+    const res = new Float32Array(stageBuf.getMappedRange().slice(0));
+    stageBuf.unmap();
+    inBuf.destroy();
+    outBuf.destroy();
+    stageBuf.destroy();
+
+    // Item 0: sum = (4, 2) => exp=3, re=0.5, im=0.25; prod = (11, -2) => exp=4, re=11/16, im=-2/16
+    const s0r = res[0] * Math.pow(2, res[2]);
+    const s0i = res[1] * Math.pow(2, res[2]);
+    const p0r = res[3] * Math.pow(2, res[5]);
+    const p0i = res[4] * Math.pow(2, res[5]);
+    if (Math.abs(s0r - 4) > 1e-4 || Math.abs(s0i - 2) > 1e-4) {
+      throw new Error(`ce_add failed: got (${s0r}, ${s0i}), expected (4, 2)`);
+    }
+    if (Math.abs(p0r - 11) > 1e-4 || Math.abs(p0i - -2) > 1e-4) {
+      throw new Error(`ce_mul failed: got (${p0r}, ${p0i}), expected (11, -2)`);
+    }
+
+    // Item 1: extreme exponents (no underflow!)
+    if (res[6] !== 0.5 || res[8] !== -1328) {
+      throw new Error(`Extreme ce_add failed: got (${res[6]}, ${res[7]}) * 2^${res[8]}`);
+    }
+    if (res[9] !== 0.5 || res[11] !== -2659) {
+      throw new Error(`Extreme ce_mul failed: got (${res[9]}, ${res[10]}) * 2^${res[11]}`);
+    }
+  },
+});
+
+Deno.test({
+  name: 'Layer 3 GPU Oracle: Mandelbrot 1e-15 (Seahorse Valley)',
+  sanitizeOps: false,
+  sanitizeResources: false,
+  async fn() {
+    await assertGpuMatchesOracle('GPU Mandelbrot 1e-15', {
+      zr: '0',
+      zi: '0',
+      cr: '-0.743643887037158704752191506114774',
+      ci: '0.131825904205311970493132056385139',
+      zoomExp10: -15,
+      isJulia: false,
+      width: 8,
+      height: 8,
+      maxIter: 500,
+    });
+  },
+});
+
+Deno.test({
+  name: 'Layer 3 GPU Oracle: Mandelbrot 1e-40 (Beyond f32 Underflow, Escaping Boundary)',
+  sanitizeOps: false,
+  sanitizeResources: false,
+  async fn() {
+    // Seahorse valley boundary at 1e-40 with maxIter=2000 so pixels escape at deep zoom
+    await assertGpuMatchesOracle('GPU Mandelbrot 1e-40', {
+      zr: '0',
+      zi: '0',
+      cr: '-0.743643887037158704752191506114774',
+      ci: '0.131825904205311970493132056385139',
+      zoomExp10: -40,
+      isJulia: false,
+      width: 6,
+      height: 6,
+      maxIter: 2000,
+    });
+  },
+});
+
+Deno.test({
+  name: 'Layer 3 GPU Oracle: Mandelbrot 1e-100 (Beyond Old BigDecimal Cap)',
+  sanitizeOps: false,
+  sanitizeResources: false,
+  async fn() {
+    await assertGpuMatchesOracle('GPU Mandelbrot 1e-100', {
+      zr: '0',
+      zi: '0',
+      cr: '-0.743643887037158704752191506114774',
+      ci: '0.131825904205311970493132056385139',
+      zoomExp10: -100,
+      isJulia: false,
+      width: 6,
+      height: 6,
+      maxIter: 600,
+    });
+  },
+});
+
+Deno.test({
+  name: 'Layer 3 GPU Oracle: Mandelbrot 1e-400 (Beyond JS f64 Underflow)',
+  sanitizeOps: false,
+  sanitizeResources: false,
+  async fn() {
+    await assertGpuMatchesOracle('GPU Mandelbrot 1e-400', {
+      zr: '0',
+      zi: '0',
+      cr: '-1.75',
+      ci: '0.0',
+      zoomExp10: -400,
+      isJulia: false,
+      width: 4,
+      height: 4,
+      maxIter: 300,
+    });
+  },
+});
+
+Deno.test({
+  name: 'Layer 3 GPU Oracle: Misiurewicz Tip (-2.0) Mixed Escaping+Bounded at 1e-40, 1e-100, and 1e-400',
+  sanitizeOps: false,
+  sanitizeResources: false,
+  async fn() {
+    await assertGpuMatchesOracle('GPU Misiurewicz 1e-40', {
+      zr: '0',
+      zi: '0',
+      cr: '-2.0',
+      ci: '0.0',
+      zoomExp10: -40,
+      isJulia: false,
+      width: 7,
+      height: 7,
+      maxIter: 120,
+      requireMixedEscape: true,
+    });
+    await assertGpuMatchesOracle('GPU Misiurewicz 1e-100', {
+      zr: '0',
+      zi: '0',
+      cr: '-2.0',
+      ci: '0.0',
+      zoomExp10: -100,
+      isJulia: false,
+      width: 7,
+      height: 7,
+      maxIter: 220,
+      requireMixedEscape: true,
+    });
+    await assertGpuMatchesOracle('GPU Misiurewicz 1e-400', {
+      zr: '0',
+      zi: '0',
+      cr: '-2.0',
+      ci: '0.0',
+      zoomExp10: -400,
+      isJulia: false,
+      width: 5,
+      height: 5,
+      maxIter: 750,
+      requireMixedEscape: true,
+    });
+  },
+});
+
+Deno.test({
+  name: 'Layer 3 GPU Oracle: Mandelbrot Escaping Reference (Inline Zhuoran Rebasing)',
+  sanitizeOps: false,
+  sanitizeResources: false,
+  async fn() {
+    await assertGpuMatchesOracle('GPU Mandelbrot Rebase', {
+      zr: '0',
+      zi: '0',
+      cr: '-1.72',
+      ci: '0.05',
+      zoomExp10: -1,
+      isJulia: false,
+      width: 12,
+      height: 12,
+      maxIter: 250,
+    });
+  },
+});
+
+Deno.test({
+  name: 'Layer 3 GPU Oracle: Julia Critical-Orbit Rebasing & Deep 1e-40',
+  sanitizeOps: false,
+  sanitizeResources: false,
+  async fn() {
+    await assertGpuMatchesOracle('GPU Julia Rebase', {
+      zr: '0.005',
+      zi: '0.005',
+      cr: '-0.74543',
+      ci: '0.11301',
+      zoomExp10: -1,
+      isJulia: true,
+      width: 12,
+      height: 12,
+      maxIter: 300,
+    });
+
+    await assertGpuMatchesOracle('GPU Julia Deep 1e-40', {
+      zr: '0.0000000000000000000000000000000000000001',
+      zi: '0.0',
+      cr: '-0.74543',
+      ci: '0.11301',
+      zoomExp10: -40,
+      isJulia: true,
+      width: 8,
+      height: 8,
+      maxIter: 500,
+    });
+  },
+});

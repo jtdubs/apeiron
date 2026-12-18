@@ -15,6 +15,7 @@
     "test": "npm run test:engine && npm run test:ui && npm run test:math",
     "test:math": "cd rust-math && cargo test",
     "test:engine": "deno test --unstable-webgpu --allow-read --allow-env --allow-write --reload --no-check tests/engine.deno.ts",
+    "test:deep-zoom": "deno test --unstable-webgpu --allow-read --allow-env --allow-write --no-check tests/engine/DeepZoomOracle.deno.ts",
     "test:ui": "vitest run",
     "test:update": "UPDATE_SNAPSHOTS=true deno test --unstable-webgpu --allow-read --allow-env --allow-write --reload --no-check tests/engine.deno.ts",
     "lint": "npm run lint:ts && npm run lint:wgsl && npm run lint:rust",
@@ -53,7 +54,6 @@
     "typescript-eslint": "^8.58.0",
     "vite": "^8.0.4",
     "vitest": "^4.1.4",
-    "wasm-pack": "^0.14.0",
     "wesl-link": "^0.7.24"
   },
   "lint-staged": {

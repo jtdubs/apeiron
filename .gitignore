@@ -28,9 +28,13 @@ rust-math/target/
 
 # Generated files
 **/generated/
+src/engine/math-workers/wasm/
 
 # Research artifacts
 scratch/
+
+# Nix / direnv
+.direnv/
 
 # External git repos
 external/

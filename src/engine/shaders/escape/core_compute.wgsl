@@ -3,7 +3,9 @@
 // #import "../math/polynomial.wgsl"
 // #import "../math/double_single.wgsl"
 // #import "../math/f64_decode.wgsl"
+// #import "../math/complex_exp.wgsl"
 // #import "./standard_iteration.wgsl"
+// #import "./perturbation_exp.wgsl"
 
 @id(0) override exponent_branch_mode: f32 = 0.0;
 @id(1) override math_compute_mode: u32 = 0u;
@@ -16,6 +18,11 @@
 @group(0) @binding(5) var<storage, read_write> checkpoint: array<CheckpointState>;
 @group(0) @binding(6) var<storage, read_write> completion_flag: array<u32>;
 @group(0) @binding(7) var g_buffer_out: texture_storage_2d<rgba32float, write>;
+@group(0) @binding(8) var<storage, read> primary_orbit: array<ComplexExp>;
+@group(0) @binding(9) var<storage, read> critical_orbit: array<ComplexExp>;
+@group(0) @binding(10) var<storage, read> primary_bla: array<DeepBLANode>;
+@group(0) @binding(11) var<storage, read> critical_bla: array<DeepBLANode>;
+@group(0) @binding(12) var<storage, read> bla_offsets: array<u32>;
 
 struct VertexOutput {
   @builtin(position) position: vec4<f32>,
@@ -159,7 +166,15 @@ fn main_compute(@builtin(global_invocation_id) global_id: vec3<u32>) {
   let delta_c = vec2<f32>(camera.cr, camera.ci) + uv_mapped * cos_theta;
   
   var output_color: vec4<f32>;
-  if (math_compute_mode == 1u) {
+  if (math_compute_mode == 2u) {
+      let scale_fe = fe_normalize(camera.scale_mantissa, camera.scale_exp);
+      let pan_x = fe_normalize(camera.pan_x_m, camera.pan_x_exp);
+      let pan_y = fe_normalize(camera.pan_y_m, camera.pan_y_exp);
+      let dx_fe = fe_add(pan_x, fe_mul(scale_fe, fe_from_f32((uv_x + camera.jitter_x) * camera.aspect)));
+      let dy_fe = fe_add(pan_y, fe_mul(scale_fe, fe_from_f32(uv_y + camera.jitter_y)));
+      let pixel_delta = ce_from_float_exps(dx_fe, dy_fe);
+      output_color = calculate_perturbation_exp(pixel_delta, camera.compute_max_iter, pixel_id);
+  } else if (math_compute_mode == 1u) {
       let start_c_ds = complex_add_ds(
           vec4<f32>(camera.dc_high_x, camera.dc_low_x, camera.dc_high_y, camera.dc_low_y),
           vec4<f32>(uv_mapped.x * cos_theta, 0.0, uv_mapped.y * cos_theta, 0.0)
@@ -251,4 +266,26 @@ fn unit_test_engine_math(@builtin(global_invocation_id) global_id: vec3<u32>) {
   data_out[idx * 4u + 1u] = ret.y;
   data_out[idx * 4u + 2u] = ret.z;
   data_out[idx * 4u + 3u] = ret.w;
+}
+
+@compute @workgroup_size(64)
+fn unit_test_complex_exp(@builtin(global_invocation_id) global_id: vec3<u32>) {
+  let idx = global_id.x;
+  if (idx * 6u >= arrayLength(&data_in)) {
+      return;
+  }
+  // Input per item (6 floats): [a_re, a_im, a_exp_f32, b_re, b_im, b_exp_f32]
+  let a = ce_normalize(data_in[idx * 6u], data_in[idx * 6u + 1u], i32(data_in[idx * 6u + 2u]));
+  let b = ce_normalize(data_in[idx * 6u + 3u], data_in[idx * 6u + 4u], i32(data_in[idx * 6u + 5u]));
+
+  let sum = ce_add(a, b);
+  let prod = ce_mul(a, b);
+
+  // Output per item (6 floats): [sum.re, sum.im, f32(sum.exp), prod.re, prod.im, f32(prod.exp)]
+  data_out[idx * 6u] = sum.re;
+  data_out[idx * 6u + 1u] = sum.im;
+  data_out[idx * 6u + 2u] = f32(sum.exp);
+  data_out[idx * 6u + 3u] = prod.re;
+  data_out[idx * 6u + 4u] = prod.im;
+  data_out[idx * 6u + 5u] = f32(prod.exp);
 }

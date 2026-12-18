@@ -1,13 +1,25 @@
 import type { MathContext, ExecutionCommand } from './RenderFrameDescriptor';
 import { TelemetryRegistry, type TelemetryChannel } from './debug/TelemetryRegistry';
+import { FLOAT_EXP_ZERO, floatExpEquals, floatExpFromNumber } from '../util/floatExp';
 
 export function contextsEqual(a: MathContext, b: MathContext): boolean {
+  const aZoomExp = a.zoomExp ?? floatExpFromNumber(a.zoom);
+  const bZoomExp = b.zoomExp ?? floatExpFromNumber(b.zoom);
+  const aPanX = a.panOffsetX ?? FLOAT_EXP_ZERO;
+  const bPanX = b.panOffsetX ?? FLOAT_EXP_ZERO;
+  const aPanY = a.panOffsetY ?? FLOAT_EXP_ZERO;
+  const bPanY = b.panOffsetY ?? FLOAT_EXP_ZERO;
   return (
     a.zr === b.zr &&
     a.zi === b.zi &&
     a.cr === b.cr &&
     a.ci === b.ci &&
     a.zoom === b.zoom &&
+    floatExpEquals(aZoomExp, bZoomExp) &&
+    floatExpEquals(aPanX, bPanX) &&
+    floatExpEquals(aPanY, bPanY) &&
+    (a.orbitVersion ?? 0) === (b.orbitVersion ?? 0) &&
+    a.effectiveMathMode === b.effectiveMathMode &&
     a.computeMaxIter === b.computeMaxIter &&
     a.paletteMaxIter === b.paletteMaxIter &&
     a.exponent === b.exponent &&
@@ -49,7 +61,7 @@ export class ProgressiveRenderScheduler {
   private lastThemeVersion = -1;
   private lastRenderScale = 1.0;
 
-  private readonly MAX_ACCUM_FRAMES = 64;
+  private readonly MAX_ACCUM_FRAMES = 16;
 
   constructor() {
     const reg = TelemetryRegistry.getInstance();
@@ -261,8 +273,12 @@ export class ProgressiveRenderScheduler {
     const loadCheckpoint = this.accumulationCount > 0 || !isFirstSliceVal;
 
     if (advancePingPong && !isInteracting && this.accumulationCount > 0) {
-      this.cycleJitterX = (Math.random() - 0.5) * (2.0 / canvasWidth);
-      this.cycleJitterY = (Math.random() - 0.5) * (2.0 / canvasHeight);
+      // R2 low-discrepancy quasi-random sub-pixel sequence (faster, cleaner convergence than Math.random)
+      const n = this.accumulationCount;
+      const rx = ((n * 0.7548776662466927) % 1.0) - 0.5;
+      const ry = ((n * 0.5698402909980532) % 1.0) - 0.5;
+      this.cycleJitterX = rx * (2.0 / canvasWidth);
+      this.cycleJitterY = ry * (2.0 / canvasHeight);
     }
 
     this.lastContext = context;

@@ -1,4 +1,9 @@
-import type { ViewportState } from '../ui/stores/viewportStore';
+import {
+  DEEP_ZOOM_PERTURB_THRESHOLD,
+  isPurePlane,
+  type ViewportState,
+} from '../ui/stores/viewportStore';
+import { floatExpCompare, floatExpFromNumber } from '../util/floatExp';
 import type { RenderState } from '../ui/stores/renderStore';
 import type { RenderFrameDescriptor } from './RenderFrameDescriptor';
 import { ProgressiveRenderScheduler } from './ProgressiveRenderScheduler';
@@ -54,6 +59,7 @@ export class RenderOrchestrator {
         enumValues: {
           0: 'f32',
           1: 'double-single',
+          2: 'perturbation',
         },
       }),
     };
@@ -71,12 +77,39 @@ export class RenderOrchestrator {
     const isInteracting = state.interactionState !== 'STATIC';
     const renderDpr = window.devicePixelRatio || 1;
 
+    let effectiveMathMode = 0;
+    const canPerturb =
+      state.exponent === 2.0 && isPurePlane(state.sliceAngle) && state.hasDeepOrbit;
+    const zoomExp = state.zoomExp ?? floatExpFromNumber(state.zoom);
+    const wantsDeepPerturb = floatExpCompare(zoomExp, DEEP_ZOOM_PERTURB_THRESHOLD) < 0;
+
+    if (theme.renderMode === 'auto') {
+      if (wantsDeepPerturb && canPerturb) {
+        effectiveMathMode = 2; // ComplexExp perturbation + BLA
+      } else if (state.zoom < 1e-5 && state.exponent === 2.0) {
+        effectiveMathMode = 1; // DS
+      } else {
+        effectiveMathMode = 0; // f32
+      }
+    } else if (theme.renderMode === 'perturbation') {
+      effectiveMathMode = canPerturb ? 2 : state.exponent === 2.0 ? 1 : 0;
+    } else {
+      effectiveMathMode = theme.renderMode === 'ds' && state.exponent === 2.0 ? 1 : 0;
+    }
+
+    this.devChannels.mathMode.set(effectiveMathMode);
+
     // Reset controllers on state transition
-    const targetIter = Math.max(150, Math.floor(state.paletteMaxIter * 0.33));
+    // With BLA active (mode 2), slashing maxIter to 33% cuts below the escape floor and
+    // causes solid-black panning while saving almost no GPU work; keep full paletteMaxIter
+    // and let ADRS scale resolution instead.
+    const targetIter =
+      effectiveMathMode === 2
+        ? state.paletteMaxIter
+        : Math.max(150, Math.floor(state.paletteMaxIter * 0.33));
 
     if (!isInteracting && this.wasInteracting) {
       this.adrs.reset(targetIter);
-      // Optional future: seed budget with ADRS performance insight
       this.budget.reset();
     }
     this.wasInteracting = isInteracting;
@@ -88,13 +121,16 @@ export class RenderOrchestrator {
     if (isInteracting) {
       const adrsState = this.adrs.update(gpuMs, targetIter);
       snapshotRenderScale = adrsState.renderScale / renderDpr;
-      interactMaxIterOverride = adrsState.effectiveMaxIter;
+      interactMaxIterOverride =
+        effectiveMathMode === 2 ? state.paletteMaxIter : adrsState.effectiveMaxIter;
 
-      // Step limit is naturally dictated by ADRS override during interaction
-      stepLimit = adrsState.effectiveMaxIter;
+      stepLimit =
+        effectiveMathMode === 2
+          ? Math.max(adrsState.effectiveMaxIter, 500)
+          : adrsState.effectiveMaxIter;
 
       this.devChannels.adrsScale.set(adrsState.renderScale);
-      this.devChannels.adrsIter.set(adrsState.effectiveMaxIter);
+      this.devChannels.adrsIter.set(interactMaxIterOverride);
       this.devChannels.budget.set(stepLimit);
     } else {
       stepLimit = this.budget.update(Math.max(1, gpuMs));
@@ -104,27 +140,14 @@ export class RenderOrchestrator {
       this.devChannels.budget.set(stepLimit);
     }
 
-    let effectiveMathMode = 0;
-    if (theme.renderMode === 'auto') {
-      if (state.zoom < 1e-5 && state.exponent === 2.0) {
-        effectiveMathMode = 1; // DS
-      } else {
-        effectiveMathMode = 0; // f32
-      }
-    } else {
-      effectiveMathMode = theme.renderMode === 'ds' && state.exponent === 2.0 ? 1 : 0;
-    }
-
-    this.devChannels.mathMode.set(effectiveMathMode);
-
     // Isolate context generation
     const context = buildMathContext(state, theme, interactMaxIterOverride, effectiveMathMode);
 
-    // Feed FSM
+    // Feed FSM (never stall on worker busy — inline Zhuoran rebasing renders smoothly with panOffset)
     const command = this.scheduler.update(
       context,
       isInteracting,
-      state.isWorkerBusy,
+      false,
       canvasSizeVersion,
       theme.themeVersion,
       snapshotRenderScale,

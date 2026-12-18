@@ -1,21 +1,13 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach } from 'vitest';
 import { buildMathContext } from '../mathContextAdapter';
 import { calculateMaxIter, viewportStore, type ViewportState } from '../viewportStore';
 import { renderStore, type RenderState } from '../renderStore';
-import { calculateSkipIter } from '../../../engine/seriesApproximation';
-
-vi.mock('../../../engine/seriesApproximation', () => ({
-  calculateSkipIter: vi.fn(),
-}));
 
 describe('mathContextAdapter', () => {
   let mockState: ViewportState;
   let mockTheme: RenderState;
 
   beforeEach(() => {
-    vi.mocked(calculateSkipIter).mockReset();
-    vi.mocked(calculateSkipIter).mockReturnValue(0);
-
     mockState = {
       ...viewportStore.getState(),
       anchorZr: '0.0',

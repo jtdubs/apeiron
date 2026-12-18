@@ -1,5 +1,6 @@
 import { viewportStore } from '../ui/stores/viewportStore';
 import { renderStore, THEMES } from '../ui/stores/renderStore';
+import { normalizeFloatExp } from './floatExp';
 
 let syncTimeout: number | null = null;
 let isInitializing = false;
@@ -16,12 +17,13 @@ export interface SerializedState {
     dcr: number;
     dci: number;
     z: number;
+    ze?: [number, number];
     sa: number;
     e: number;
   };
   r: {
     pn: string;
-    rm: 'auto' | 'f32' | 'ds';
+    rm: 'auto' | 'f32' | 'ds' | 'perturbation';
     cm: 'iteration' | 'stripe' | 'banded';
     sm: 'off' | '3d-topography' | 'soft-glow' | 'contours';
     gf: number;
@@ -54,6 +56,7 @@ export function serializeState(): string {
       dcr: v.deltaCr,
       dci: v.deltaCi,
       z: v.zoom,
+      ze: [v.zoomExp.mantissa, v.zoomExp.exp],
       sa: v.sliceAngle,
       e: v.exponent,
     },
@@ -91,6 +94,10 @@ export function deserializeState(hash: string): boolean {
     isInitializing = true;
 
     if (state.v) {
+      const parsedZoom =
+        Array.isArray(state.v.ze) && state.v.ze.length === 2
+          ? normalizeFloatExp(state.v.ze[0], state.v.ze[1])
+          : state.v.z;
       viewportStore
         .getState()
         .setAnchorsAndDeltas(
@@ -102,7 +109,7 @@ export function deserializeState(hash: string): boolean {
           state.v.dzi,
           state.v.dcr,
           state.v.dci,
-          state.v.z,
+          parsedZoom,
           state.v.sa,
           state.v.e,
         );
@@ -110,7 +117,7 @@ export function deserializeState(hash: string): boolean {
 
     if (state.r) {
       const rs = renderStore.getState();
-      if (state.r.rm) rs.setRenderMode(state.r.rm as 'auto' | 'f32' | 'ds');
+      if (state.r.rm) rs.setRenderMode(state.r.rm as 'auto' | 'f32' | 'ds' | 'perturbation');
       if (state.r.cm) rs.setColoringMode(state.r.cm);
       if (state.r.sm) rs.setSurfaceMode(state.r.sm);
       if (state.r.gf !== undefined) rs.setGlowFalloff(state.r.gf);

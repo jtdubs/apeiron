@@ -9,6 +9,7 @@ Welcome to the Apeiron documentation! This index serves as the entry point for a
 - [Headless Execution](architecture/headless-execution.md): The DOM-isolation rules and WebGPU dependency injection patterns enabling Deno testing.
 - [Code Layout & Nomenclature](process/code-layout.md): Physical directory structure and standardized component terminology boundaries.
 - [Core Math & Algorithms](design/engine/core-math.md): The native Rust/WASM arbitrary-precision calculation motor and ground-truth data generator.
+- [Deep Zoom Architecture](design/engine/deep-zoom.md): First-principles deep-zoom design (`ComplexExp`, dynamic fixed-point Rust core, inline Zhuoran rebasing, linear BLA, and 3-layer oracle testing).
 - [Execution Orchestration](design/engine/orchestration.md): The JS layer bridging WebWorkers and scheduling fractal evaluations.
 - [Temporal Pipeline & FSM](design/engine/temporal-pipeline.md): The performance framework governing multi-frame accumulation (supersampling) and interactive resolution scaling.
 - [WebGPU Passes](design/engine/webgpu-passes.md): The headless-capable WebGPU compute and rasterization pipelines.

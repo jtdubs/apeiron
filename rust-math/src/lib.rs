@@ -1,253 +1,221 @@
 use wasm_bindgen::prelude::*;
 
-pub mod glitch;
-pub mod complex;
-pub mod mandelbrot;
-pub mod reference_tree;
-pub mod solvers;
+pub mod bla;
+pub mod fixed;
+pub mod float_exp;
+pub mod oracle;
+pub mod orbit;
 
 #[path = "generated/layout.rs"]
 pub mod layout;
 
+use crate::bla::build_bla_table;
+use crate::fixed::{frac_limbs_for_zoom, Fixed};
+use crate::float_exp::FloatExp;
+use crate::oracle::evaluate_grid_oracle;
+use crate::orbit::{compute_julia_orbits, compute_mandelbrot_orbit, ReferenceOrbit};
+
+/// Fold a `FloatExp` pan delta (`delta_m * 2^delta_exp`, full 53-bit `f64` mantissa)
+/// into an arbitrary-precision decimal anchor string, formatted with enough decimal digits
+/// for `zoom_exp`.
 #[wasm_bindgen]
-pub struct MandelbrotOutput {
-    orbit_nodes: js_sys::Float64Array,
-    metadata: js_sys::Float64Array,
-    bla_grid_ds: js_sys::Float64Array,
-    bta_grid: js_sys::Float64Array,
+pub fn rebase_anchor(
+    anchor_str: &str,
+    delta_m: f64,
+    delta_exp: i32,
+    zoom_exp: i32,
+) -> Result<String, JsValue> {
+    let zoom_fe = FloatExp::new(0.5, zoom_exp);
+    let frac_limbs = frac_limbs_for_zoom(zoom_fe);
+    let anchor = Fixed::from_decimal_str(anchor_str, frac_limbs)
+        .map_err(|e| JsValue::from_str(&e))?;
+    let delta = Fixed::from_f64_exp(delta_m, delta_exp, frac_limbs);
+    let sum = anchor.add(&delta);
+
+    // ~0.30103 decimal digits per bit + 16 guard digits.
+    let neg_bits = (-zoom_exp).max(0) as f64;
+    let dec_places = ((neg_bits * std::f64::consts::LOG10_2).ceil() as usize) + 16;
+    Ok(sum.to_decimal_str(dec_places.max(20)))
 }
 
-impl From<crate::mandelbrot::MandelbrotOutput> for MandelbrotOutput {
-    fn from(native: crate::mandelbrot::MandelbrotOutput) -> Self {
-        MandelbrotOutput {
-            orbit_nodes: js_sys::Float64Array::from(&native.orbit_nodes[..]),
-            metadata: js_sys::Float64Array::from(&native.metadata[..]),
-            bla_grid_ds: js_sys::Float64Array::from(&native.bla_grid_ds[..]),
-            bta_grid: js_sys::Float64Array::from(&native.bta_grid[..]),
-        }
+fn pack_orbit_u32(orbit: &ReferenceOrbit) -> Vec<u32> {
+    let mut out = Vec::with_capacity(orbit.points.len() * layout::COMPLEX_EXP_WORDS);
+    for pt in &orbit.points {
+        pt.to_layout().push_u32s(&mut out);
     }
+    out
 }
 
+/// GPU-ready deep-zoom payload containing raw `u32` buffers matching `schema/MemoryLayout.json`.
 #[wasm_bindgen]
-impl MandelbrotOutput {
-    #[wasm_bindgen(getter)]
-    pub fn orbit_nodes(&self) -> js_sys::Float64Array {
-        self.orbit_nodes.clone()
-    }
-    #[wasm_bindgen(getter)]
-    pub fn metadata(&self) -> js_sys::Float64Array {
-        self.metadata.clone()
-    }
-    #[wasm_bindgen(getter)]
-    pub fn bla_grid_ds(&self) -> js_sys::Float64Array {
-        self.bla_grid_ds.clone()
-    }
-    #[wasm_bindgen(getter)]
-    pub fn bta_grid(&self) -> js_sys::Float64Array {
-        self.bta_grid.clone()
-    }
-}
-
-
-#[wasm_bindgen]
-pub struct RefineOutput {
-    cr: String,
-    ci: String,
-    ref_type: String,
-    period: u32,
-    pre_period: u32,
-    offset_cr: f64,
-    offset_ci: f64,
-}
-
-impl From<crate::solvers::RefineOutput> for RefineOutput {
-    fn from(native: crate::solvers::RefineOutput) -> Self {
-        RefineOutput {
-            cr: native.cr,
-            ci: native.ci,
-            ref_type: native.ref_type,
-            period: native.period,
-            pre_period: native.pre_period,
-            offset_cr: native.offset_cr,
-            offset_ci: native.offset_ci,
-        }
-    }
+pub struct DeepZoomPayload {
+    primary_orbit: js_sys::Uint32Array,
+    primary_bla: js_sys::Uint32Array,
+    primary_bla_offsets: js_sys::Uint32Array,
+    critical_orbit: js_sys::Uint32Array,
+    critical_bla: js_sys::Uint32Array,
+    critical_bla_offsets: js_sys::Uint32Array,
+    primary_len: u32,
+    critical_len: u32,
+    escaped_iter: u32,
+    escaped: bool,
 }
 
 #[wasm_bindgen]
-impl RefineOutput {
+impl DeepZoomPayload {
     #[wasm_bindgen(getter)]
-    pub fn cr(&self) -> String {
-        self.cr.clone()
+    pub fn primary_orbit(&self) -> js_sys::Uint32Array {
+        self.primary_orbit.clone()
     }
     #[wasm_bindgen(getter)]
-    pub fn ci(&self) -> String {
-        self.ci.clone()
+    pub fn primary_bla(&self) -> js_sys::Uint32Array {
+        self.primary_bla.clone()
     }
     #[wasm_bindgen(getter)]
-    pub fn ref_type(&self) -> String {
-        self.ref_type.clone()
+    pub fn primary_bla_offsets(&self) -> js_sys::Uint32Array {
+        self.primary_bla_offsets.clone()
     }
     #[wasm_bindgen(getter)]
-    pub fn period(&self) -> u32 {
-        self.period
+    pub fn critical_orbit(&self) -> js_sys::Uint32Array {
+        self.critical_orbit.clone()
     }
     #[wasm_bindgen(getter)]
-    pub fn pre_period(&self) -> u32 {
-        self.pre_period
+    pub fn critical_bla(&self) -> js_sys::Uint32Array {
+        self.critical_bla.clone()
     }
     #[wasm_bindgen(getter)]
-    pub fn offset_cr(&self) -> f64 {
-        self.offset_cr
+    pub fn critical_bla_offsets(&self) -> js_sys::Uint32Array {
+        self.critical_bla_offsets.clone()
     }
     #[wasm_bindgen(getter)]
-    pub fn offset_ci(&self) -> f64 {
-        self.offset_ci
+    pub fn primary_len(&self) -> u32 {
+        self.primary_len
     }
-}
-
-#[wasm_bindgen]
-pub fn refine_reference(cr_str: &str, ci_str: &str, max_iterations: u32) -> RefineOutput {
-    solvers::refine_reference(cr_str, ci_str, max_iterations).into()
-}
-
-#[wasm_bindgen]
-pub struct RebaseOutput {
-    zr: String,
-    zi: String,
-    cr: String,
-    ci: String,
-}
-
-impl From<crate::solvers::NativeRebaseOutput> for RebaseOutput {
-    fn from(native: crate::solvers::NativeRebaseOutput) -> Self {
-        RebaseOutput {
-            zr: native.zr,
-            zi: native.zi,
-            cr: native.cr,
-            ci: native.ci,
-        }
+    #[wasm_bindgen(getter)]
+    pub fn critical_len(&self) -> u32 {
+        self.critical_len
+    }
+    #[wasm_bindgen(getter)]
+    pub fn escaped_iter(&self) -> u32 {
+        self.escaped_iter
+    }
+    #[wasm_bindgen(getter)]
+    pub fn escaped(&self) -> bool {
+        self.escaped
     }
 }
 
-#[wasm_bindgen]
-impl RebaseOutput {
-    #[wasm_bindgen(getter)]
-    pub fn zr(&self) -> String { self.zr.clone() }
-    #[wasm_bindgen(getter)]
-    pub fn zi(&self) -> String { self.zi.clone() }
-    #[wasm_bindgen(getter)]
-    pub fn cr(&self) -> String { self.cr.clone() }
-    #[wasm_bindgen(getter)]
-    pub fn ci(&self) -> String { self.ci.clone() }
-}
-
+/// Compute single-reference orbit(s) and linear BLA table(s) for Mandelbrot or Julia deep zoom.
 #[wasm_bindgen]
 #[allow(clippy::too_many_arguments)]
-pub fn rebase_origin(
-    zr_str: &str,
-    zi_str: &str,
+pub fn compute_deep_zoom_payload(
     cr_str: &str,
     ci_str: &str,
-    dzr: f64,
-    dzi: f64,
-    dcr: f64,
-    dci: f64,
-) -> RebaseOutput {
-    solvers::rebase_origin(zr_str, zi_str, cr_str, ci_str, dzr, dzi, dcr, dci).into()
+    zr_str: &str,
+    zi_str: &str,
+    zoom_m: f32,
+    zoom_exp: i32,
+    max_iter: u32,
+    is_julia: bool,
+    aspect: f32,
+) -> Result<DeepZoomPayload, JsValue> {
+    let zoom = FloatExp::new(zoom_m, zoom_exp);
+    let frac_limbs = frac_limbs_for_zoom(zoom);
+
+    let cr = Fixed::from_decimal_str(cr_str, frac_limbs).map_err(|e| JsValue::from_str(&e))?;
+    let ci = Fixed::from_decimal_str(ci_str, frac_limbs).map_err(|e| JsValue::from_str(&e))?;
+
+    // Max |dc| across the viewport (diagonal half-width: sqrt(aspect^2 + 1) * zoom).
+    let diag = (aspect * aspect + 1.0).sqrt().max(1.0);
+    let max_dc = if is_julia {
+        FloatExp::ZERO
+    } else {
+        zoom.mul(FloatExp::from_f32(diag))
+    };
+
+    if is_julia {
+        let zr = Fixed::from_decimal_str(zr_str, frac_limbs).map_err(|e| JsValue::from_str(&e))?;
+        let zi = Fixed::from_decimal_str(zi_str, frac_limbs).map_err(|e| JsValue::from_str(&e))?;
+        let (primary, critical) = compute_julia_orbits(&zr, &zi, &cr, &ci, max_iter);
+
+        let primary_bla = build_bla_table(&primary.points, FloatExp::ZERO, true);
+        let critical_bla = build_bla_table(&critical.points, FloatExp::ZERO, true);
+
+        let p_orb = pack_orbit_u32(&primary);
+        let p_bla = primary_bla.pack_nodes_u32();
+        let c_orb = pack_orbit_u32(&critical);
+        let c_bla = critical_bla.pack_nodes_u32();
+
+        Ok(DeepZoomPayload {
+            primary_orbit: js_sys::Uint32Array::from(&p_orb[..]),
+            primary_bla: js_sys::Uint32Array::from(&p_bla[..]),
+            primary_bla_offsets: js_sys::Uint32Array::from(&primary_bla.level_offsets[..]),
+            critical_orbit: js_sys::Uint32Array::from(&c_orb[..]),
+            critical_bla: js_sys::Uint32Array::from(&c_bla[..]),
+            critical_bla_offsets: js_sys::Uint32Array::from(&critical_bla.level_offsets[..]),
+            primary_len: primary.points.len() as u32,
+            critical_len: critical.points.len() as u32,
+            escaped_iter: primary.escaped_iter,
+            escaped: primary.escaped,
+        })
+    } else {
+        let primary = compute_mandelbrot_orbit(&cr, &ci, max_iter);
+        let primary_bla = build_bla_table(&primary.points, max_dc, false);
+
+        let p_orb = pack_orbit_u32(&primary);
+        let p_bla = primary_bla.pack_nodes_u32();
+        let empty: [u32; 0] = [];
+
+        Ok(DeepZoomPayload {
+            primary_orbit: js_sys::Uint32Array::from(&p_orb[..]),
+            primary_bla: js_sys::Uint32Array::from(&p_bla[..]),
+            primary_bla_offsets: js_sys::Uint32Array::from(&primary_bla.level_offsets[..]),
+            critical_orbit: js_sys::Uint32Array::from(&empty[..]),
+            critical_bla: js_sys::Uint32Array::from(&empty[..]),
+            critical_bla_offsets: js_sys::Uint32Array::from(&empty[..]),
+            primary_len: primary.points.len() as u32,
+            critical_len: 0,
+            escaped_iter: primary.escaped_iter,
+            escaped: primary.escaped,
+        })
+    }
 }
 
+/// Layer 1 arbitrary-precision grid oracle exposed to WASM for headless Deno WebGPU differential tests.
+/// Returns a flat `Float32Array` of `[iter, escaped (0|1), smooth_iter]` per pixel (stride 3).
 #[wasm_bindgen]
-pub fn compute_payload(
-    tree: &mut crate::reference_tree::ReferenceTree,
-    node_id: u32,
-    points_json: &str,
-    max_iterations: u32,
-) -> Result<MandelbrotOutput, JsValue> {
-    match mandelbrot::compute(points_json, max_iterations, Some((node_id, tree))) {
-        Ok(native) => Ok(native.into()),
-        Err(e) => Err(JsValue::from_str(&e)),
-    }
-}
+#[allow(clippy::too_many_arguments)]
+pub fn evaluate_grid_oracle_wasm(
+    center_zr: &str,
+    center_zi: &str,
+    center_cr: &str,
+    center_ci: &str,
+    zoom_m: f32,
+    zoom_exp: i32,
+    is_julia: bool,
+    width: u32,
+    height: u32,
+    max_iter: u32,
+) -> Result<js_sys::Float32Array, JsValue> {
+    let zoom = FloatExp::new(zoom_m, zoom_exp);
+    let results = evaluate_grid_oracle(
+        center_zr,
+        center_zi,
+        center_cr,
+        center_ci,
+        zoom,
+        is_julia,
+        width as usize,
+        height as usize,
+        max_iter,
+    )
+    .map_err(|e| JsValue::from_str(&e))?;
 
-#[wasm_bindgen]
-pub struct ResolveOutput {
-    new_cr: String,
-    new_ci: String,
-    glitch_dr: f64,
-    glitch_di: f64,
-    orbit_nodes: js_sys::Float64Array,
-    metadata: js_sys::Float64Array,
-    bla_grid_ds: js_sys::Float64Array,
-    bta_grid: js_sys::Float64Array,
-    reference_tree: js_sys::Float64Array,
-}
-
-impl From<crate::glitch::ResolveOutput> for ResolveOutput {
-    fn from(native: crate::glitch::ResolveOutput) -> Self {
-        ResolveOutput {
-            new_cr: native.new_cr,
-            new_ci: native.new_ci,
-            glitch_dr: native.glitch_dr,
-            glitch_di: native.glitch_di,
-            orbit_nodes: js_sys::Float64Array::from(&native.payload.orbit_nodes[..]),
-            metadata: js_sys::Float64Array::from(&native.payload.metadata[..]),
-            bla_grid_ds: js_sys::Float64Array::from(&native.payload.bla_grid_ds[..]),
-            bta_grid: js_sys::Float64Array::from(&native.payload.bta_grid[..]),
-            reference_tree: js_sys::Float64Array::from(&native.reference_tree[..]),
-        }
+    let mut flat = Vec::with_capacity(results.len() * 3);
+    for r in results {
+        flat.push(r.iter as f32);
+        flat.push(if r.escaped { 1.0 } else { 0.0 });
+        flat.push(r.smooth_iter);
     }
-}
-
-#[wasm_bindgen]
-impl ResolveOutput {
-    #[wasm_bindgen(getter)]
-    pub fn new_cr(&self) -> String {
-        self.new_cr.clone()
-    }
-    #[wasm_bindgen(getter)]
-    pub fn new_ci(&self) -> String {
-        self.new_ci.clone()
-    }
-    #[wasm_bindgen(getter)]
-    pub fn glitch_dr(&self) -> f64 {
-        self.glitch_dr
-    }
-    #[wasm_bindgen(getter)]
-    pub fn glitch_di(&self) -> f64 {
-        self.glitch_di
-    }
-    #[wasm_bindgen(getter)]
-    pub fn orbit_nodes(&self) -> js_sys::Float64Array {
-        self.orbit_nodes.clone()
-    }
-    #[wasm_bindgen(getter)]
-    pub fn metadata(&self) -> js_sys::Float64Array {
-        self.metadata.clone()
-    }
-    #[wasm_bindgen(getter)]
-    pub fn bla_grid_ds(&self) -> js_sys::Float64Array {
-        self.bla_grid_ds.clone()
-    }
-    #[wasm_bindgen(getter)]
-    pub fn bta_grid(&self) -> js_sys::Float64Array {
-        self.bta_grid.clone()
-    }
-    #[wasm_bindgen(getter)]
-    pub fn reference_tree(&self) -> js_sys::Float64Array {
-        self.reference_tree.clone()
-    }
-}
-
-#[wasm_bindgen]
-pub fn resolve_glitches(
-    tree: &mut crate::reference_tree::ReferenceTree,
-    current_anchor_id: u32,
-    glitches_json: &str,
-    max_iterations: u32,
-) -> Result<ResolveOutput, JsValue> {
-    match glitch::resolve_glitches(tree, current_anchor_id, glitches_json, max_iterations) {
-        Ok(native) => Ok(native.into()),
-        Err(e) => Err(JsValue::from_str(&e)),
-    }
+    Ok(js_sys::Float32Array::from(&flat[..]))
 }

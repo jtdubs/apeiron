@@ -1,17 +1,48 @@
 import { createStore } from 'zustand/vanilla';
+import {
+  FLOAT_EXP_ZERO,
+  type FloatExp,
+  floatExpAdd,
+  floatExpClamp,
+  floatExpCompare,
+  floatExpFromNumber,
+  floatExpFromPowerOf10,
+  floatExpLog10,
+  floatExpMulScalar,
+  floatExpSub,
+  floatExpToNumber,
+} from '../../util/floatExp';
+
+export const DEEP_ZOOM_PERTURB_THRESHOLD = floatExpFromNumber(1e-11);
+export const DEEP_ZOOM_LOCK_THRESHOLD = floatExpFromNumber(1e-12);
+export const MIN_DEEP_ZOOM_EXP = floatExpFromPowerOf10(-1000);
+export const MAX_ZOOM_EXP = floatExpFromNumber(5.0);
+
+export function isDeepZoomLocked(zoomExp: FloatExp): boolean {
+  return floatExpCompare(zoomExp, DEEP_ZOOM_LOCK_THRESHOLD) < 0;
+}
+
+export function isPurePlane(sliceAngle: number): boolean {
+  return Math.abs(sliceAngle) < 1e-4 || Math.abs(sliceAngle - Math.PI / 2) < 1e-4;
+}
+
+export function snapSliceAngleToPlane(sliceAngle: number): number {
+  return sliceAngle >= Math.PI / 4 ? Math.PI / 2 : 0.0;
+}
 
 // Dynamic calculation based on log10 of scale.
 // scale = 2.0 -> zoom out. zoom 1e-5 -> highly zoomed in.
-export function calculateMaxIter(zoom: number): number {
-  if (zoom >= 1.0) return 150;
+export function calculateMaxIter(zoom: FloatExp | number): number {
+  const log10Zoom = typeof zoom === 'number' ? Math.log10(zoom) : floatExpLog10(zoom);
+  if (!Number.isFinite(log10Zoom) || log10Zoom >= 0.0) return 150;
 
   // A much steeper ramp for iterations to ensure deep-zoom structures
   // resolve completely into their "hairs" rather than capping out early.
   // zoom = 0.1 (1e-1) -> log10 is -1. 150 + 300 = 450.
   // zoom = 1e-5 -> log10 is -5. 150 + 1500 = 1650.
-  const iterations = Math.floor(150 - Math.log10(zoom) * 300);
+  const iterations = Math.floor(150 - log10Zoom * 300);
 
-  return Math.min(iterations, 20000); // hard cap just to prevent OS TDRs
+  return Math.min(iterations, 50000);
 }
 
 export interface ViewportState {
@@ -25,7 +56,18 @@ export interface ViewportState {
   deltaCr: number;
   deltaCi: number;
 
+  /** Residual FloatExp pan offset from the active deep-zoom reference anchor. */
+  panOffsetX: FloatExp;
+  panOffsetY: FloatExp;
+  /** Incremented whenever a new Rust deep-zoom reference orbit + BLA is uploaded. */
+  orbitVersion: number;
+  /** True once a valid deep-zoom reference orbit has been uploaded to the GPU. */
+  hasDeepOrbit: boolean;
+
   sliceAngle: number;
+  /** Authoritative extended-exponent scale (supports arbitrarily deep zooms, 1e-1000+). */
+  zoomExp: FloatExp;
+  /** Convenience f64 scale derived from zoomExp (underflows to 0 below ~5e-324). */
   zoom: number;
   exponent: number;
   paletteMaxIter: number;
@@ -41,6 +83,14 @@ export interface ViewportState {
   setIsTelemetryOpen: (isOpen: boolean) => void;
   setTelemetryDock: (dock: 'bottom' | 'right' | 'left') => void;
   setIsWorkerBusy: (busy: boolean) => void;
+  applyDeepOrbitAnchor: (
+    newCr: string,
+    newCi: string,
+    newZr: string,
+    newZi: string,
+    appliedPanX: FloatExp,
+    appliedPanY: FloatExp,
+  ) => void;
   setAnchorsAndDeltas: (
     azr: string,
     azi: string,
@@ -50,12 +100,15 @@ export interface ViewportState {
     dzi: number,
     dcr: number,
     dci: number,
-    zoom: number,
+    zoom: number | FloatExp,
     sliceAngle: number,
     exponent: number,
   ) => void;
+  panAndZoom: (ndcDx: number, ndcDy: number, deltaZoom: number, deltaAngle: number) => void;
   updateViewport: (deltaX: number, deltaY: number, deltaZoom: number, deltaAngle: number) => void;
 }
+
+const INITIAL_ZOOM_EXP = floatExpFromNumber(1.5);
 
 export const viewportStore = createStore<ViewportState>((set) => ({
   anchorZr: '0.0',
@@ -68,10 +121,16 @@ export const viewportStore = createStore<ViewportState>((set) => ({
   deltaCr: 0.0,
   deltaCi: 0.0,
 
+  panOffsetX: FLOAT_EXP_ZERO,
+  panOffsetY: FLOAT_EXP_ZERO,
+  orbitVersion: 0,
+  hasDeepOrbit: false,
+
   sliceAngle: 0.0,
+  zoomExp: INITIAL_ZOOM_EXP,
   zoom: 1.5,
   exponent: 2.0,
-  paletteMaxIter: calculateMaxIter(1.5),
+  paletteMaxIter: calculateMaxIter(INITIAL_ZOOM_EXP),
 
   interactionState: 'STATIC',
   debugViewMode: 0,
@@ -99,8 +158,29 @@ export const viewportStore = createStore<ViewportState>((set) => ({
   },
   setIsWorkerBusy: (isWorkerBusy) => set({ isWorkerBusy }),
 
-  setAnchorsAndDeltas: (azr, azi, acr, aci, dzr, dzi, dcr, dci, zoom, sliceAngle, exponent) =>
-    set({
+  applyDeepOrbitAnchor: (newCr, newCi, newZr, newZi, appliedPanX, appliedPanY) =>
+    set((state) => ({
+      anchorCr: newCr,
+      anchorCi: newCi,
+      anchorZr: newZr,
+      anchorZi: newZi,
+      deltaCr: 0.0,
+      deltaCi: 0.0,
+      deltaZr: 0.0,
+      deltaZi: 0.0,
+      panOffsetX: floatExpSub(state.panOffsetX, appliedPanX),
+      panOffsetY: floatExpSub(state.panOffsetY, appliedPanY),
+      hasDeepOrbit: true,
+      orbitVersion: state.orbitVersion + 1,
+    })),
+
+  setAnchorsAndDeltas: (azr, azi, acr, aci, dzr, dzi, dcr, dci, zoom, sliceAngle, exponent) => {
+    const zoomExp = typeof zoom === 'number' ? floatExpFromNumber(zoom) : zoom;
+    const zoomNum = typeof zoom === 'number' ? zoom : floatExpToNumber(zoom);
+    const isJulia = Math.abs(sliceAngle - Math.PI / 2) < 1e-4;
+    const panOffsetX = floatExpFromNumber(isJulia ? dzr : dcr);
+    const panOffsetY = floatExpFromNumber(isJulia ? dzi : dci);
+    return set({
       anchorZr: azr,
       anchorZi: azi,
       anchorCr: acr,
@@ -109,29 +189,79 @@ export const viewportStore = createStore<ViewportState>((set) => ({
       deltaZi: dzi,
       deltaCr: dcr,
       deltaCi: dci,
-      zoom,
+      panOffsetX,
+      panOffsetY,
+      hasDeepOrbit: false,
+      zoomExp,
+      zoom: zoomNum,
       sliceAngle,
       exponent,
-      paletteMaxIter: calculateMaxIter(zoom),
+      paletteMaxIter: calculateMaxIter(zoomExp),
+    });
+  },
+
+  panAndZoom: (ndcDx, ndcDy, deltaZoom, deltaAngle) =>
+    set((state) => {
+      const newZoomExp = floatExpClamp(
+        floatExpMulScalar(state.zoomExp, deltaZoom),
+        MIN_DEEP_ZOOM_EXP,
+        MAX_ZOOM_EXP,
+      );
+      const newZoom = floatExpToNumber(newZoomExp);
+      const locked = isDeepZoomLocked(newZoomExp);
+
+      let newAngle = locked
+        ? snapSliceAngleToPlane(state.sliceAngle)
+        : state.sliceAngle + deltaAngle;
+      if (newAngle < 0.0) newAngle = 0.0;
+      if (newAngle > Math.PI / 2) newAngle = Math.PI / 2;
+
+      const newExponent = locked ? 2.0 : state.exponent;
+
+      // Extended-exponent pan delta works seamlessly down to 1e-1000+.
+      const stepX = floatExpMulScalar(state.zoomExp, ndcDx);
+      const stepY = floatExpMulScalar(state.zoomExp, ndcDy);
+      const panOffsetX = floatExpAdd(state.panOffsetX, stepX);
+      const panOffsetY = floatExpAdd(state.panOffsetY, stepY);
+
+      const mathDx = floatExpToNumber(stepX);
+      const mathDy = floatExpToNumber(stepY);
+      const cosTheta = Math.cos(newAngle);
+      const sinTheta = Math.sin(newAngle);
+
+      return {
+        deltaZr: state.deltaZr + mathDx * sinTheta,
+        deltaZi: state.deltaZi + mathDy * sinTheta,
+        deltaCr: state.deltaCr + mathDx * cosTheta,
+        deltaCi: state.deltaCi + mathDy * cosTheta,
+        panOffsetX,
+        panOffsetY,
+        sliceAngle: newAngle,
+        exponent: newExponent,
+        zoomExp: newZoomExp,
+        zoom: newZoom,
+        paletteMaxIter: calculateMaxIter(newZoomExp),
+      };
     }),
 
   updateViewport: (deltaX, deltaY, deltaZoom, deltaAngle) =>
     set((state) => {
-      let newZoom = state.zoom * deltaZoom;
+      const newZoomExp = floatExpClamp(
+        floatExpMulScalar(state.zoomExp, deltaZoom),
+        MIN_DEEP_ZOOM_EXP,
+        MAX_ZOOM_EXP,
+      );
+      const newZoom = floatExpToNumber(newZoomExp);
+      const locked = isDeepZoomLocked(newZoomExp);
 
-      // DS Math Emulation (Task 047) unlocks perturbation boundaries down to ~1e-12 before f64 splits fail
-      if (newZoom < 1e-12) {
-        newZoom = 1e-12;
-      }
-      if (newZoom > 5.0) {
-        newZoom = 5.0; // Don't zoom too far out
-      }
-
-      let newAngle = state.sliceAngle + deltaAngle;
+      let newAngle = locked
+        ? snapSliceAngleToPlane(state.sliceAngle)
+        : state.sliceAngle + deltaAngle;
       if (newAngle < 0.0) newAngle = 0.0;
       if (newAngle > Math.PI / 2) newAngle = Math.PI / 2;
 
-      // When panning, we apply the delta vector along the current slice plane
+      const newExponent = locked ? 2.0 : state.exponent;
+
       const cosTheta = Math.cos(newAngle);
       const sinTheta = Math.sin(newAngle);
 
@@ -140,9 +270,13 @@ export const viewportStore = createStore<ViewportState>((set) => ({
         deltaZi: state.deltaZi + deltaY * sinTheta,
         deltaCr: state.deltaCr + deltaX * cosTheta,
         deltaCi: state.deltaCi + deltaY * cosTheta,
+        panOffsetX: floatExpAdd(state.panOffsetX, floatExpFromNumber(deltaX)),
+        panOffsetY: floatExpAdd(state.panOffsetY, floatExpFromNumber(deltaY)),
         sliceAngle: newAngle,
+        exponent: newExponent,
+        zoomExp: newZoomExp,
         zoom: newZoom,
-        paletteMaxIter: calculateMaxIter(newZoom),
+        paletteMaxIter: calculateMaxIter(newZoomExp),
       };
     }),
 }));

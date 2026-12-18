@@ -1,6 +1,11 @@
 import type { RenderFrameDescriptor } from './RenderFrameDescriptor';
+import { FLOAT_EXP_ZERO, floatExpFromNumber } from '../util/floatExp';
 import {
   CameraParams_SIZE,
+  CheckpointState_SIZE,
+  COMPLEX_EXP_WORDS,
+  DEEP_BLA_NODE_WORDS,
+  MAX_BLA_LEVELS,
   packCameraParams,
   packResolveUniforms,
   ResolveUniforms_SIZE,
@@ -76,12 +81,31 @@ export class AccumulationPass {
     return null;
   }
 
+  public async ensurePipeline(
+    exponentBranchMode: number,
+    mathComputeMode: number,
+    coloringMode: number,
+  ): Promise<GPUComputePipeline> {
+    const key = `${exponentBranchMode}_${mathComputeMode}_${coloringMode}`;
+    this.getPipeline(exponentBranchMode, mathComputeMode, coloringMode);
+    const entry = this.pipelineCache.get(key);
+    if (!entry) {
+      throw new Error(`Failed to initiate pipeline compilation for ${key}`);
+    }
+    return entry instanceof Promise ? await entry : entry;
+  }
+
   public getBindGroup(
     pipeline: GPUComputePipeline,
     prevFrameView: GPUTextureView,
     checkpointBuffer: GPUBuffer,
     completionFlagBuffer: GPUBuffer,
     targetView: GPUTextureView,
+    primaryOrbitBuffer: GPUBuffer,
+    criticalOrbitBuffer: GPUBuffer,
+    primaryBlaBuffer: GPUBuffer,
+    criticalBlaBuffer: GPUBuffer,
+    blaOffsetsBuffer: GPUBuffer,
   ): GPUBindGroup {
     return this.device.createBindGroup({
       layout: pipeline.getBindGroupLayout(0),
@@ -91,6 +115,11 @@ export class AccumulationPass {
         { binding: 5, resource: { buffer: checkpointBuffer } },
         { binding: 6, resource: { buffer: completionFlagBuffer } },
         { binding: 7, resource: targetView },
+        { binding: 8, resource: { buffer: primaryOrbitBuffer } },
+        { binding: 9, resource: { buffer: criticalOrbitBuffer } },
+        { binding: 10, resource: { buffer: primaryBlaBuffer } },
+        { binding: 11, resource: { buffer: criticalBlaBuffer } },
+        { binding: 12, resource: { buffer: blaOffsetsBuffer } },
       ],
     });
   }
@@ -226,6 +255,13 @@ export class PassManager {
   private gBufferTextureA: GPUTexture | null = null;
   private gBufferTextureB: GPUTexture | null = null;
   private checkpointBuffer: GPUBuffer | null = null;
+  private primaryOrbitBuffer: GPUBuffer;
+  private criticalOrbitBuffer: GPUBuffer;
+  private primaryBlaBuffer: GPUBuffer;
+  private criticalBlaBuffer: GPUBuffer;
+  private blaOffsetsBuffer: GPUBuffer;
+  private primaryOrbitLen = 0;
+  private criticalOrbitLen = 0;
   private pingPongTargetIsB = false;
 
   // Version counters replace string-based diffing.
@@ -271,6 +307,31 @@ export class PassManager {
 
     this.presentPass = new PresentationPass(device, resolveShaderCode, canvasFormat);
 
+    // Initialize minimal dummy orbit + BLA storage buffers so bind group 0 is always valid.
+    const dummyOrbitBytes = COMPLEX_EXP_WORDS * 4;
+    const dummyBlaBytes = DEEP_BLA_NODE_WORDS * 4;
+    const blaOffsetsBytes = (2 * MAX_BLA_LEVELS + 2) * 4;
+    this.primaryOrbitBuffer = device.createBuffer({
+      size: dummyOrbitBytes,
+      usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
+    });
+    this.criticalOrbitBuffer = device.createBuffer({
+      size: dummyOrbitBytes,
+      usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
+    });
+    this.primaryBlaBuffer = device.createBuffer({
+      size: dummyBlaBytes,
+      usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
+    });
+    this.criticalBlaBuffer = device.createBuffer({
+      size: dummyBlaBytes,
+      usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
+    });
+    this.blaOffsetsBuffer = device.createBuffer({
+      size: blaOffsetsBytes,
+      usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
+    });
+
     if (device.features.has('timestamp-query')) {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const isDeno = typeof (globalThis as any).Deno !== 'undefined';
@@ -294,6 +355,106 @@ export class PassManager {
     this.initGBuffer(this.width, this.height);
   }
 
+  public setDeepZoomOrbits(
+    primaryOrbit: Uint32Array,
+    primaryLen: number,
+    criticalOrbit?: Uint32Array,
+    criticalLen: number = 0,
+    primaryBla?: Uint32Array,
+    primaryBlaOffsets?: Uint32Array,
+    criticalBla?: Uint32Array,
+    criticalBlaOffsets?: Uint32Array,
+  ) {
+    const minOrbitBytes = COMPLEX_EXP_WORDS * 4;
+    const pBytes = Math.max(primaryOrbit.byteLength, minOrbitBytes);
+    if (this.primaryOrbitBuffer.size < pBytes) {
+      this.primaryOrbitBuffer.destroy();
+      this.primaryOrbitBuffer = this.device.createBuffer({
+        size: pBytes,
+        usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
+      });
+    }
+    if (primaryOrbit.byteLength > 0) {
+      this.device.queue.writeBuffer(
+        this.primaryOrbitBuffer,
+        0,
+        primaryOrbit.buffer,
+        primaryOrbit.byteOffset,
+        primaryOrbit.byteLength,
+      );
+    }
+    this.primaryOrbitLen = primaryLen;
+
+    const cBytes = Math.max(criticalOrbit ? criticalOrbit.byteLength : 0, minOrbitBytes);
+    if (this.criticalOrbitBuffer.size < cBytes) {
+      this.criticalOrbitBuffer.destroy();
+      this.criticalOrbitBuffer = this.device.createBuffer({
+        size: cBytes,
+        usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
+      });
+    }
+    if (criticalOrbit && criticalOrbit.byteLength > 0) {
+      this.device.queue.writeBuffer(
+        this.criticalOrbitBuffer,
+        0,
+        criticalOrbit.buffer,
+        criticalOrbit.byteOffset,
+        criticalOrbit.byteLength,
+      );
+    }
+    this.criticalOrbitLen = criticalLen;
+
+    const minBlaBytes = DEEP_BLA_NODE_WORDS * 4;
+    const pBlaBytes = Math.max(primaryBla ? primaryBla.byteLength : 0, minBlaBytes);
+    if (this.primaryBlaBuffer.size < pBlaBytes) {
+      this.primaryBlaBuffer.destroy();
+      this.primaryBlaBuffer = this.device.createBuffer({
+        size: pBlaBytes,
+        usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
+      });
+    }
+    if (primaryBla && primaryBla.byteLength > 0) {
+      this.device.queue.writeBuffer(
+        this.primaryBlaBuffer,
+        0,
+        primaryBla.buffer,
+        primaryBla.byteOffset,
+        primaryBla.byteLength,
+      );
+    }
+
+    const cBlaBytes = Math.max(criticalBla ? criticalBla.byteLength : 0, minBlaBytes);
+    if (this.criticalBlaBuffer.size < cBlaBytes) {
+      this.criticalBlaBuffer.destroy();
+      this.criticalBlaBuffer = this.device.createBuffer({
+        size: cBlaBytes,
+        usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
+      });
+    }
+    if (criticalBla && criticalBla.byteLength > 0) {
+      this.device.queue.writeBuffer(
+        this.criticalBlaBuffer,
+        0,
+        criticalBla.buffer,
+        criticalBla.byteOffset,
+        criticalBla.byteLength,
+      );
+    }
+
+    const packedOffsets = new Uint32Array(2 * MAX_BLA_LEVELS + 2);
+    const pLevels = Math.min(primaryBlaOffsets ? primaryBlaOffsets.length : 0, MAX_BLA_LEVELS);
+    for (let i = 0; i < pLevels; i++) {
+      packedOffsets[i] = primaryBlaOffsets![i];
+    }
+    const cLevels = Math.min(criticalBlaOffsets ? criticalBlaOffsets.length : 0, MAX_BLA_LEVELS);
+    for (let i = 0; i < cLevels; i++) {
+      packedOffsets[MAX_BLA_LEVELS + i] = criticalBlaOffsets![i];
+    }
+    packedOffsets[2 * MAX_BLA_LEVELS] = pLevels;
+    packedOffsets[2 * MAX_BLA_LEVELS + 1] = cLevels;
+    this.device.queue.writeBuffer(this.blaOffsetsBuffer, 0, packedOffsets);
+  }
+
   public initGBuffer(width: number, height: number) {
     this.width = width;
     this.height = height;
@@ -307,7 +468,8 @@ export class PassManager {
       usage:
         GPUTextureUsage.RENDER_ATTACHMENT |
         GPUTextureUsage.TEXTURE_BINDING |
-        GPUTextureUsage.STORAGE_BINDING,
+        GPUTextureUsage.STORAGE_BINDING |
+        GPUTextureUsage.COPY_SRC,
     };
 
     this.gBufferTextureA = this.device.createTexture(desc);
@@ -315,7 +477,7 @@ export class PassManager {
 
     if (this.checkpointBuffer) this.checkpointBuffer.destroy();
     this.checkpointBuffer = this.device.createBuffer({
-      size: this.width * this.height * 32, // 32 bytes per pixel (8 floats)
+      size: this.width * this.height * CheckpointState_SIZE * 4,
       usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
     });
 
@@ -332,6 +494,14 @@ export class PassManager {
     });
 
     this.pingPongTargetIsB = false;
+  }
+
+  public async ensurePipeline(
+    exponentBranchMode: number,
+    mathComputeMode: number,
+    coloringMode: number,
+  ): Promise<GPUComputePipeline> {
+    return this.accumPass.ensurePipeline(exponentBranchMode, mathComputeMode, coloringMode);
   }
 
   public getActiveGBuffer(): GPUTexture | null {
@@ -382,6 +552,9 @@ export class PassManager {
     const [, dz_low_x] = splitF64(desc.context.zr);
     const [, dz_low_y] = splitF64(desc.context.zi);
 
+    const zoomExp = desc.context.zoomExp ?? floatExpFromNumber(desc.context.zoom);
+    const panX = desc.context.panOffsetX ?? FLOAT_EXP_ZERO;
+    const panY = desc.context.panOffsetY ?? FLOAT_EXP_ZERO;
     const cameraData = packCameraParams({
       exponent: desc.context.exponent,
       zr: desc.context.zr,
@@ -395,6 +568,15 @@ export class PassManager {
       dz_low_x,
       dz_low_y,
       scale: desc.context.zoom,
+      scale_mantissa: zoomExp.mantissa,
+      scale_exp: zoomExp.exp,
+      primary_len: this.primaryOrbitLen,
+      critical_len: this.criticalOrbitLen,
+      is_julia: Math.abs(desc.context.sliceAngle - Math.PI / 2) < 1e-4 ? 1 : 0,
+      pan_x_m: panX.mantissa,
+      pan_x_exp: panX.exp,
+      pan_y_m: panY.mantissa,
+      pan_y_exp: panY.exp,
       aspect: aspectRatio,
       compute_max_iter: desc.context.computeMaxIter,
       slice_angle: desc.context.sliceAngle,
@@ -553,6 +735,11 @@ export class PassManager {
       this.checkpointBuffer!,
       this.completionFlagBuffer!,
       writeTex!.createView(),
+      this.primaryOrbitBuffer,
+      this.criticalOrbitBuffer,
+      this.primaryBlaBuffer,
+      this.criticalBlaBuffer,
+      this.blaOffsetsBuffer,
     );
 
     // Initialize completion flag to 1 (true) before the pass

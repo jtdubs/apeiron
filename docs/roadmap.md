@@ -133,3 +133,11 @@
 - [x] [Task 071: Rebasing & Reference Chains Implementation](tasks/completed/071-rebasing-implementation.md)
 - [ ] [Task 068: FloatExp Numerical Format](tasks/068-floatexp-research.md)
 - [x] [Task 090: Comparative Analysis of External Fractal Math Engines](../external/external-math-analysis.md)
+
+## Phase 20: Deep Zoom v2 (First-Principles Redesign)
+
+- [x] [Task 091: Phase A — FloatExp Coordinate Foundation & Schema Upgrade](tasks/completed/091-phase-a-floatexp-foundation.md)
+- [x] [Task 092: Phase B — Dynamic Binary Fixed-Point Rust Core, Linear BLA & Oracle Tests](tasks/completed/092-phase-b-rust-math-core.md)
+- [x] [Task 093: Phase C — WGSL `ComplexExp` Perturbation, Inline Zhuoran Rebasing & Deno Oracle Tests](tasks/completed/093-phase-c-wgsl-perturbation.md)
+- [x] [Task 094: Phase D — WebGPU Linear BLA Acceleration & Differential Verification](tasks/completed/094-phase-d-wgsl-bla.md)
+- [x] [Task 095: Phase E — Latest-Only WebWorker Orchestration & Deep-Zoom UX Boundaries](tasks/completed/095-phase-e-worker-and-ux.md)
