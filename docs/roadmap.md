@@ -142,3 +142,17 @@
 - [x] [Task 094: Phase D — WebGPU Linear BLA Acceleration & Differential Verification](tasks/completed/094-phase-d-wgsl-bla.md)
 - [x] [Task 095: Phase E — Latest-Only WebWorker Orchestration & Deep-Zoom UX Boundaries](tasks/completed/095-phase-e-worker-and-ux.md)
 - [x] [Task 096: Phase F — Tier 2 Native `f32` Perturbation, `ComplexExp` Fast-Path & Zero-Stall Accumulation](tasks/completed/096-phase-f-performance.md)
+
+## Phase 21: Deep-Zoom Quality & Exploration Polish
+
+- [ ] [Task 097: Smart Reference Selection (Viewport Probing & Nucleus Refinement)](tasks/097-smart-reference-selection.md)
+- [ ] [Task 098: WebGPU Histogram / Auto-Normalized Coloring](tasks/098-histogram-auto-coloring.md)
+- [ ] [Task 099: Deep-Zoom HUD, Full-Precision Coordinates & Bookmarks Gallery](tasks/099-deep-zoom-hud-and-bookmarks.md)
+
+## Phase 22: Ultra-Deep Performance & Creative Expansions
+
+- [ ] Karatsuba Multiplication in `rust-math/src/fixed.rs` (for `1e-400`–`1e-1000+` orbit speed)
+- [ ] Reference-Orbit Periodicity / Interior Early-Out in Perturbation Mode
+- [ ] Burning Ship Deep Zoom (`diffabs` identity + `ComplexExp` + inline rebasing)
+- [ ] Cinematic Deep-Zoom Flythrough Studio & Browser WebCodecs Video Export (cf. Phase 13 / `backlog/animation.md`)
+- [ ] Orbit Traps & WebGPU Compute Buddhabrot / Nebulabrot (cf. Phase 12)
