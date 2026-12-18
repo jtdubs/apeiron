@@ -4,8 +4,6 @@ This directory holds ephemeral operational work plans (`<name>-plan.md`) created
 
 Once 100% of a plan's batches are checked off (`- [x]`) and landed on `main`, the plan file is deleted and removed from the table below.
 
-*(Historical numbered tickets from earlier phases remain archived under `docs/tasks/`; new multi-step work uses ephemeral plans here.)*
-
 | Plan | Target Phase / Scope | Status |
 | :--- | :--- | :--- |
-| *(None — no active plans yet)* | | |
+| [phase-21-plan.md](phase-21-plan.md) | Phase 21: Histogram Auto-Coloring & Deep-Zoom HUD / Bookmarks | Active (0 / 2 batches landed) |

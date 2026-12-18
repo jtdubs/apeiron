@@ -72,7 +72,7 @@ Across all application layers, any identified bug or rendering glitch must be re
 
 ### Protocol Steps
 
-1. **Document:** Ensure the bug is detailed comprehensively in a `docs/tasks/` file.
+1. **Document:** Capture the failing coordinates, expected behavior, and observed failure clearly in your active work plan (`docs/plans/<name>-plan.md`) or issue description.
 2. **Research:** Review the implementation and relevant design documentation (e.g., `design/engine/core-math.md`, `design/engine/webgpu-passes.md`) to isolate the theoretical root causes (state machines, WebGPU float tolerances, worker starvation, etc.).
 3. **Reproduce via Test:** Create a deterministic test case that specifically detects the bug and fails under the current implementation. **Crucially, do not modify application source code during this step.** Whether it requires a new ground-truth entry in `tests/cases.json`, a new array validation in `engine.deno.ts`, or a UI state mock in Vitest, the test must capture the faulty state without altering application mechanics.
 4. **Fix and Validate:** Once a test definitively fails because of the documented bug, implement the patch in the application code. Iterate on the source code until the isolated test case succeeds, validating the resolution.

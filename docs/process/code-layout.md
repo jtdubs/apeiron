@@ -8,7 +8,7 @@ Apeiron utilizes a codebase structure that strictly segregates native WebAssembl
 
 ```text
 apeiron/
-├── package.json          (Root orchestrator/Husky configuration)
+├── package.json          (Root npm orchestrator & presubmit scripts)
 ├── vite.config.ts
 ├── tsconfig.json
 │
@@ -29,8 +29,8 @@ apeiron/
 │   ├── cases.json        (The master regression lockfile of test coordinates)
 │   └── artifacts/        (Cached WebGPU Float32Array buffers for strict regressions)
 │
-└── docs/                 (The existing architecture notes and tasks)
-    └── tasks/
+└── docs/                 (Architecture canon, process docs, and ephemeral work plans)
+    └── plans/
 ```
 
 ## 2. Vocabulary & Naming

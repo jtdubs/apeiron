@@ -32,6 +32,5 @@ Welcome to the Apeiron documentation! This index serves as the entry point for a
 - [Development Guide](process/development.md): Rules for local orchestration (`direnv` + `npm`), presubmit gates, and releases.
 - [Best Practices](process/best-practices.md): Core coding standards regarding cross-boundary data, FSM execution, shader modularization, and headless WGSL unit testing.
 - [Active Work Plans](plans/README.md): Ephemeral batch execution plans managed via `/plan-work`, `/implement`, `/review`, `/land`, and `/orchestrate`.
-- [Legacy Task Archive](tasks/template.md): Historical task tracking format and archived tickets from Phases 1–20.
 - [Roadmap](roadmap.md): Our strategic, phased sequencing plan.
 - [Test Plan & Diagnostics](process/test-plan.md): The execution model outlining headless "Fuzzy" Correctness data-testing against Rust buffers vs strict "Bit-Perfect" WebGPU regressions.

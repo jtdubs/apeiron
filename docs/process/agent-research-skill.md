@@ -70,7 +70,7 @@ Because this multi-agent process is asynchronous and heavily decoupled, the agen
 
 ### The Live Research Dashboard
 
-Upon receiving a research topic, the Coordinator must immediately create a tracking artifact (e.g., `docs/tasks/active_research.md`). This document acts as the live telemetry stream for the research job.
+Upon receiving a research topic, the Coordinator must immediately create a tracking artifact (e.g., in `scratch/` or the conversation artifact directory). This document acts as the live telemetry stream for the research job.
 
 1.  **State Table:** The dashboard must contain a Markdown table detailing every target URL and the current status of the Scribe assigned to it (e.g., `Pending`, `Extracting`, `Completed`, `Failed - 404`).
 2.  **Incremental File Drops:** Scribes and Intermediate phases must not hold data in memory. They must write their intermediate files (e.g., `scribe_source_1.md`, `math_core_draft.md`) directly into the file system (typically to a scratch or task directory) as soon as they complete. This allows the user to read the extracted knowledge in real-time while subsequent phases queue up.
