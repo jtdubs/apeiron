@@ -6,4 +6,4 @@ Once 100% of a plan's batches are checked off (`- [x]`) and landed on `main`, th
 
 | Plan | Target Phase / Scope | Status |
 | :--- | :--- | :--- |
-| *(none)* | — | All active plans landed |
+| [phase-22-plan.md](phase-22-plan.md) | Phase 22: Exploration Power-Tools & High-Res Export | Planned (0/5 batches landed) |
