@@ -56,6 +56,14 @@ export interface DeepZoomOrbitResponse {
   criticalLen: number;
   criticalBla: Uint32Array;
   criticalBlaOffsets: Uint32Array;
+  primaryCycleStart: number;
+  primaryCyclePeriod: number;
+  primaryTrapRSqM: number;
+  primaryTrapRSqExp: number;
+  primaryTrapDcSqM: number;
+  primaryTrapDcSqExp: number;
+  criticalCycleStart: number;
+  criticalCyclePeriod: number;
   escapedIter: number;
   escaped: boolean;
   error?: string;
@@ -127,6 +135,14 @@ async function handleDeepZoomOrbit(req: DeepZoomOrbitRequest): Promise<void> {
   const criticalLen = payload.critical_len;
   const criticalBla = payload.critical_bla;
   const criticalBlaOffsets = payload.critical_bla_offsets;
+  const primaryCycleStart = payload.primary_cycle_start;
+  const primaryCyclePeriod = payload.primary_cycle_period;
+  const primaryTrapRSqM = payload.primary_trap_r_sq_m;
+  const primaryTrapRSqExp = payload.primary_trap_r_sq_exp;
+  const primaryTrapDcSqM = payload.primary_trap_dc_sq_m;
+  const primaryTrapDcSqExp = payload.primary_trap_dc_sq_exp;
+  const criticalCycleStart = payload.critical_cycle_start;
+  const criticalCyclePeriod = payload.critical_cycle_period;
   const escapedIter = payload.escaped_iter;
   const escaped = payload.escaped;
   const refOffsetX: FloatExp = {
@@ -161,6 +177,14 @@ async function handleDeepZoomOrbit(req: DeepZoomOrbitRequest): Promise<void> {
     criticalLen,
     criticalBla,
     criticalBlaOffsets,
+    primaryCycleStart,
+    primaryCyclePeriod,
+    primaryTrapRSqM,
+    primaryTrapRSqExp,
+    primaryTrapDcSqM,
+    primaryTrapDcSqExp,
+    criticalCycleStart,
+    criticalCyclePeriod,
     escapedIter,
     escaped,
   };

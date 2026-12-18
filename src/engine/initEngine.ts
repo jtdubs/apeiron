@@ -1,9 +1,8 @@
 import type { MathContext, RenderFrameDescriptor } from './RenderFrameDescriptor';
 import type { RenderState } from '../ui/stores/renderStore';
-import { PassManager } from './PassManager';
+import { PassManager, type DeepZoomOrbitPayload } from './PassManager';
 import {
   renderOffscreenTiled,
-  type DeepZoomOrbitPayload,
   type OffscreenExportOptions,
   type OffscreenExportResult,
 } from './OffscreenExporter';
@@ -14,16 +13,7 @@ export interface ApeironEngine {
   context: GPUCanvasContext | null;
 
   renderFrame: (desc: RenderFrameDescriptor) => void;
-  setDeepZoomOrbits: (
-    primaryOrbit: Uint32Array,
-    primaryLen: number,
-    criticalOrbit?: Uint32Array,
-    criticalLen?: number,
-    primaryBla?: Uint32Array,
-    primaryBlaOffsets?: Uint32Array,
-    criticalBla?: Uint32Array,
-    criticalBlaOffsets?: Uint32Array,
-  ) => void;
+  setDeepZoomOrbits: (payload: DeepZoomOrbitPayload) => void;
   exportStill: (
     width: number,
     height: number,
@@ -108,37 +98,10 @@ export async function initEngine(
     passManager.render(context.getCurrentTexture().createView(), canvas.width, canvas.height, desc);
   };
 
-  const setDeepZoomOrbits = (
-    primaryOrbit: Uint32Array,
-    primaryLen: number,
-    criticalOrbit?: Uint32Array,
-    criticalLen?: number,
-    primaryBla?: Uint32Array,
-    primaryBlaOffsets?: Uint32Array,
-    criticalBla?: Uint32Array,
-    criticalBlaOffsets?: Uint32Array,
-  ) => {
-    cachedOrbits = {
-      primaryOrbit,
-      primaryLen,
-      criticalOrbit,
-      criticalLen,
-      primaryBla,
-      primaryBlaOffsets,
-      criticalBla,
-      criticalBlaOffsets,
-    };
+  const setDeepZoomOrbits = (payload: DeepZoomOrbitPayload) => {
+    cachedOrbits = payload;
     if (!passManager) return;
-    passManager.setDeepZoomOrbits(
-      primaryOrbit,
-      primaryLen,
-      criticalOrbit,
-      criticalLen,
-      primaryBla,
-      primaryBlaOffsets,
-      criticalBla,
-      criticalBlaOffsets,
-    );
+    passManager.setDeepZoomOrbits(payload);
   };
 
   const exportStill = (

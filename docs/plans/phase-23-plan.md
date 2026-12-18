@@ -40,7 +40,7 @@ Operational batch plan for **Phase 23** of [docs/roadmap.md](../roadmap.md):
   - **Verification Tier**: Tier 1: Pure Host
   - **Suggested Worktree Name**: `.worktrees/phase23-periodicity-rust`
 
-- [ ] **Batch 3: GPU Cycle Wrapping & Interior Early-Out (`schema` + WGSL + `PassManager` + Deno Oracle)**
+- [x] **Batch 3: GPU Cycle Wrapping & Interior Early-Out (`schema` + WGSL + `PassManager` + Deno Oracle)**
   - **Scope & Primary Files**:
     - Update `schema/MemoryLayout.json` and run `npm run build:deps` — append 8 fields (32 bytes, keeping `CameraParams` 16-byte aligned at 192 bytes): `primary_cycle_start: u32`, `primary_cycle_period: u32`, `primary_trap_r_sq_m: f32`, `primary_trap_r_sq_exp: i32`, `primary_trap_dc_sq_m: f32`, `primary_trap_dc_sq_exp: i32`, `critical_cycle_start: u32`, `critical_cycle_period: u32`.
     - Update `src/engine/shaders/escape/perturbation_exp.wgsl` (Tier 3) and `src/engine/shaders/escape/perturbation_f32.wgsl` (Tier 2):

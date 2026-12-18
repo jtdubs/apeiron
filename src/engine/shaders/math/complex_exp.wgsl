@@ -6,6 +6,10 @@
 // - ComplexExp (from generated/layout.wgsl): (re + i * im) * 2^exp, with
 //   re == 0.0 && im == 0.0 && exp == 0 for zero, else 0.5 <= max(|re|, |im|) < 1.0.
 
+// Exponent floor below which FloatExp/ComplexExp products flush to zero,
+// matching rust-math/src/float_exp.rs to prevent i32 exponent wraparound on superattracting orbits.
+const MIN_FINITE_EXP: i32 = -500000000;
+
 struct FloatExp {
   m: f32,
   exp: i32,
@@ -75,7 +79,14 @@ fn fe_mul(a: FloatExp, b: FloatExp) -> FloatExp {
   if (a.m == 0.0 || b.m == 0.0) {
     return fe_zero();
   }
-  return fe_normalize(a.m * b.m, a.exp + b.exp);
+  if (a.exp < MIN_FINITE_EXP || b.exp < MIN_FINITE_EXP) {
+    return fe_zero();
+  }
+  let exp = a.exp + b.exp;
+  if (exp < MIN_FINITE_EXP) {
+    return fe_zero();
+  }
+  return fe_normalize(a.m * b.m, exp);
 }
 
 fn fe_div(a: FloatExp, b: FloatExp) -> FloatExp {
@@ -127,6 +138,10 @@ fn fe_lt_nonneg(a: FloatExp, b: FloatExp) -> bool {
 
 fn fe_gt_nonneg(a: FloatExp, b: FloatExp) -> bool {
   return fe_lt_nonneg(b, a);
+}
+
+fn fe_le_nonneg(a: FloatExp, b: FloatExp) -> bool {
+  return !fe_lt_nonneg(b, a);
 }
 
 // ─── ComplexExp ──────────────────────────────────────────────────────────────
@@ -221,13 +236,20 @@ fn ce_mul(a: ComplexExp, b: ComplexExp) -> ComplexExp {
   if (ce_is_zero(a) || ce_is_zero(b)) {
     return ce_zero();
   }
+  if (a.exp < MIN_FINITE_EXP || b.exp < MIN_FINITE_EXP) {
+    return ce_zero();
+  }
+  let exp = a.exp + b.exp;
+  if (exp < MIN_FINITE_EXP) {
+    return ce_zero();
+  }
   let re = a.re * b.re - a.im * b.im;
   let im = a.re * b.im + a.im * b.re;
-  return ce_normalize(re, im, a.exp + b.exp);
+  return ce_normalize(re, im, exp);
 }
 
 fn ce_sq(z: ComplexExp) -> ComplexExp {
-  if (ce_is_zero(z)) {
+  if (ce_is_zero(z) || z.exp < MIN_FINITE_EXP / 2) {
     return ce_zero();
   }
   let re = z.re * z.re - z.im * z.im;
@@ -236,7 +258,7 @@ fn ce_sq(z: ComplexExp) -> ComplexExp {
 }
 
 fn ce_norm_sq(z: ComplexExp) -> FloatExp {
-  if (ce_is_zero(z)) {
+  if (ce_is_zero(z) || z.exp < MIN_FINITE_EXP / 2) {
     return fe_zero();
   }
   return fe_normalize(z.re * z.re + z.im * z.im, z.exp + z.exp);

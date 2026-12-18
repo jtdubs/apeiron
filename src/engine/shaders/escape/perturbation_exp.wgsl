@@ -100,31 +100,53 @@ fn calculate_perturbation_exp(
     }
   }
 
+  let dc_norm_sq = ce_norm_sq(dc);
+  let primary_trap_r_sq = FloatExp(camera.primary_trap_r_sq_m, camera.primary_trap_r_sq_exp);
+  let primary_trap_dc_sq = FloatExp(camera.primary_trap_dc_sq_m, camera.primary_trap_dc_sq_exp);
+  let has_primary_trap = camera.primary_cycle_period > 0u && primary_trap_r_sq.m > 0.0;
+  let dc_in_trap = is_julia || (primary_trap_dc_sq.m > 0.0 && fe_le_nonneg(dc_norm_sq, primary_trap_dc_sq));
+
   let step_budget = max(u32(camera.step_limit), 1u);
   var work_steps: u32 = 0u;
 
   while (iter < max_iter && work_steps < step_budget) {
-    let active_len = select(primary_len, critical_len, is_julia && on_critical);
+    let use_crit = is_julia && on_critical;
+    let active_len = select(primary_len, critical_len, use_crit);
     if (active_len == 0u) {
       break;
     }
 
+    let active_cycle_start = select(camera.primary_cycle_start, camera.critical_cycle_start, use_crit);
+    let active_cycle_period = select(camera.primary_cycle_period, camera.critical_cycle_period, use_crit);
+    let is_periodic = active_cycle_period > 0u;
+
+    // 1. Contraction interior early-out BEFORE BLA:
+    if (!use_crit && has_primary_trap && dc_in_trap && ref_iter == camera.primary_cycle_start) {
+      let dz_trap_norm_sq = ce_norm_sq(dz);
+      if (fe_lt_nonneg(dz_trap_norm_sq, primary_trap_r_sq)) {
+        let ret = vec4<f32>(max_iter_f, 0.0, 0.0, 0.0);
+        checkpoint[pixel_idx] = CheckpointState(
+          ret.x, 0.0, ret.y, 0.0, ret.z, ret.w, -1.0, 0.0, 0, 0, 0u, 0u
+        );
+        return ret;
+      }
+    }
+
     let safe_ref_idx = min(ref_iter, active_len - 1u);
     var z_ref: ComplexExp;
-    if (is_julia && on_critical) {
+    if (use_crit) {
       z_ref = critical_orbit[safe_ref_idx];
     } else {
       z_ref = primary_orbit[safe_ref_idx];
     }
 
-    // Fast-path: when |dz| << |z_ref| and we're not at the end of the orbit,
+    // Fast-path: when |dz| << |z_ref| and we're not at the end of a non-periodic orbit,
     // z_full cannot escape or trigger rebasing — attempt linear BLA skip directly
     // BEFORE paying for ce_add(z_ref, dz) and ce_norm_sq(z_full)!
-    let use_crit_bla = is_julia && on_critical;
-    let num_levels = bla_offsets[select(2u * MAX_BLA_LEVELS, 2u * MAX_BLA_LEVELS + 1u, use_crit_bla)];
-    if (ref_iter > 0u && num_levels > 0u && ref_iter + 1u < active_len && dz.exp < z_ref.exp - 3) {
+    let num_levels = bla_offsets[select(2u * MAX_BLA_LEVELS, 2u * MAX_BLA_LEVELS + 1u, use_crit)];
+    if (ref_iter > 0u && num_levels > 0u && (is_periodic || ref_iter + 1u < active_len) && dz.exp < z_ref.exp - 3) {
       let dz_norm_sq_fast = ce_norm_sq(dz);
-      let offsets_base = select(0u, MAX_BLA_LEVELS, use_crit_bla);
+      let offsets_base = select(0u, MAX_BLA_LEVELS, use_crit);
       let tz = countTrailingZeros(ref_iter);
       let max_level = min(tz, num_levels - 1u);
       var skipped = false;
@@ -132,12 +154,13 @@ fn calculate_perturbation_exp(
       for (var l_i: i32 = i32(max_level); l_i >= 0; l_i -= 1) {
         let level = u32(l_i);
         let steps = 1u << level;
-        if (iter + steps > max_iter || ref_iter + steps >= active_len) {
+        let exceeds_orbit = select(ref_iter + steps >= active_len, ref_iter + steps > active_len, is_periodic);
+        if (iter + steps > max_iter || exceeds_orbit) {
           continue;
         }
         let idx = bla_offsets[offsets_base + level] + (ref_iter >> level);
         var node: DeepBLANode;
-        if (use_crit_bla) {
+        if (use_crit) {
           node = critical_bla[idx];
         } else {
           node = primary_bla[idx];
@@ -155,6 +178,9 @@ fn calculate_perturbation_exp(
           }
           iter += steps;
           ref_iter += steps;
+          if (is_periodic && ref_iter >= active_len) {
+            ref_iter = active_cycle_start;
+          }
           work_steps += 1u;
           skipped = true;
           break;
@@ -185,10 +211,11 @@ fn calculate_perturbation_exp(
     let dz_norm_sq = ce_norm_sq(dz);
 
     // Inline Zhuoran rebasing:
-    // If |Z_n + dz|^2 < |dz|^2 OR we hit the end of the active reference orbit,
+    // If |Z_n + dz|^2 < |dz|^2 OR we hit the end of a non-periodic reference orbit,
     // rebase onto the critical orbit (index 0, where Z_0 = 0).
+    // Periodic orbits wrap to cycle_start instead of rebasing at active_len - 1.
     let should_rebase = (fe_lt_nonneg(z_norm_sq, dz_norm_sq) && (ref_iter > 0u || !on_critical))
-      || (ref_iter + 1u >= active_len);
+      || (!is_periodic && ref_iter + 1u >= active_len);
 
     if (should_rebase) {
       let two_z_der = ce_mul(ce_scale_2(z_full, 1), der);
@@ -204,7 +231,13 @@ fn calculate_perturbation_exp(
       iter += 1u;
       work_steps += 1u;
       let next_len = select(primary_len, critical_len, is_julia);
-      ref_iter = min(1u, max(next_len, 1u) - 1u);
+      let next_cycle_start = select(camera.primary_cycle_start, camera.critical_cycle_start, is_julia);
+      let next_cycle_period = select(camera.primary_cycle_period, camera.critical_cycle_period, is_julia);
+      if (next_cycle_period > 0u) {
+        ref_iter = select(1u, next_cycle_start, 1u >= next_len);
+      } else {
+        ref_iter = min(1u, max(next_len, 1u) - 1u);
+      }
       continue;
     }
 
@@ -222,6 +255,9 @@ fn calculate_perturbation_exp(
     dz = ce_add(ce_mul(two_z_plus_dz, dz), dc);
     iter += 1u;
     ref_iter += 1u;
+    if (is_periodic && ref_iter >= active_len) {
+      ref_iter = active_cycle_start;
+    }
     work_steps += 1u;
   }
 

@@ -104,18 +104,42 @@ fn calculate_perturbation_f32(
     }
   }
 
+  // Unsquared L-infinity trap bounds immune to f32 squaring underflow down to ~1e-28.
+  let trap_r = fe_sqrt_to_f32(camera.primary_trap_r_sq_m, camera.primary_trap_r_sq_exp);
+  let trap_dc = fe_sqrt_to_f32(camera.primary_trap_dc_sq_m, camera.primary_trap_dc_sq_exp);
+  let dc_bound = max(abs(dc.x), abs(dc.y)) * 1.4142136;
+  let has_primary_trap = camera.primary_cycle_period > 0u && trap_r > 0.0;
+  let dc_in_trap = is_julia || (trap_dc > 0.0 && dc_bound <= trap_dc);
+
   let step_budget = max(u32(camera.step_limit), 1u);
   var work_steps: u32 = 0u;
 
   while (iter < max_iter && work_steps < step_budget) {
-    let active_len = select(primary_len, critical_len, is_julia && on_critical);
+    let use_crit = is_julia && on_critical;
+    let active_len = select(primary_len, critical_len, use_crit);
     if (active_len == 0u) {
       break;
     }
 
+    let active_cycle_start = select(camera.primary_cycle_start, camera.critical_cycle_start, use_crit);
+    let active_cycle_period = select(camera.primary_cycle_period, camera.critical_cycle_period, use_crit);
+    let is_periodic = active_cycle_period > 0u;
+    let dz_inf = max(abs(dz.x), abs(dz.y));
+
+    // 1. Contraction interior early-out BEFORE BLA (unsquared L-infinity bound):
+    if (!use_crit && has_primary_trap && dc_in_trap && ref_iter == camera.primary_cycle_start) {
+      if (dz_inf * 1.4142136 < trap_r) {
+        let ret = vec4<f32>(max_iter_f, 0.0, 0.0, 0.0);
+        checkpoint[pixel_idx] = CheckpointState(
+          ret.x, 0.0, ret.y, 0.0, ret.z, ret.w, -1.0, 0.0, 0, 0, 0u, 0u
+        );
+        return ret;
+      }
+    }
+
     let safe_ref_idx = min(ref_iter, active_len - 1u);
     var z_ref_ce: ComplexExp;
-    if (is_julia && on_critical) {
+    if (use_crit) {
       z_ref_ce = critical_orbit[safe_ref_idx];
     } else {
       z_ref_ce = primary_orbit[safe_ref_idx];
@@ -123,14 +147,12 @@ fn calculate_perturbation_f32(
     let z_ref = ce_to_vec2(z_ref_ce);
 
     // Fast-path linear BLA skip using unsquared L-infinity bound (|dz|_inf * sqrt(2) < R).
-    let use_crit_bla = is_julia && on_critical;
-    let num_levels = bla_offsets[select(2u * MAX_BLA_LEVELS, 2u * MAX_BLA_LEVELS + 1u, use_crit_bla)];
-    let dz_inf = max(abs(dz.x), abs(dz.y));
+    let num_levels = bla_offsets[select(2u * MAX_BLA_LEVELS, 2u * MAX_BLA_LEVELS + 1u, use_crit)];
     let z_ref_inf = max(abs(z_ref.x), abs(z_ref.y));
 
-    if (ref_iter > 0u && num_levels > 0u && ref_iter + 1u < active_len && dz_inf * 8.0 < z_ref_inf) {
+    if (ref_iter > 0u && num_levels > 0u && (is_periodic || ref_iter + 1u < active_len) && dz_inf * 8.0 < z_ref_inf) {
       let dz_bound = dz_inf * 1.4142136;
-      let offsets_base = select(0u, MAX_BLA_LEVELS, use_crit_bla);
+      let offsets_base = select(0u, MAX_BLA_LEVELS, use_crit);
       let tz = countTrailingZeros(ref_iter);
       let max_level = min(tz, num_levels - 1u);
       var skipped = false;
@@ -138,12 +160,13 @@ fn calculate_perturbation_f32(
       for (var l_i: i32 = i32(max_level); l_i >= 0; l_i -= 1) {
         let level = u32(l_i);
         let steps = 1u << level;
-        if (iter + steps > max_iter || ref_iter + steps >= active_len) {
+        let exceeds_orbit = select(ref_iter + steps >= active_len, ref_iter + steps > active_len, is_periodic);
+        if (iter + steps > max_iter || exceeds_orbit) {
           continue;
         }
         let idx = bla_offsets[offsets_base + level] + (ref_iter >> level);
         var node: DeepBLANode;
-        if (use_crit_bla) {
+        if (use_crit) {
           node = critical_bla[idx];
         } else {
           node = primary_bla[idx];
@@ -171,6 +194,9 @@ fn calculate_perturbation_f32(
               }
               iter += steps;
               ref_iter += steps;
+              if (is_periodic && ref_iter >= active_len) {
+                ref_iter = active_cycle_start;
+              }
               work_steps += 1u;
               skipped = true;
               break;
@@ -227,7 +253,8 @@ fn calculate_perturbation_f32(
       }
     }
 
-    let should_rebase = (z_smaller && (ref_iter > 0u || !on_critical)) || (ref_iter + 1u >= active_len);
+    let should_rebase = (z_smaller && (ref_iter > 0u || !on_critical))
+      || (!is_periodic && ref_iter + 1u >= active_len);
     if (should_rebase) {
       dz = z_full;
       on_critical = true;
@@ -235,7 +262,13 @@ fn calculate_perturbation_f32(
       iter += 1u;
       work_steps += 1u;
       let next_len = select(primary_len, critical_len, is_julia);
-      ref_iter = min(1u, max(next_len, 1u) - 1u);
+      let next_cycle_start = select(camera.primary_cycle_start, camera.critical_cycle_start, is_julia);
+      let next_cycle_period = select(camera.primary_cycle_period, camera.critical_cycle_period, is_julia);
+      if (next_cycle_period > 0u) {
+        ref_iter = select(1u, next_cycle_start, 1u >= next_len);
+      } else {
+        ref_iter = min(1u, max(next_len, 1u) - 1u);
+      }
       continue;
     }
 
@@ -244,6 +277,9 @@ fn calculate_perturbation_f32(
     dz = complex_mul(two_z_plus_dz, dz) + dc;
     iter += 1u;
     ref_iter += 1u;
+    if (is_periodic && ref_iter >= active_len) {
+      ref_iter = active_cycle_start;
+    }
     work_steps += 1u;
   }
 

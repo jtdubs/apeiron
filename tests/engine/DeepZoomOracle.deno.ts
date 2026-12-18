@@ -5,6 +5,7 @@ import path from 'node:path';
 import initWasm, {
   compute_deep_zoom_payload,
   evaluate_grid_oracle_wasm,
+  find_minibrot_nucleus_wasm,
 } from '../../src/engine/math-workers/wasm/rust_math.js';
 import { initEngine } from '../../src/engine/initEngine.ts';
 import { PassManager } from '../../src/engine/PassManager.ts';
@@ -103,6 +104,8 @@ async function assertGpuMatchesOracle(
     mathMode?: number;
     requireMixedEscape?: boolean;
     requireOffsetRef?: boolean;
+    requirePeriodic?: boolean;
+    requireNonZeroTrap?: boolean;
   },
 ) {
   const { device, mathShader, resolveShader, histogramShader } = await getShared();
@@ -120,6 +123,8 @@ async function assertGpuMatchesOracle(
     mathMode = 2,
     requireMixedEscape,
     requireOffsetRef,
+    requirePeriodic,
+    requireNonZeroTrap,
   } = opts;
 
   const zoomFe = floatExpFromPowerOf10(zoomExp10, zoomCoeff);
@@ -160,10 +165,38 @@ async function assertGpuMatchesOracle(
   const criticalLen = payload.critical_len;
   const criticalBla = payload.critical_bla;
   const criticalBlaOffsets = payload.critical_bla_offsets;
+  const primaryCycleStart = payload.primary_cycle_start;
+  const primaryCyclePeriod = payload.primary_cycle_period;
+  const primaryTrapRSqM = payload.primary_trap_r_sq_m;
+  const primaryTrapRSqExp = payload.primary_trap_r_sq_exp;
+  const primaryTrapDcSqM = payload.primary_trap_dc_sq_m;
+  const primaryTrapDcSqExp = payload.primary_trap_dc_sq_exp;
+  const criticalCycleStart = payload.critical_cycle_start;
+  const criticalCyclePeriod = payload.critical_cycle_period;
   const refOffsetX = { mantissa: payload.ref_offset_x_m, exp: payload.ref_offset_x_exp };
   const refOffsetY = { mantissa: payload.ref_offset_y_m, exp: payload.ref_offset_y_exp };
   const refEscaped = payload.escaped;
   payload.free();
+
+  if (requirePeriodic) {
+    if (primaryCyclePeriod === 0) {
+      throw new Error(
+        `[${label}] Expected periodic reference orbit (primaryCyclePeriod > 0), got 0`,
+      );
+    }
+    if (primaryLen >= maxIter) {
+      throw new Error(
+        `[${label}] Expected early periodic orbit halting (primaryLen < maxIter), got ${primaryLen} >= ${maxIter}`,
+      );
+    }
+  }
+  if (requireNonZeroTrap) {
+    if (!(primaryTrapRSqM > 0)) {
+      throw new Error(
+        `[${label}] Expected non-zero interior trap (primaryTrapRSqM > 0), got ${primaryTrapRSqM}`,
+      );
+    }
+  }
 
   if (requireOffsetRef) {
     if (refOffsetX.mantissa === 0 && refOffsetY.mantissa === 0) {
@@ -252,14 +285,23 @@ async function assertGpuMatchesOracle(
   device.pushErrorScope('validation');
   await pm.ensurePipeline(1, mathMode, 0);
 
-  // Pass A: BLA OFF
-  pm.setDeepZoomOrbits(primaryOrbit, primaryLen, criticalOrbit, criticalLen);
+  // Pass A: BLA & interior trap OFF (cycle-wrapping metadata preserved so truncated periodic orbits wrap)
+  pm.setDeepZoomOrbits({
+    primaryOrbit,
+    primaryLen,
+    criticalOrbit,
+    criticalLen,
+    primaryCycleStart,
+    primaryCyclePeriod,
+    criticalCycleStart,
+    criticalCyclePeriod,
+  });
   pm.render(dummyTarget.createView(), width, height, desc);
   await device.queue.onSubmittedWorkDone();
   const gpuNoBla = await readGBufferRGBA32F(device, pm.getActiveGBuffer()!, width, height);
 
-  // Pass B: BLA ON
-  pm.setDeepZoomOrbits(
+  // Pass B: BLA & interior trap ON
+  pm.setDeepZoomOrbits({
     primaryOrbit,
     primaryLen,
     criticalOrbit,
@@ -268,7 +310,15 @@ async function assertGpuMatchesOracle(
     primaryBlaOffsets,
     criticalBla,
     criticalBlaOffsets,
-  );
+    primaryCycleStart,
+    primaryCyclePeriod,
+    primaryTrapRSqM,
+    primaryTrapRSqExp,
+    primaryTrapDcSqM,
+    primaryTrapDcSqExp,
+    criticalCycleStart,
+    criticalCyclePeriod,
+  });
   pm.render(dummyTarget.createView(), width, height, desc);
   await device.queue.onSubmittedWorkDone();
   const gpuBla = await readGBufferRGBA32F(device, pm.getActiveGBuffer()!, width, height);
@@ -708,5 +758,168 @@ Deno.test({
       requireMixedEscape: true,
       requireOffsetRef: true,
     });
+  },
+});
+
+Deno.test({
+  name: 'Layer 3 Periodic Cycle Wrapping & Interior Trap: Minibrot Nuclei & Off-Nucleus (Tier 2 f32 & Tier 3 ComplexExp)',
+  sanitizeOps: false,
+  sanitizeResources: false,
+  async fn() {
+    await getShared();
+
+    // 1. Period-1, Period-2, and off-nucleus hyperbolic Mandelbrot + attracting Julia cycles
+    //    exercised on both Tier 3 (ComplexExp) and Tier 2 (native f32).
+    for (const [tierLabel, mathMode] of [
+      ['Tier3', 2],
+      ['Tier2 f32', 3],
+    ] as const) {
+      await assertGpuMatchesOracle(`${tierLabel} Period-1 Nucleus`, {
+        zr: '0',
+        zi: '0',
+        cr: '0',
+        ci: '0',
+        zoomExp10: -1,
+        zoomCoeff: 6.5,
+        isJulia: false,
+        width: 7,
+        height: 7,
+        maxIter: 400,
+        mathMode,
+        requireMixedEscape: true,
+        requirePeriodic: true,
+        requireNonZeroTrap: true,
+      });
+
+      await assertGpuMatchesOracle(`${tierLabel} Off-Nucleus Period-2 Bulb`, {
+        zr: '0',
+        zi: '0',
+        cr: '-0.95',
+        ci: '0.05',
+        zoomExp10: -1,
+        zoomCoeff: 3.5,
+        isJulia: false,
+        width: 9,
+        height: 9,
+        maxIter: 600,
+        mathMode,
+        requireMixedEscape: true,
+        requirePeriodic: true,
+        requireNonZeroTrap: true,
+      });
+
+      await assertGpuMatchesOracle(`${tierLabel} Julia Douady Rabbit Periodic`, {
+        zr: '0.05',
+        zi: '0.05',
+        cr: '-0.123',
+        ci: '0.745',
+        zoomExp10: -1,
+        zoomCoeff: 6.0,
+        isJulia: true,
+        width: 9,
+        height: 9,
+        maxIter: 600,
+        mathMode,
+        requireMixedEscape: true,
+        requirePeriodic: true,
+        requireNonZeroTrap: true,
+      });
+    }
+
+    // 2. Deep periodic minibrot nuclei on the real-axis antenna:
+    //    - 1e-15 (Tier 2 f32 + Tier 3 ComplexExp)
+    //    - 1e-22 (Tier 2 f32: below 1e-19 where f32 squaring underflows to 0.0!)
+    //    - 1e-40 (Tier 3 ComplexExp: beyond f32 exponent range)
+    const deepCases = [
+      {
+        label: 'Deep Minibrot 1e-15',
+        seedCr: '-1.99999999',
+        seedExp10: -8,
+        zoomExp10: -15,
+        width: 7,
+        height: 7,
+        maxIter: 800,
+        modes: [
+          ['Tier3', 2],
+          ['Tier2 f32', 3],
+        ] as const,
+      },
+      {
+        label: 'Deep Minibrot 1e-22 (f32 sq-underflow guard)',
+        seedCr: '-1.99999999999',
+        seedExp10: -11,
+        zoomExp10: -22,
+        width: 7,
+        height: 7,
+        maxIter: 900,
+        modes: [
+          ['Tier3', 2],
+          ['Tier2 f32', 3],
+        ] as const,
+      },
+      {
+        label: 'Deep Minibrot 1e-40',
+        seedCr: '-1.99999999999999999999',
+        seedExp10: -20,
+        zoomExp10: -40,
+        width: 7,
+        height: 7,
+        maxIter: 1000,
+        modes: [['Tier3', 2]] as const,
+      },
+    ];
+
+    for (const c of deepCases) {
+      // Iteratively refine the nucleus from seedExp10 down to zoomExp10 (stepping by at most 12
+      // orders of magnitude per call) so the decimal anchor has full guard digits at zoomExp10.
+      let cr = c.seedCr;
+      let ci = '0';
+      let period = 0;
+      let curExp10 = c.seedExp10;
+      while (true) {
+        const searchZoom = floatExpFromPowerOf10(curExp10, 1.0);
+        const nuc = find_minibrot_nucleus_wasm(
+          cr,
+          ci,
+          searchZoom.mantissa,
+          searchZoom.exp,
+          1.0,
+          c.maxIter,
+        );
+        const converged = nuc.converged;
+        period = nuc.period;
+        cr = nuc.cr;
+        ci = nuc.ci;
+        nuc.free();
+
+        if (!converged || period <= 1) {
+          throw new Error(
+            `[${c.label}] Failed to locate deep minibrot nucleus at 1e${curExp10} (converged=${converged}, period=${period})`,
+          );
+        }
+        if (curExp10 <= c.zoomExp10) {
+          break;
+        }
+        curExp10 = Math.max(c.zoomExp10, curExp10 - 12);
+      }
+
+      for (const [tierLabel, mathMode] of c.modes) {
+        await assertGpuMatchesOracle(`${tierLabel} ${c.label} (p=${period})`, {
+          zr: '0',
+          zi: '0',
+          cr,
+          ci,
+          zoomExp10: c.zoomExp10,
+          isJulia: false,
+          width: c.width,
+          height: c.height,
+          maxIter: c.maxIter,
+          mathMode,
+          requireMixedEscape: true,
+          requirePeriodic: true,
+          requireNonZeroTrap: true,
+        });
+      }
+    }
   },
 });

@@ -1,23 +1,12 @@
 import type { RenderState } from '../ui/stores/renderStore';
 import type { MathContext } from './RenderFrameDescriptor';
-import { PassManager } from './PassManager';
+import { PassManager, type DeepZoomOrbitPayload } from './PassManager';
 import { CheckpointState_SIZE } from './generated/MemoryLayout';
 
 export interface OffscreenShaderSources {
   mathShader: string;
   resolveShader: string;
   histogramShader: string;
-}
-
-export interface DeepZoomOrbitPayload {
-  primaryOrbit: Uint32Array;
-  primaryLen: number;
-  criticalOrbit?: Uint32Array;
-  criticalLen?: number;
-  primaryBla?: Uint32Array;
-  primaryBlaOffsets?: Uint32Array;
-  criticalBla?: Uint32Array;
-  criticalBlaOffsets?: Uint32Array;
 }
 
 export interface OffscreenExportProgress {
@@ -208,16 +197,7 @@ export async function renderOffscreenTiled(
 
   try {
     if (orbits) {
-      passManager.setDeepZoomOrbits(
-        orbits.primaryOrbit,
-        orbits.primaryLen,
-        orbits.criticalOrbit,
-        orbits.criticalLen ?? 0,
-        orbits.primaryBla,
-        orbits.primaryBlaOffsets,
-        orbits.criticalBla,
-        orbits.criticalBlaOffsets,
-      );
+      passManager.setDeepZoomOrbits(orbits);
     }
 
     const exponentBranchMode = computeExponentBranchMode(context.exponent);

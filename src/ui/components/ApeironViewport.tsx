@@ -17,7 +17,7 @@ import { buildMathContext } from '../stores/mathContextAdapter';
 import { RenderOrchestrator } from '../../engine/RenderOrchestrator';
 import { DeepZoomOrchestrator } from '../../engine/DeepZoomOrchestrator';
 import { engineBridge, type ExportStillRequest } from '../../engine/engineBridge';
-import type { DeepZoomOrbitPayload } from '../../engine/OffscreenExporter';
+import type { DeepZoomOrbitPayload } from '../../engine/PassManager';
 import { isPerturbationMathMode, resolveEffectiveMathMode } from '../../engine/mathTier';
 
 import { TelemetryRegistry } from '../../engine/debug/TelemetryRegistry';
@@ -486,16 +486,24 @@ export const ApeironViewport: React.FC = () => {
       (res) => {
         if (!isMounted || !engineRef.current) return;
         liveOrbitAspect = lastDispatchedOrbitAspect;
-        engineRef.current.setDeepZoomOrbits(
-          res.primaryOrbit,
-          res.primaryLen,
-          res.criticalOrbit,
-          res.criticalLen,
-          res.primaryBla,
-          res.primaryBlaOffsets,
-          res.criticalBla,
-          res.criticalBlaOffsets,
-        );
+        engineRef.current.setDeepZoomOrbits({
+          primaryOrbit: res.primaryOrbit,
+          primaryLen: res.primaryLen,
+          criticalOrbit: res.criticalOrbit,
+          criticalLen: res.criticalLen,
+          primaryBla: res.primaryBla,
+          primaryBlaOffsets: res.primaryBlaOffsets,
+          criticalBla: res.criticalBla,
+          criticalBlaOffsets: res.criticalBlaOffsets,
+          primaryCycleStart: res.primaryCycleStart,
+          primaryCyclePeriod: res.primaryCyclePeriod,
+          primaryTrapRSqM: res.primaryTrapRSqM,
+          primaryTrapRSqExp: res.primaryTrapRSqExp,
+          primaryTrapDcSqM: res.primaryTrapDcSqM,
+          primaryTrapDcSqExp: res.primaryTrapDcSqExp,
+          criticalCycleStart: res.criticalCycleStart,
+          criticalCyclePeriod: res.criticalCyclePeriod,
+        });
         viewportStore
           .getState()
           .applyDeepOrbitAnchor(
@@ -639,6 +647,14 @@ export const ApeironViewport: React.FC = () => {
               primaryBlaOffsets: orbitRes.primaryBlaOffsets,
               criticalBla: orbitRes.criticalBla,
               criticalBlaOffsets: orbitRes.criticalBlaOffsets,
+              primaryCycleStart: orbitRes.primaryCycleStart,
+              primaryCyclePeriod: orbitRes.primaryCyclePeriod,
+              primaryTrapRSqM: orbitRes.primaryTrapRSqM,
+              primaryTrapRSqExp: orbitRes.primaryTrapRSqExp,
+              primaryTrapDcSqM: orbitRes.primaryTrapDcSqM,
+              primaryTrapDcSqExp: orbitRes.primaryTrapDcSqExp,
+              criticalCycleStart: orbitRes.criticalCycleStart,
+              criticalCyclePeriod: orbitRes.criticalCyclePeriod,
             };
             exportContext = buildMathContext(
               {

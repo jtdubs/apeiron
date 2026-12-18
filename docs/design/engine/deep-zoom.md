@@ -91,7 +91,20 @@ SA and BTA are replaced with a single linear BLA binary tree built in $O(N)$ tim
   - Julia: $d_{n+l} = A \cdot d_n$
 - **Zero Silent Overshoot:** A pixel only takes a BLA skip when $|\Delta z|^2 < R^2$ and $n + l \le N_{\text{ref}}$ and $\text{iter} + l \le \text{maxIter}$.
 
-## 7. Arbitrary-Precision Minibrot Nucleus Finder
+## 7. Reference-Orbit Periodicity, GPU Cycle Wrapping & Interior Early-Out
+
+When the reference orbit lands inside a hyperbolic component (a minibrot interior or attracting Julia Fatou component), iterating the arbitrary-precision `Fixed` orbit to `maxIter` is redundant once the orbit converges to a limit cycle of period $p$:
+
+- **Brent's Limit-Cycle Detection (`rust-math/src/orbit.rs`):** Inside `compute_reference_orbit`, a fast `f64` pre-filter followed by an exact `Fixed` tolerance check (`|Z_n - Z_m| <= 2^(-32 * frac_limbs + 16)`, strictly tighter than perturbation precision so near-misses at $10^{-100}+$ never false-trigger) detects when $Z_n$ repeats $Z_m$. The loop halts immediately so `points.len() == cycle_start + cycle_period`, recording `cycle_start` and `cycle_period` (`0` if non-periodic) on `ReferenceOrbit`.
+- **Banach Contraction Interior Trap (`rust-math/src/bla.rs`):** `compute_interior_trap` derives a provably forward-invariant contraction ball `InteriorTrap { r_sq, max_dc_sq }` at `ref_iter == cycle_start` covering both cycle classes without collapsing on mixed interior+boundary viewports:
+  1. **Non-zero attracting cycles** ($Z_i \neq 0$ for all $i \in [\text{cycle\_start}, \text{cycle\_start} + p)$): composes the pure-$A$ linear cycle $(A_{\text{cycle}}, B_{\text{cycle}}, R_{\text{pure}})$ while tracking intermediate $\Delta c$ sensitivity $\max_k(|B_{0..k}| / R_k)$. When $|A_{\text{cycle}}| < 0.9$ and $R_{\text{pure}} > 0$, sets $R_{\text{trap}} = 0.5 R_{\text{pure}}$ and solves $\Delta c_{\max}$ so the entire cycle stays strictly inside the linear region and contracts back into $|\Delta z| < R_{\text{trap}}$.
+  2. **Superattracting cycles containing $Z_k = 0$** (e.g. Mandelbrot minibrot nuclei with `cycle_start == 0`, $Z_0 = 0$, $A_0 = 0$): composes the linear BLA over the $p - 1$ non-zero steps $[1, p)$ and analytically bounds the exact quadratic step $\Delta z_1 = \Delta z_0^2 + \Delta c$ so $|\Delta z_0| < R_0$ and $|\Delta c| \le \Delta c_{\max}$ is strictly forward-invariant.
+- **GPU Cycle Wrapping & Interior Early-Out (`CameraParams` + WGSL):** `CameraParams` carries the 8 periodicity & trap fields (`primary_cycle_start`, `primary_cycle_period`, `primary_trap_r_sq_{m,exp}`, `primary_trap_dc_sq_{m,exp}`, `critical_cycle_start`, `critical_cycle_period`) via `schema/MemoryLayout.json`.
+  - **Interior Trap Before BLA:** At the top of the WGSL loop (before the BLA fast-path), when `(!is_julia || !on_critical) && ref_iter == primary_cycle_start`, pixels satisfying $|\Delta z| < R_{\text{trap}}$ and (`is_julia` or $|\Delta c| \le \Delta c_{\max}$) immediately finalize as interior (`max_iter`) and write the completed checkpoint. Tier 2 (`perturbation_f32.wgsl`) compares unsquared $L_\infty$ bounds (`fe_sqrt_to_f32`) rather than `dot(dz, dz)` so `f32` squaring underflow below $10^{-19}$ can never cause false positives.
+  - **Cycle Wrapping:** Whenever `active_cycle_period > 0u`, the end-of-orbit rebase trigger (`ref_iter + 1u >= active_len`) is suppressed (while keeping $|z_{\text{full}}|^2 < |\Delta z|^2$ Zhuoran rebasing active for escaping pixels), BLA skips may reach `ref_iter + steps <= active_len`, and both BLA skips and single steps wrap `ref_iter >= active_len` back to `active_cycle_start`.
+  - **Exponent Floor Guard:** Both `rust-math/src/float_exp.rs` and `src/engine/shaders/math/complex_exp.wgsl` flush `FloatExp`/`ComplexExp` products below `MIN_FINITE_EXP = -500_000_000` to zero, preventing `i32` exponent wraparound on superattracting quadratic convergence when the trap is disabled.
+
+## 8. Arbitrary-Precision Minibrot Nucleus Finder
 
 To snap dead-center onto a minibrot nucleus at arbitrary zoom depth (`rust-math/src/nucleus.rs`), Apeiron combines ball-arithmetic period detection with a hybrid `Fixed` + `FloatExp64` Newton solver:
 
@@ -99,7 +112,7 @@ To snap dead-center onto a minibrot nucleus at arbitrary zoom depth (`rust-math/
 - **Hybrid `Fixed` + `ComplexExp64` Newton Iteration:** Because $|dz_p/dc| \sim 1/\text{zoom}$ can reach $10^{+1000}$ and overflow both `f64` and `Fixed`'s 32-bit integer limb, the orbit $z_p(c)$ is evaluated in arbitrary-precision `Fixed` while the derivative $dz_{n+1}/dc = 2 z_n (dz_n/dc) + 1$ and Newton step $\Delta c = z_p / (dz_p/dc)$ are computed in 64-bit extended-exponent `ComplexExp64` (extracted from `Fixed::to_f64_exp` across up to 3 limbs for full 53-bit quadratic convergence).
 - **Guards & Primitive Period Verification:** Each converged root must remain within $2R$ of the starting viewport center and pass primitive-period verification (rejecting proper divisors $d \mid p$ where $|z_d(c) / (dz_d/dc)|$ already vanishes to fixed-point precision, so multiples such as $P = 4$ on a $P = 2$ nucleus are rejected without falsely rejecting deep period-doubling satellites).
 
-## 8. Three-Layer Deterministic Verification Architecture
+## 9. Three-Layer Deterministic Verification Architecture
 
 Because inline rebasing makes deep zoom a pure GPU function `(RefOrbit, BLATable, CameraParams) -> GBuffer`, correctness is verified deterministically without browser mocks:
 

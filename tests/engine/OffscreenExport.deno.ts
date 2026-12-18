@@ -6,9 +6,9 @@ import initWasm, {
   compute_deep_zoom_payload,
 } from '../../src/engine/math-workers/wasm/rust_math.js';
 import { initEngine } from '../../src/engine/initEngine.ts';
+import type { DeepZoomOrbitPayload } from '../../src/engine/PassManager.ts';
 import {
   renderOffscreenTiled,
-  type DeepZoomOrbitPayload,
   type OffscreenExportProgress,
   type OffscreenShaderSources,
 } from '../../src/engine/OffscreenExporter.ts';
@@ -348,6 +348,14 @@ Deno.test({
       criticalLen: payload.critical_len,
       criticalBla: new Uint32Array(payload.critical_bla),
       criticalBlaOffsets: new Uint32Array(payload.critical_bla_offsets),
+      primaryCycleStart: payload.primary_cycle_start,
+      primaryCyclePeriod: payload.primary_cycle_period,
+      primaryTrapRSqM: payload.primary_trap_r_sq_m,
+      primaryTrapRSqExp: payload.primary_trap_r_sq_exp,
+      primaryTrapDcSqM: payload.primary_trap_dc_sq_m,
+      primaryTrapDcSqExp: payload.primary_trap_dc_sq_exp,
+      criticalCycleStart: payload.critical_cycle_start,
+      criticalCyclePeriod: payload.critical_cycle_period,
     };
     const refOffsetX = { mantissa: payload.ref_offset_x_m, exp: payload.ref_offset_x_exp };
     const refOffsetY = { mantissa: payload.ref_offset_y_m, exp: payload.ref_offset_y_exp };

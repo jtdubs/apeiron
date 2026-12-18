@@ -382,6 +382,25 @@ export interface PassManagerOptions {
   disableTimestampQueries?: boolean;
 }
 
+export interface DeepZoomOrbitPayload {
+  primaryOrbit: Uint32Array;
+  primaryLen: number;
+  criticalOrbit?: Uint32Array;
+  criticalLen?: number;
+  primaryBla?: Uint32Array;
+  primaryBlaOffsets?: Uint32Array;
+  criticalBla?: Uint32Array;
+  criticalBlaOffsets?: Uint32Array;
+  primaryCycleStart?: number;
+  primaryCyclePeriod?: number;
+  primaryTrapRSqM?: number;
+  primaryTrapRSqExp?: number;
+  primaryTrapDcSqM?: number;
+  primaryTrapDcSqExp?: number;
+  criticalCycleStart?: number;
+  criticalCyclePeriod?: number;
+}
+
 export class PassManager {
   private device: GPUDevice;
   private width: number;
@@ -401,6 +420,14 @@ export class PassManager {
   private blaOffsetsBuffer: GPUBuffer;
   private primaryOrbitLen = 0;
   private criticalOrbitLen = 0;
+  private primaryCycleStart = 0;
+  private primaryCyclePeriod = 0;
+  private primaryTrapRSqM = 0;
+  private primaryTrapRSqExp = 0;
+  private primaryTrapDcSqM = 0;
+  private primaryTrapDcSqExp = 0;
+  private criticalCycleStart = 0;
+  private criticalCyclePeriod = 0;
   private pingPongTargetIsB = false;
 
   // Version counters replace string-based diffing.
@@ -510,16 +537,25 @@ export class PassManager {
     this.initGBuffer(this.width, this.height);
   }
 
-  public setDeepZoomOrbits(
-    primaryOrbit: Uint32Array,
-    primaryLen: number,
-    criticalOrbit?: Uint32Array,
-    criticalLen: number = 0,
-    primaryBla?: Uint32Array,
-    primaryBlaOffsets?: Uint32Array,
-    criticalBla?: Uint32Array,
-    criticalBlaOffsets?: Uint32Array,
-  ) {
+  public setDeepZoomOrbits(payload: DeepZoomOrbitPayload) {
+    const {
+      primaryOrbit,
+      primaryLen,
+      criticalOrbit,
+      criticalLen = 0,
+      primaryBla,
+      primaryBlaOffsets,
+      criticalBla,
+      criticalBlaOffsets,
+      primaryCycleStart = 0,
+      primaryCyclePeriod = 0,
+      primaryTrapRSqM = 0,
+      primaryTrapRSqExp = 0,
+      primaryTrapDcSqM = 0,
+      primaryTrapDcSqExp = 0,
+      criticalCycleStart = 0,
+      criticalCyclePeriod = 0,
+    } = payload;
     const minOrbitBytes = COMPLEX_EXP_WORDS * 4;
     const pBytes = Math.max(primaryOrbit.byteLength, minOrbitBytes);
     if (this.primaryOrbitBuffer.size < pBytes) {
@@ -539,6 +575,12 @@ export class PassManager {
       );
     }
     this.primaryOrbitLen = primaryLen;
+    this.primaryCycleStart = primaryCycleStart;
+    this.primaryCyclePeriod = primaryCyclePeriod;
+    this.primaryTrapRSqM = primaryTrapRSqM;
+    this.primaryTrapRSqExp = primaryTrapRSqExp;
+    this.primaryTrapDcSqM = primaryTrapDcSqM;
+    this.primaryTrapDcSqExp = primaryTrapDcSqExp;
 
     const cBytes = Math.max(criticalOrbit ? criticalOrbit.byteLength : 0, minOrbitBytes);
     if (this.criticalOrbitBuffer.size < cBytes) {
@@ -558,6 +600,8 @@ export class PassManager {
       );
     }
     this.criticalOrbitLen = criticalLen;
+    this.criticalCycleStart = criticalCycleStart;
+    this.criticalCyclePeriod = criticalCyclePeriod;
 
     const minBlaBytes = DEEP_BLA_NODE_WORDS * 4;
     const pBlaBytes = Math.max(primaryBla ? primaryBla.byteLength : 0, minBlaBytes);
@@ -810,6 +854,14 @@ export class PassManager {
       tile_offset_y: desc.command.tileOffsetY ?? 0,
       full_width: fullWidth,
       full_height: fullHeight,
+      primary_cycle_start: this.primaryCycleStart,
+      primary_cycle_period: this.primaryCyclePeriod,
+      primary_trap_r_sq_m: this.primaryTrapRSqM,
+      primary_trap_r_sq_exp: this.primaryTrapRSqExp,
+      primary_trap_dc_sq_m: this.primaryTrapDcSqM,
+      primary_trap_dc_sq_exp: this.primaryTrapDcSqExp,
+      critical_cycle_start: this.criticalCycleStart,
+      critical_cycle_period: this.criticalCyclePeriod,
     });
     this.device.queue.writeBuffer(
       this.accumPass.uniformsBuffer,

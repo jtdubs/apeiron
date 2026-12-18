@@ -74,7 +74,15 @@
         { "name": "tile_offset_x", "type": "f32" },
         { "name": "tile_offset_y", "type": "f32" },
         { "name": "full_width", "type": "f32" },
-        { "name": "full_height", "type": "f32" }
+        { "name": "full_height", "type": "f32" },
+        { "name": "primary_cycle_start", "type": "u32" },
+        { "name": "primary_cycle_period", "type": "u32" },
+        { "name": "primary_trap_r_sq_m", "type": "f32" },
+        { "name": "primary_trap_r_sq_exp", "type": "i32" },
+        { "name": "primary_trap_dc_sq_m", "type": "f32" },
+        { "name": "primary_trap_dc_sq_exp", "type": "i32" },
+        { "name": "critical_cycle_start", "type": "u32" },
+        { "name": "critical_cycle_period", "type": "u32" }
       ]
     },
     "ResolveUniforms": {
