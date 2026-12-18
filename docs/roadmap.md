@@ -18,8 +18,8 @@ Strategic phased roadmap for **Apeiron**. Active batch execution plans live in [
 *Active plan: [docs/plans/phase-21-plan.md](plans/phase-21-plan.md)*
 
 - [x] **Smart Reference Selection**: 5×5 viewport probing & deepest-escaping reference selection (`rust-math` + worker + GPU parity tests).
-- [ ] **WebGPU Histogram / Auto-Normalized Coloring**: Workgroup-shared compute histogram + CDF LUT pass over the G-Buffer before fragment resolve to eliminate deep-zoom banding.
-- [ ] **Deep-Zoom HUD, Full-Precision Coordinates & Bookmarks Gallery**: Expandable full-precision coordinate readout (`< 1e-12`), one-click Share URL copy, curated deep-zoom Mandelbrot/Julia presets, and active math-tier badge.
+- [x] **WebGPU Histogram / Auto-Normalized Coloring**: Workgroup-shared compute histogram + CDF LUT pass over the G-Buffer before fragment resolve to eliminate deep-zoom banding.
+- [x] **Deep-Zoom HUD, Full-Precision Coordinates & Bookmarks Gallery**: Expandable full-precision coordinate readout (`< 1e-12`), one-click Share URL copy, curated deep-zoom Mandelbrot/Julia presets, and active math-tier badge.
 
 ---
 
