@@ -156,6 +156,18 @@ export function initUrlSync() {
     deserializeState(window.location.hash);
   }
 
+  // Listen for manual URL hash edits (e.g. pasting a new Apeiron URL and pressing Enter)
+  window.addEventListener('hashchange', () => {
+    if (isInitializing) return;
+    if (syncTimeout !== null) {
+      window.clearTimeout(syncTimeout);
+      syncTimeout = null;
+    }
+    if (window.location.hash) {
+      deserializeState(window.location.hash);
+    }
+  });
+
   // Set up listeners for subsequent updates
   const syncFunc = () => {
     if (isInitializing) return;

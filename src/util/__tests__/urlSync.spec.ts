@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { viewportStore } from '../../ui/stores/viewportStore';
 import { renderStore, THEMES } from '../../ui/stores/renderStore';
-import { serializeState, deserializeState } from '../urlSync';
+import { serializeState, deserializeState, initUrlSync } from '../urlSync';
 import { floatExpFromPowerOf10, floatExpLog10 } from '../floatExp';
 
 describe('urlSync', () => {
@@ -118,5 +118,26 @@ describe('urlSync', () => {
     expect(v.zoom).toBe(0); // underflows f64 as expected
     expect(floatExpLog10(v.zoomExp)).toBeCloseTo(-500, 9);
     expect(v.paletteMaxIter).toBe(50000);
+  });
+
+  it('updates viewport state when window hashchange fires', () => {
+    initUrlSync();
+    viewportStore
+      .getState()
+      .setAnchorsAndDeltas('0.0', '0.0', '-2.0', '0.0', 0, 0, 0, 0, floatExpFromPowerOf10(-50), 0, 2.0);
+    const targetHash = '#' + serializeState();
+
+    // Move somewhere else first
+    viewportStore
+      .getState()
+      .setAnchorsAndDeltas('0.0', '0.0', '-0.8', '0.156', 0, 0, 0, 0, 1.5, 0, 2.0);
+    expect(viewportStore.getState().anchorCr).toBe('-0.8');
+
+    // Simulate pasting a new URL hash and pressing Enter
+    window.location.hash = targetHash;
+    window.dispatchEvent(new HashChangeEvent('hashchange'));
+
+    expect(viewportStore.getState().anchorCr).toBe('-2.0');
+    expect(floatExpLog10(viewportStore.getState().zoomExp)).toBeCloseTo(-50, 8);
   });
 });

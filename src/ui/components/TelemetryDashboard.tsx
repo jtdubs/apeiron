@@ -592,11 +592,20 @@ export const TelemetryDashboard: React.FC = () => {
                 height: '30px',
                 padding: 0,
                 color: isPaused ? '#ef4444' : '#3b82f6',
-                fontSize: '28px',
+                lineHeight: 1,
               }}
               title={isPaused ? 'Resume Live Capture' : 'Freeze Capture'}
             >
-              {isPaused ? '⏺' : '⏸'}
+              {isPaused ? (
+                <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+                  <circle cx="8" cy="8" r="5.5" />
+                </svg>
+              ) : (
+                <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+                  <rect x="3.5" y="2.5" width="3.2" height="11" rx="0.8" />
+                  <rect x="9.3" y="2.5" width="3.2" height="11" rx="0.8" />
+                </svg>
+              )}
             </button>
             <button
               onClick={copyStateToClipboard}
