@@ -23,11 +23,42 @@ Strategic phased roadmap for **Apeiron**. Active batch execution plans live in [
 
 ---
 
-## Phase 22: Ultra-Deep Performance & Creative Expansions
+## Phase 22: Exploration Power-Tools & High-Res Export
 
-- [ ] **Karatsuba Multiplication (`rust-math/src/fixed.rs`)**: Sub-quadratic fixed-point multiplication for `1e-400`–`1e-1000+` reference orbit speed.
-- [ ] **Reference-Orbit Periodicity & Interior Bounds**: Limit-cycle / periodicity detection for fast interior early-out in perturbation mode.
-- [ ] **Burning Ship Deep Zoom**: `diffabs` perturbation identity with `ComplexExp` + inline rebasing.
-- [ ] **Orbit Traps**: Headless geometric orbit-trap shaders (point, line, cross, circle) and UI controls.
-- [ ] **Stochastic Scatter Engine (Buddhabrot / Nebulabrot)**: WebGPU compute density-accumulation pipeline for Buddhabrot/Nebulabrot rendering.
-- [ ] **Cinematic Deep-Zoom Flythrough Studio**: Waypoint log-space camera interpolation and browser WebCodecs video export (see [docs/backlog/animation.md](backlog/animation.md)).
+- [ ] **Box-Zoom**: Aspect-locked drag-rectangle zoom (modifier drag or toolbar toggle) for rapid deep-zoom navigation.
+- [ ] **Minibrot Nucleus Finder**: Arbitrary-precision Newton's method in `rust-math` to snap dead-center onto the nearest minibrot nucleus and report its period.
+- [ ] **High-Res Still Export (1080p / 4K / 8K PNG & WebP)**: Deterministic offscreen render-to-texture pipeline with full supersampling, independent of browser viewport dimensions (reusable foundation for post-launch video export).
+
+---
+
+## Phase 23: Ultra-Deep Engine Performance (`1e-100` → `1e-1000+`)
+
+- [ ] **Karatsuba Multiplication (`rust-math/src/fixed.rs`)**: Sub-quadratic fixed-point multiplication for fast reference orbit computation at `1e-300`–`1e-1000+`.
+- [ ] **Reference-Orbit Periodicity & Interior Early-Out**: Limit-cycle / periodicity detection in `rust-math` to halt redundant reference iterations inside minibrots and accelerate interior pixels.
+- [ ] **WebWorker Orbit & BLA LRU Cache**: Cache recently computed reference orbits and BLA tables in the worker for instant bookmark jumps, zoom-out, and navigation undo/redo.
+
+---
+
+## Phase 24: Fractal Math & Shading Expansions
+
+- [ ] **Orbit Traps**: Headless geometric orbit-trap shaders (point, line, cross, circle, Pickover stalks) across all math tiers, reusing the G-Buffer auxiliary channel.
+- [ ] **Interior Coloring**: Minimum-$|z|$ and trap-distance interior shading so bounded minibrot interiors render with rich structure instead of flat black.
+- [ ] **Tricorn (Mandelbar) Deep Zoom**: Arbitrary-depth quadratic perturbation ($\bar{z}^2 + c$) with inline Zhuoran rebasing and BLA.
+- [ ] **Burning Ship Deep Zoom**: `diffabs` perturbation identity with `ComplexExp`, inline rebasing, and sign-crossing-safe BLA.
+- [ ] **Custom Palette / Gradient Editor**: Live color-stop, phase-offset, and cycling controls with Share URL serialization.
+
+---
+
+## Phase 25: Launch Readiness & Test Hygiene
+
+- [ ] **Non-WebGPU Browser Fallback UX**: Graceful WebGPU adapter/feature detection with clear user-facing guidance and browser setup tips instead of raw initialization errors.
+- [ ] **Legacy Test Cleanup**: Resolve the `f32` ULP golden drift in `tests/engine.deno.ts` and clean up any remaining stale test debt.
+- [ ] **Release Verification**: Final cross-browser smoke pass and SemVer release prep.
+
+---
+
+## Post-Launch Backlog
+
+- [ ] **Cinematic Deep-Zoom Animator & Video Export**: "Dive to Here" logarithmic zoom movies (orbit reuse / ring-zooming) and full multi-waypoint Sequence Studio with client-side WebCodecs MP4/WebM export (see [docs/backlog/animation.md](backlog/animation.md)).
+- [ ] **Stochastic Scatter Engine (Buddhabrot / Nebulabrot)**: Standalone WebGPU compute atomic density-accumulation pipeline for Buddhabrot/Nebulabrot rendering.
+- [ ] **Live Julia Preview PiP**: Interactive corner/split preview of the corresponding Julia set while hovering over the Mandelbrot plane.
