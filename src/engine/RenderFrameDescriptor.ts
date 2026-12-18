@@ -52,6 +52,17 @@ export interface ExecutionCommand {
   /** Sub-pixel jitter offsets in UV space. 0.0 when blendWeight == 0. */
   jitterX: number;
   jitterY: number;
+
+  /** Optional tile X origin in full-image pixel coordinates (default 0). */
+  tileOffsetX?: number;
+  /** Optional tile Y origin in full-image pixel coordinates (default 0). */
+  tileOffsetY?: number;
+  /** Optional full-image width in pixels when rendering a tile sub-rect (default renderWidth). */
+  fullWidth?: number;
+  /** Optional full-image height in pixels when rendering a tile sub-rect (default renderHeight). */
+  fullHeight?: number;
+  /** If true, skip dispatching the HistogramPass so a frozen global CDF buffer is reused across tiles. */
+  skipHistogramDispatch?: boolean;
 }
 
 /**

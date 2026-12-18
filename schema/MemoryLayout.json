@@ -70,7 +70,11 @@
         { "name": "pan_x_m", "type": "f32" },
         { "name": "pan_x_exp", "type": "i32" },
         { "name": "pan_y_m", "type": "f32" },
-        { "name": "pan_y_exp", "type": "i32" }
+        { "name": "pan_y_exp", "type": "i32" },
+        { "name": "tile_offset_x", "type": "f32" },
+        { "name": "tile_offset_y", "type": "f32" },
+        { "name": "full_width", "type": "f32" },
+        { "name": "full_height", "type": "f32" }
       ]
     },
     "ResolveUniforms": {

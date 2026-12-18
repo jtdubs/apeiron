@@ -149,14 +149,18 @@ fn main_compute(@builtin(global_invocation_id) global_id: vec3<u32>) {
           out_val = get_debug_color(stored_result, camera.debug_view_mode, camera.compute_max_iter, camera.scale, camera.skip_iter, cp.iter);
       }
       
-      let prev = textureLoad(readTex, coord, 0);
-      out_val = mix(prev, out_val, select(1.0, camera.blend_weight, camera.blend_weight > 0.0));
+      if (camera.blend_weight > 0.0) {
+          let prev = textureLoad(readTex, coord, 0);
+          out_val = mix(prev, out_val, camera.blend_weight);
+      }
       textureStore(g_buffer_out, coord, out_val);
       return;
   }
 
-  let uv_x = (f32(global_id.x) + 0.5) / camera.drs_width * 2.0 - 1.0;
-  let uv_y = 1.0 - (f32(global_id.y) + 0.5) / camera.drs_height * 2.0;
+  let full_w = select(camera.drs_width, camera.full_width, camera.full_width > 0.0);
+  let full_h = select(camera.drs_height, camera.full_height, camera.full_height > 0.0);
+  let uv_x = (f32(global_id.x) + camera.tile_offset_x + 0.5) / full_w * 2.0 - 1.0;
+  let uv_y = 1.0 - (f32(global_id.y) + camera.tile_offset_y + 0.5) / full_h * 2.0;
 
   let uv_mapped = vec2<f32>((uv_x + camera.jitter_x) * camera.scale * camera.aspect, (uv_y + camera.jitter_y) * camera.scale);
   

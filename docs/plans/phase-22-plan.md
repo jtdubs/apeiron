@@ -50,7 +50,7 @@ Operational batch plan for **Phase 22** of [docs/roadmap.md](../roadmap.md):
   - **Verification Tier**: Tier 3: Interactive Browser / Visual
   - **Suggested Worktree Name**: `.worktrees/phase22-nucleus-ui`
 
-- [ ] **Batch 4: Headless Tiled Offscreen WebGPU Renderer**
+- [x] **Batch 4: Headless Tiled Offscreen WebGPU Renderer**
   - **Scope & Primary Files**:
     - Update `src/engine/RenderFrameDescriptor.ts` and `src/engine/PassManager.ts` — add optional `skipHistogramDispatch?: boolean` (allowing a frozen global histogram CDF buffer to be reused across tiles) and `PassManager.destroy()` for deterministic GPU buffer/texture teardown.
     - Create `src/engine/OffscreenExporter.ts` — DOM-free, deterministic tiled WebGPU renderer operating solely on `(GPUDevice, shaders, targetWidth, targetHeight, MathContext, ThemeParams, DeepZoomOrbits, ExportOptions)`:

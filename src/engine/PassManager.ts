@@ -377,6 +377,11 @@ export class PresentationPass {
 
 // ─── PassManager ─────────────────────────────────────────────────────────────
 
+export interface PassManagerOptions {
+  /** Skip GPU timestamp query setup (used by deterministic offscreen renderers). */
+  disableTimestampQueries?: boolean;
+}
+
 export class PassManager {
   private device: GPUDevice;
   private width: number;
@@ -412,6 +417,8 @@ export class PassManager {
   private completionStagingBuffer: GPUBuffer | null = null;
   private _isIterationTargetMet = false;
   private _isCompletionQueryPending = false;
+  private completionReadbackPromise: Promise<void> | null = null;
+  private isDestroyed = false;
 
   private _hasEverAccumulated = false;
   private _didLastFrameDispatch = false;
@@ -437,6 +444,7 @@ export class PassManager {
     mathShaderCode: string,
     resolveShaderCode: string,
     histogramShaderCode: string,
+    options?: PassManagerOptions,
   ) {
     this.device = device;
     this.width = width;
@@ -479,7 +487,7 @@ export class PassManager {
       usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
     });
 
-    if (device.features.has('timestamp-query')) {
+    if (!options?.disableTimestampQueries && device.features.has('timestamp-query')) {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const isDeno = typeof (globalThis as any).Deno !== 'undefined';
       if (!isDeno) {
@@ -640,8 +648,57 @@ export class PassManager {
       size: 4,
       usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST,
     });
+    this._isCompletionQueryPending = false;
+    this.completionReadbackPromise = null;
 
     this.pingPongTargetIsB = false;
+  }
+
+  public async waitForCompletion(): Promise<boolean> {
+    if (this.isDestroyed) return false;
+    await this.device.queue.onSubmittedWorkDone();
+    if (this.completionReadbackPromise) {
+      await this.completionReadbackPromise;
+    }
+    return this._isIterationTargetMet;
+  }
+
+  public destroy(): void {
+    if (this.isDestroyed) return;
+    this.isDestroyed = true;
+    this._isCompletionQueryPending = false;
+    this.completionReadbackPromise = null;
+
+    this.gBufferTextureA?.destroy();
+    this.gBufferTextureA = null;
+    this.gBufferTextureB?.destroy();
+    this.gBufferTextureB = null;
+    this.checkpointBuffer?.destroy();
+    this.checkpointBuffer = null;
+    this.completionFlagBuffer?.destroy();
+    this.completionFlagBuffer = null;
+    this.completionStagingBuffer?.destroy();
+    this.completionStagingBuffer = null;
+
+    this.primaryOrbitBuffer.destroy();
+    this.criticalOrbitBuffer.destroy();
+    this.primaryBlaBuffer.destroy();
+    this.criticalBlaBuffer.destroy();
+    this.blaOffsetsBuffer.destroy();
+
+    this.accumPass.uniformsBuffer.destroy();
+    this.histogramPass.paramsBuffer.destroy();
+    this.histogramPass.atomicBuffer.destroy();
+    this.histogramPass.cdfBuffer.destroy();
+    this.presentPass.paletteUniformsBuffer.destroy();
+    this.presentPass.renderScaleBuffer.destroy();
+
+    this.querySet?.destroy();
+    this.querySet = null;
+    this.resolveBuffer?.destroy();
+    this.resolveBuffer = null;
+    this.stagingBuffer?.destroy();
+    this.stagingBuffer = null;
   }
 
   public async ensurePipeline(
@@ -678,11 +735,16 @@ export class PassManager {
     height: number,
     desc: RenderFrameDescriptor,
   ) {
-    if (!this.gBufferTextureA || !this.gBufferTextureB) return;
+    if (this.isDestroyed || !this.gBufferTextureA || !this.gBufferTextureB) return;
 
-    const aspectRatio = width / height;
     const renderWidth = Math.max(1, Math.floor(width * desc.command.renderScale));
     const renderHeight = Math.max(1, Math.floor(height * desc.command.renderScale));
+    const fullWidth = desc.command.fullWidth ?? renderWidth;
+    const fullHeight = desc.command.fullHeight ?? renderHeight;
+    const aspectRatio =
+      desc.command.fullWidth && desc.command.fullHeight
+        ? desc.command.fullWidth / desc.command.fullHeight
+        : width / height;
 
     // ── Camera uniforms ──────────────────────────────────────────────────────
     // Written every frame — the RAF loop only calls render() when needed, so
@@ -744,6 +806,10 @@ export class PassManager {
       skip_iter: desc.context.skipIter,
       drs_width: renderWidth,
       drs_height: renderHeight,
+      tile_offset_x: desc.command.tileOffsetX ?? 0,
+      tile_offset_y: desc.command.tileOffsetY ?? 0,
+      full_width: fullWidth,
+      full_height: fullHeight,
     });
     this.device.queue.writeBuffer(
       this.accumPass.uniformsBuffer,
@@ -929,7 +995,7 @@ export class PassManager {
     // Resolve pass: bind group 0 uses the dedicated renderScaleBuffer at binding 1
     // so the resolve shader reads render_scale at offset 0 of that buffer.
     const latestTex = this.pingPongTargetIsB ? this.gBufferTextureB : this.gBufferTextureA;
-    if (desc.theme?.coloringMode === 'histogram') {
+    if (desc.theme?.coloringMode === 'histogram' && !desc.command.skipHistogramDispatch) {
       this.histogramPass.execute(
         commandEncoder,
         latestTex!.createView(),
@@ -943,17 +1009,28 @@ export class PassManager {
 
     this.device.queue.submit([commandEncoder.finish()]);
 
-    if (queryActive) {
+    if (queryActive && this.stagingBuffer) {
+      const staging = this.stagingBuffer;
       this.device.queue
         .onSubmittedWorkDone()
         .then(() => {
-          this.stagingBuffer!.mapAsync(GPUMapMode.READ)
+          if (this.isDestroyed || staging !== this.stagingBuffer) return;
+          staging
+            .mapAsync(GPUMapMode.READ)
             .then(() => {
-              const arrayBuffer = this.stagingBuffer!.getMappedRange();
+              if (this.isDestroyed || staging !== this.stagingBuffer) {
+                try {
+                  staging.unmap();
+                } catch {
+                  // Ignore if already destroyed
+                }
+                return;
+              }
+              const arrayBuffer = staging.getMappedRange();
               const view = new BigInt64Array(arrayBuffer);
               const time = Number(view[1] - view[0]);
               this._lastMathPassMs = time / 1000000.0;
-              this.stagingBuffer!.unmap();
+              staging.unmap();
               this.isQueryReady = true;
             })
             .catch(() => {
@@ -965,29 +1042,41 @@ export class PassManager {
         });
     }
 
-    if (!this._isCompletionQueryPending) {
+    if (!this._isCompletionQueryPending && this.completionStagingBuffer) {
       this._isCompletionQueryPending = true;
-      this.device.queue
+      const staging = this.completionStagingBuffer;
+      const readback = this.device.queue
         .onSubmittedWorkDone()
-        .then(() => {
-          if (this.completionStagingBuffer!.mapState === 'unmapped') {
-            this.latestMapPromise = this.completionStagingBuffer!.mapAsync(GPUMapMode.READ)
-              .then(() => {
-                const arr = new Uint32Array(this.completionStagingBuffer!.getMappedRange());
-                this._isIterationTargetMet = arr[0] === 1;
-                this.completionStagingBuffer!.unmap();
-                this._isCompletionQueryPending = false;
-              })
-              .catch(() => {
-                this._isCompletionQueryPending = false;
-              });
-          } else {
-            this._isCompletionQueryPending = false;
+        .then(async () => {
+          if (this.isDestroyed || staging !== this.completionStagingBuffer) return;
+          if (staging.mapState === 'unmapped') {
+            const mapPromise = staging.mapAsync(GPUMapMode.READ).then(() => {
+              if (this.isDestroyed || staging !== this.completionStagingBuffer) {
+                try {
+                  staging.unmap();
+                } catch {
+                  // Ignore if already destroyed
+                }
+                return;
+              }
+              const arr = new Uint32Array(staging.getMappedRange());
+              this._isIterationTargetMet = arr[0] === 1;
+              staging.unmap();
+            });
+            this.latestMapPromise = mapPromise;
+            await mapPromise;
           }
         })
         .catch(() => {
-          this._isCompletionQueryPending = false;
+          // Swallow errors when buffer is destroyed mid-flight
+        })
+        .finally(() => {
+          if (this.completionReadbackPromise === readback) {
+            this._isCompletionQueryPending = false;
+            this.completionReadbackPromise = null;
+          }
         });
+      this.completionReadbackPromise = readback;
     }
   }
 }

@@ -19,6 +19,16 @@ The engine initializes via a `createFractalEngine(canvas?)` abstraction.
 - If passed a valid `HTMLCanvasElement`, it constructs the SwapChain, the core Compute Accumulators, and Fragment pipelines for real-time visualization.
 - If omitted, it binds exclusively to offscreen textures and mapping buffers. This creates the backbone of our data-first unit testing.
 
+#### Tiled Offscreen Render-to-Texture Export (`OffscreenExporter`)
+
+For high-resolution still exports (1080p, 4K, 8K) and future headless video rendering, `src/engine/OffscreenExporter.ts` executes a DOM-free, deterministic tiled render pipeline directly against any `GPUDevice` (browser or Deno):
+
+- **SSOT Tile Sub-Rect Uniforms (`CameraParams`):** `schema/MemoryLayout.json` defines `tile_offset_x`, `tile_offset_y`, `full_width`, and `full_height`. In `core_compute.wgsl`, normalized viewport coordinates are derived from `(global_id.xy + tile_offset_xy + 0.5) / full_wh` while keeping `camera.aspect = full_width / full_height` and `camera.scale` at the full-image scale. When `tile_offset = (0, 0)` and `full_wh = drs_wh`, this is bit-identical to single-pass rendering; when tiled (including clipped edge tiles), every math tier (`f32`, `DS`, `perturbation_f32`, `perturbation_exp`), Distance Estimation (`de`), surface mode (`3d-topography`, `soft-glow`, `contours`), and subpixel jitter produces bit-identical output to an untiled render while reusing a single full-image reference orbit + BLA with zero per-tile Rust recomputation.
+- **VRAM-Bounded Tiling:** Output dimensions are partitioned into tiles capped at `maxTileSize` (default `1024×1024`) and bounded by `device.limits.maxTextureDimension2D` and `device.limits.maxStorageBufferBindingSize` for `CheckpointState`, keeping peak VRAM under 100 MB even at 8K (`7680×4320`). A single reusable `rgba8unorm` render target and 256-byte row-aligned staging buffer read back each tile into a contiguous `Uint8ClampedArray`.
+- **Deterministic Supersampling & Deepening:** Multi-sample exports (`1×`, `4×`, `8×`, `16×`) use a deterministic 2D Halton `(2, 3)` subpixel jitter sequence (with sample 0 centered at `(0, 0)`) scaled by full-image NDC pixel size, awaiting `PassManager.waitForCompletion()` across continuation slices until every pixel converges.
+- **Frozen Global Histogram Pre-Pass:** When `coloringMode === 'histogram'`, a fast full-frame low-res pre-pass (scaled to fit `<= 1024px`, preserving aspect ratio) populates `HistogramPass.cdfBuffer` before resizing the G-Buffer to tile dimensions via `PassManager.initGBuffer(...)`. All subsequent tiles set `skipHistogramDispatch: true` and resolve against the frozen global CDF, eliminating tile-boundary color seams.
+- **Deterministic Teardown:** `PassManager.destroy()` and `OffscreenExporter`'s `try / finally` block deterministically destroy all temporary textures, checkpoint/orbit/uniform buffers, and staging buffers upon completion or `AbortSignal` cancellation.
+
 ### 1.3 4D Viewport Mapping (The Slicing Plane)
 
 The WebGPU shaders explicitly abandon hardcoding purely 2D bounds arrays. The UI's `CameraParams` uniform buffer constructs a visual 2D viewport by projecting vectors across the newly defined 4D parameter space (`[zr, zi, cr, ci]`).
