@@ -2,7 +2,9 @@
   "constants": {
     "COMPLEX_EXP_WORDS": { "value": 4, "type": "u32" },
     "DEEP_BLA_NODE_WORDS": { "value": 12, "type": "u32" },
-    "MAX_BLA_LEVELS": { "value": 24, "type": "u32" }
+    "MAX_BLA_LEVELS": { "value": 24, "type": "u32" },
+    "HISTOGRAM_BINS": { "value": 1024, "type": "u32" },
+    "HISTOGRAM_ATOMIC_HEADER_WORDS": { "value": 4, "type": "u32" }
   },
   "structs": {
     "ComplexExp": {
@@ -109,6 +111,24 @@
         { "name": "der_exp", "type": "i32" },
         { "name": "ref_iter", "type": "u32" },
         { "name": "flags", "type": "u32" }
+      ]
+    },
+    "HistogramParams": {
+      "description": "Uniform parameters for the 3-stage G-Buffer histogram and CDF compute pass",
+      "fields": [
+        { "name": "drs_width", "type": "u32" },
+        { "name": "drs_height", "type": "u32" },
+        { "name": "compute_max_iter", "type": "f32" },
+        { "name": "pad", "type": "u32" }
+      ]
+    },
+    "HistogramHeader": {
+      "description": "Normalized histogram CDF metadata read by the resolve fragment shader",
+      "fields": [
+        { "name": "min_iter", "type": "f32" },
+        { "name": "inv_span", "type": "f32" },
+        { "name": "total_escaped", "type": "u32" },
+        { "name": "max_iter_seen", "type": "f32" }
       ]
     }
   }

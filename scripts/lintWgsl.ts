@@ -32,6 +32,7 @@ async function lintWgsl() {
   const shadersToLint = [
     path.join(__dirname, '../src/engine/shaders/escape/core_compute.wgsl'),
     path.join(__dirname, '../src/engine/shaders/escape/core_render.wgsl'),
+    path.join(__dirname, '../src/engine/shaders/escape/histogram.wgsl'),
   ];
 
   let hasErrors = false;

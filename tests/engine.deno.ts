@@ -5,7 +5,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
 import { initEngine } from '../src/engine/initEngine.ts';
-import { getCompiledMathShader, getResolveShader } from './engine/compileShaderHelper.ts';
+import {
+  getCompiledMathShader,
+  getHistogramShader,
+  getResolveShader,
+} from './engine/compileShaderHelper.ts';
 
 import { WebGPUTestHarness } from './WebGPUTestHarness.ts';
 
@@ -34,9 +38,15 @@ async function initSharedState(): Promise<SharedState | null> {
 
     const mathAccumWgsl = getCompiledMathShader();
     const resolveWgslStr = getResolveShader();
+    const histogramWgslStr = getHistogramShader();
 
-    const engine = await initEngine(undefined, mathAccumWgsl, resolveWgslStr);
-    const harness = new WebGPUTestHarness(engine.device, mathAccumWgsl, resolveWgslStr);
+    const engine = await initEngine(undefined, mathAccumWgsl, resolveWgslStr, histogramWgslStr);
+    const harness = new WebGPUTestHarness(
+      engine.device,
+      mathAccumWgsl,
+      resolveWgslStr,
+      histogramWgslStr,
+    );
 
     const rawCases = JSON.parse(casesJson);
     const clusterCases: any[] = [];

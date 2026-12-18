@@ -5,8 +5,13 @@ import {
   CheckpointState_SIZE,
   COMPLEX_EXP_WORDS,
   DEEP_BLA_NODE_WORDS,
+  HISTOGRAM_ATOMIC_HEADER_WORDS,
+  HISTOGRAM_BINS,
+  HistogramHeader_SIZE,
+  HistogramParams_SIZE,
   MAX_BLA_LEVELS,
   packCameraParams,
+  packHistogramParams,
   packResolveUniforms,
   ResolveUniforms_SIZE,
   ResolveUniforms_BYTE_OFFSET_MAX_ITER,
@@ -34,7 +39,7 @@ export class AccumulationPass {
   public initBackgroundCache() {
     for (let exp = 0; exp <= 2; exp++) {
       for (const pert of [0.0, 1.0]) {
-        for (const col of [0.0, 1.0, 2.0]) {
+        for (const col of [0.0, 1.0]) {
           this.getPipeline(exp, pert, col);
         }
       }
@@ -151,6 +156,126 @@ export class AccumulationPass {
   }
 }
 
+// ─── HistogramPass ───────────────────────────────────────────────────────────
+
+export class HistogramPass {
+  private device: GPUDevice;
+  private bindGroupLayout: GPUBindGroupLayout;
+  private clearPipeline: GPUComputePipeline;
+  private minmaxPipeline: GPUComputePipeline;
+  private binPipeline: GPUComputePipeline;
+  private cdfPipeline: GPUComputePipeline;
+
+  public paramsBuffer: GPUBuffer;
+  public atomicBuffer: GPUBuffer;
+  public cdfBuffer: GPUBuffer;
+
+  constructor(device: GPUDevice, histogramShaderCode: string) {
+    this.device = device;
+    const module = device.createShaderModule({ code: histogramShaderCode });
+
+    this.bindGroupLayout = device.createBindGroupLayout({
+      entries: [
+        { binding: 0, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'uniform' } },
+        {
+          binding: 1,
+          visibility: GPUShaderStage.COMPUTE,
+          texture: { sampleType: 'unfilterable-float' },
+        },
+        { binding: 2, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } },
+        { binding: 3, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } },
+      ],
+    });
+
+    const pipelineLayout = device.createPipelineLayout({
+      bindGroupLayouts: [this.bindGroupLayout],
+    });
+
+    this.clearPipeline = device.createComputePipeline({
+      layout: pipelineLayout,
+      compute: { module, entryPoint: 'histogram_clear' },
+    });
+    this.minmaxPipeline = device.createComputePipeline({
+      layout: pipelineLayout,
+      compute: { module, entryPoint: 'histogram_minmax' },
+    });
+    this.binPipeline = device.createComputePipeline({
+      layout: pipelineLayout,
+      compute: { module, entryPoint: 'histogram_bin' },
+    });
+    this.cdfPipeline = device.createComputePipeline({
+      layout: pipelineLayout,
+      compute: { module, entryPoint: 'histogram_cdf' },
+    });
+
+    this.paramsBuffer = device.createBuffer({
+      size: HistogramParams_SIZE * 4,
+      usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+    });
+
+    const atomicWords = HISTOGRAM_ATOMIC_HEADER_WORDS + HISTOGRAM_BINS;
+    this.atomicBuffer = device.createBuffer({
+      size: atomicWords * 4,
+      usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC,
+    });
+
+    const cdfWords = HistogramHeader_SIZE + HISTOGRAM_BINS;
+    this.cdfBuffer = device.createBuffer({
+      size: cdfWords * 4,
+      usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC,
+    });
+
+    // Zero-initialize CDF/header buffer so the async-pipeline fallback path never reads uninitialized memory.
+    device.queue.writeBuffer(this.cdfBuffer, 0, new Uint32Array(cdfWords));
+  }
+
+  public execute(
+    commandEncoder: GPUCommandEncoder,
+    gBufferView: GPUTextureView,
+    drsWidth: number,
+    drsHeight: number,
+    computeMaxIter: number,
+  ) {
+    const paramsData = packHistogramParams({
+      drs_width: drsWidth,
+      drs_height: drsHeight,
+      compute_max_iter: computeMaxIter,
+      pad: 0,
+    });
+    this.device.queue.writeBuffer(this.paramsBuffer, 0, paramsData.buffer as ArrayBuffer);
+
+    const bindGroup = this.device.createBindGroup({
+      layout: this.bindGroupLayout,
+      entries: [
+        { binding: 0, resource: { buffer: this.paramsBuffer } },
+        { binding: 1, resource: gBufferView },
+        { binding: 2, resource: { buffer: this.atomicBuffer } },
+        { binding: 3, resource: { buffer: this.cdfBuffer } },
+      ],
+    });
+
+    const wgX = Math.ceil(drsWidth / 16);
+    const wgY = Math.ceil(drsHeight / 16);
+
+    const pass = commandEncoder.beginComputePass();
+    pass.setBindGroup(0, bindGroup);
+
+    pass.setPipeline(this.clearPipeline);
+    pass.dispatchWorkgroups(1);
+
+    pass.setPipeline(this.minmaxPipeline);
+    pass.dispatchWorkgroups(wgX, wgY);
+
+    pass.setPipeline(this.binPipeline);
+    pass.dispatchWorkgroups(wgX, wgY);
+
+    pass.setPipeline(this.cdfPipeline);
+    pass.dispatchWorkgroups(1);
+
+    pass.end();
+  }
+}
+
 // ─── PresentationPass ────────────────────────────────────────────────────────
 
 export class PresentationPass {
@@ -161,12 +286,17 @@ export class PresentationPass {
   public renderScaleBuffer: GPUBuffer;
   private bindGroup1: GPUBindGroup;
 
-  constructor(device: GPUDevice, resolveShaderCode: string, canvasFormat: GPUTextureFormat) {
+  constructor(
+    device: GPUDevice,
+    resolveShaderCode: string,
+    canvasFormat: GPUTextureFormat,
+    histogramCdfBuffer: GPUBuffer,
+  ) {
     this.device = device;
     const resolveModule = device.createShaderModule({ code: resolveShaderCode });
 
     this.paletteUniformsBuffer = device.createBuffer({
-      size: 128, // 32 floats × 4 bytes (ResolveUniforms)
+      size: ResolveUniforms_SIZE * 4,
       usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
     });
 
@@ -197,7 +327,10 @@ export class PresentationPass {
 
     this.bindGroup1 = device.createBindGroup({
       layout: this.resolvePipeline.getBindGroupLayout(1),
-      entries: [{ binding: 0, resource: { buffer: this.paletteUniformsBuffer } }],
+      entries: [
+        { binding: 0, resource: { buffer: this.paletteUniformsBuffer } },
+        { binding: 1, resource: { buffer: histogramCdfBuffer } },
+      ],
     });
   }
 
@@ -250,6 +383,7 @@ export class PassManager {
   private height: number;
 
   private accumPass: AccumulationPass;
+  private histogramPass: HistogramPass;
   private presentPass: PresentationPass;
 
   private gBufferTextureA: GPUTexture | null = null;
@@ -302,6 +436,7 @@ export class PassManager {
     canvasFormat: GPUTextureFormat,
     mathShaderCode: string,
     resolveShaderCode: string,
+    histogramShaderCode: string,
   ) {
     this.device = device;
     this.width = width;
@@ -310,7 +445,14 @@ export class PassManager {
     this.accumPass = new AccumulationPass(device, mathShaderCode);
     this.accumPass.initBackgroundCache();
 
-    this.presentPass = new PresentationPass(device, resolveShaderCode, canvasFormat);
+    this.histogramPass = new HistogramPass(device, histogramShaderCode);
+
+    this.presentPass = new PresentationPass(
+      device,
+      resolveShaderCode,
+      canvasFormat,
+      this.histogramPass.cdfBuffer,
+    );
 
     // Initialize minimal dummy orbit + BLA storage buffers so bind group 0 is always valid.
     const dummyOrbitBytes = COMPLEX_EXP_WORDS * 4;
@@ -514,6 +656,10 @@ export class PassManager {
     return this.pingPongTargetIsB ? this.gBufferTextureB : this.gBufferTextureA;
   }
 
+  public getHistogramCdfBuffer(): GPUBuffer {
+    return this.histogramPass.cdfBuffer;
+  }
+
   /**
    * Render one frame using the provided descriptor.
    *
@@ -640,7 +786,13 @@ export class PassManager {
           height_scale: t.heightScale ?? 0,
           ambient: t.ambient ?? 0,
           coloring_mode:
-            t.coloringMode === 'stripe' ? 1.0 : t.coloringMode === 'banded' ? 2.0 : 0.0,
+            t.coloringMode === 'histogram'
+              ? 3.0
+              : t.coloringMode === 'banded'
+                ? 2.0
+                : t.coloringMode === 'stripe'
+                  ? 1.0
+                  : 0.0,
           color_density: t.colorDensity ?? 3.0,
           color_phase: t.colorPhase ?? 0.0,
           surface_mode:
@@ -687,12 +839,7 @@ export class PassManager {
     // ── GPU command submission ───────────────────────────────────────────────
     const commandEncoder = this.device.createCommandEncoder();
 
-    const coloringModeConst =
-      desc.theme?.coloringMode === 'stripe'
-        ? 1.0
-        : desc.theme?.coloringMode === 'banded'
-          ? 2.0
-          : 0.0;
+    const coloringModeConst = desc.theme?.coloringMode === 'stripe' ? 1.0 : 0.0;
     let exponentBranchMode = 0.0;
     if (desc.context.exponent === 2.0) {
       exponentBranchMode = 1.0;
@@ -782,6 +929,15 @@ export class PassManager {
     // Resolve pass: bind group 0 uses the dedicated renderScaleBuffer at binding 1
     // so the resolve shader reads render_scale at offset 0 of that buffer.
     const latestTex = this.pingPongTargetIsB ? this.gBufferTextureB : this.gBufferTextureA;
+    if (desc.theme?.coloringMode === 'histogram') {
+      this.histogramPass.execute(
+        commandEncoder,
+        latestTex!.createView(),
+        renderWidth,
+        renderHeight,
+        desc.context.computeMaxIter,
+      );
+    }
     const resolveBindGroup0 = this.presentPass.getBindGroup0(latestTex!.createView());
     this.presentPass.execute(commandEncoder, targetView, resolveBindGroup0);
 

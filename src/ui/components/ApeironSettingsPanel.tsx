@@ -1,6 +1,6 @@
 import React from 'react';
 import { useStore } from 'zustand';
-import { renderStore, THEMES } from '../stores/renderStore';
+import { renderStore, THEMES, type ColoringMode } from '../stores/renderStore';
 import { viewportStore } from '../stores/viewportStore';
 import { ScrubbableNumber } from './ScrubbableNumber';
 
@@ -54,13 +54,12 @@ export const ApeironSettingsPanel: React.FC<{ onClose?: () => void }> = ({ onClo
         <div className="hud-settings-label">Mapping Mode</div>
         <select
           value={state.coloringMode}
-          onChange={(e) =>
-            state.setColoringMode(e.target.value as 'iteration' | 'stripe' | 'banded')
-          }
+          onChange={(e) => state.setColoringMode(e.target.value as ColoringMode)}
           className="hud-settings-select"
           style={{ marginBottom: 8 }}
         >
           <option value="iteration">Continuous Escape Time</option>
+          <option value="histogram">Histogram (Auto-Normalized)</option>
           <option value="banded">Banded (Integer Steps)</option>
           <option value="stripe">Triangle Inequality Average (Stripe)</option>
         </select>

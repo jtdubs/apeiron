@@ -1,11 +1,16 @@
 import { initEngine } from '../../src/engine/initEngine.ts';
 import { WebGPUTestHarness } from '../WebGPUTestHarness.ts';
 import path from 'node:path';
-import { getCompiledMathShader, getResolveShader } from './compileShaderHelper.ts';
+import {
+  getCompiledMathShader,
+  getHistogramShader,
+  getResolveShader,
+} from './compileShaderHelper.ts';
 
 async function runPhase4Test() {
   const mathAccumWgsl = getCompiledMathShader();
   const resolveWgslStr = getResolveShader();
+  const histogramWgslStr = getHistogramShader();
 
   // We don't bother initializing the WASM worker here, we just want to test how the shader reacts
   // without a reference orbit, or with a mock reference orbit. But we need a reference orbit to see the f32p vs f64p!
@@ -48,8 +53,13 @@ async function runPhase4Test() {
   });
   worker.terminate();
 
-  const engine = await initEngine(undefined, mathAccumWgsl, resolveWgslStr);
-  const harness = new WebGPUTestHarness(engine.device, mathAccumWgsl, resolveWgslStr);
+  const engine = await initEngine(undefined, mathAccumWgsl, resolveWgslStr, histogramWgslStr);
+  const harness = new WebGPUTestHarness(
+    engine.device,
+    mathAccumWgsl,
+    resolveWgslStr,
+    histogramWgslStr,
+  );
 
   // Instead of testing a cluster, we just test the exact pixel (or slight offset)
   // Let's offset `delta_c` perfectly by 0, ensuring we trace the direct reference orbit

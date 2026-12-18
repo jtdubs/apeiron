@@ -40,6 +40,8 @@ export const THEMES = {
   },
 };
 
+export type ColoringMode = 'iteration' | 'stripe' | 'banded' | 'histogram';
+
 export interface RenderState {
   // palettes: a, b, c, d
   paletteA: [number, number, number];
@@ -58,10 +60,10 @@ export interface RenderState {
 
   // modes
   renderMode: 'auto' | 'f32' | 'ds' | 'perturbation';
-  coloringMode: 'iteration' | 'stripe' | 'banded';
+  coloringMode: ColoringMode;
   surfaceMode: 'off' | '3d-topography' | 'soft-glow' | 'contours';
   setRenderMode: (mode: 'auto' | 'f32' | 'ds' | 'perturbation') => void;
-  setColoringMode: (mode: 'iteration' | 'stripe' | 'banded') => void;
+  setColoringMode: (mode: ColoringMode) => void;
   setSurfaceMode: (mode: 'off' | '3d-topography' | 'soft-glow' | 'contours') => void;
 
   // surface tweaks

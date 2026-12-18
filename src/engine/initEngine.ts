@@ -27,6 +27,7 @@ export async function initEngine(
   canvas?: HTMLCanvasElement,
   compiledMathShaderCode: string = '',
   resolveShaderCode: string = '',
+  histogramShaderCode: string = '',
 ): Promise<ApeironEngine> {
   if (!navigator.gpu) {
     throw new Error('WebGPU is not supported in this environment');
@@ -76,6 +77,7 @@ export async function initEngine(
       canvasFormat,
       compiledMathShaderCode,
       resolveShaderCode,
+      histogramShaderCode,
     );
   }
 

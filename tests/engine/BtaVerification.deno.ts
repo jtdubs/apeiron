@@ -1,11 +1,16 @@
 import { initEngine } from '../../src/engine/initEngine.ts';
 import { WebGPUTestHarness } from '../WebGPUTestHarness.ts';
 import path from 'node:path';
-import { getCompiledMathShader, getResolveShader } from './compileShaderHelper.ts';
+import {
+  getCompiledMathShader,
+  getHistogramShader,
+  getResolveShader,
+} from './compileShaderHelper.ts';
 
 async function runBtaVerification() {
   const mathAccumWgsl = getCompiledMathShader();
   const resolveWgslStr = getResolveShader();
+  const histogramWgslStr = getHistogramShader();
 
   const workerPath = path.resolve('./src/engine/math-workers/rust.worker.ts');
   const worker = new Worker(new URL(`file://${workerPath}`).href, { type: 'module' });
@@ -44,8 +49,13 @@ async function runBtaVerification() {
   });
   worker.terminate();
 
-  const engine = await initEngine(undefined, mathAccumWgsl, resolveWgslStr);
-  const harness = new WebGPUTestHarness(engine.device, mathAccumWgsl, resolveWgslStr);
+  const engine = await initEngine(undefined, mathAccumWgsl, resolveWgslStr, histogramWgslStr);
+  const harness = new WebGPUTestHarness(
+    engine.device,
+    mathAccumWgsl,
+    resolveWgslStr,
+    histogramWgslStr,
+  );
 
   const testStride = 8;
   const singleInput = new Float32Array([

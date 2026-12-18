@@ -17,12 +17,19 @@ export class WebGPUTestHarness {
   private device: GPUDevice;
   private mathShaderCode: string;
   private resolveShaderCode: string;
+  private histogramShaderCode: string;
   public lastGlitches: { x: number; y: number }[] = [];
 
-  constructor(device: GPUDevice, mathShaderCode: string, resolveShaderCode: string) {
+  constructor(
+    device: GPUDevice,
+    mathShaderCode: string,
+    resolveShaderCode: string,
+    histogramShaderCode: string,
+  ) {
     this.device = device;
     this.mathShaderCode = mathShaderCode;
     this.resolveShaderCode = resolveShaderCode;
+    this.histogramShaderCode = histogramShaderCode;
   }
 
   public async executeTestCompute(
@@ -356,6 +363,7 @@ export class WebGPUTestHarness {
       height,
       this.mathShaderCode,
       this.resolveShaderCode,
+      this.histogramShaderCode,
     );
   }
 }
@@ -375,6 +383,7 @@ export class TestRenderSession {
     height: number,
     mathShaderCode: string,
     resolveShaderCode: string,
+    histogramShaderCode: string,
   ) {
     this.device = device;
     this.width = width;
@@ -387,6 +396,7 @@ export class TestRenderSession {
       renderFormat,
       mathShaderCode,
       resolveShaderCode,
+      histogramShaderCode,
     );
     this.targetTexture = device.createTexture({
       size: [width, height, 1],

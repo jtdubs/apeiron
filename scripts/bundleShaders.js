@@ -44,13 +44,16 @@ if (!fs.existsSync(OUTPUT_DIR)) {
 
 const computeEntry = path.join(SHADER_DIR, 'escape/core_compute.wgsl');
 const renderEntry = path.join(SHADER_DIR, 'escape/core_render.wgsl');
+const histogramEntry = path.join(SHADER_DIR, 'escape/histogram.wgsl');
 
 console.log('Bundling WGSL Shaders...');
 
 const computeBundled = bundleWGSL(computeEntry);
 const renderBundled = bundleWGSL(renderEntry);
+const histogramBundled = bundleWGSL(histogramEntry);
 
 fs.writeFileSync(path.join(OUTPUT_DIR, 'core_compute.bundled.wgsl'), computeBundled);
 fs.writeFileSync(path.join(OUTPUT_DIR, 'core_render.bundled.wgsl'), renderBundled);
+fs.writeFileSync(path.join(OUTPUT_DIR, 'histogram.bundled.wgsl'), histogramBundled);
 
 console.log('✅ Shaders successfully bundled.');

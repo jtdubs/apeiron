@@ -124,7 +124,19 @@ describe('urlSync', () => {
     initUrlSync();
     viewportStore
       .getState()
-      .setAnchorsAndDeltas('0.0', '0.0', '-2.0', '0.0', 0, 0, 0, 0, floatExpFromPowerOf10(-50), 0, 2.0);
+      .setAnchorsAndDeltas(
+        '0.0',
+        '0.0',
+        '-2.0',
+        '0.0',
+        0,
+        0,
+        0,
+        0,
+        floatExpFromPowerOf10(-50),
+        0,
+        2.0,
+      );
     const targetHash = '#' + serializeState();
 
     // Move somewhere else first
@@ -139,5 +151,16 @@ describe('urlSync', () => {
 
     expect(viewportStore.getState().anchorCr).toBe('-2.0');
     expect(floatExpLog10(viewportStore.getState().zoomExp)).toBeCloseTo(-50, 8);
+  });
+
+  it('round-trips histogram coloring mode cleanly through URL serialization', () => {
+    renderStore.getState().setColoringMode('histogram');
+    const hash = serializeState();
+
+    renderStore.getState().setColoringMode('iteration');
+    expect(renderStore.getState().coloringMode).toBe('iteration');
+
+    expect(deserializeState(hash)).toBe(true);
+    expect(renderStore.getState().coloringMode).toBe('histogram');
   });
 });

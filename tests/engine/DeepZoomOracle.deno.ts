@@ -8,13 +8,18 @@ import initWasm, {
 } from '../../src/engine/math-workers/wasm/rust_math.js';
 import { initEngine } from '../../src/engine/initEngine.ts';
 import { PassManager } from '../../src/engine/PassManager.ts';
-import { getCompiledMathShader, getResolveShader } from './compileShaderHelper.ts';
+import {
+  getCompiledMathShader,
+  getHistogramShader,
+  getResolveShader,
+} from './compileShaderHelper.ts';
 import { floatExpFromPowerOf10, floatExpNeg, floatExpToNumber } from '../../src/util/floatExp.ts';
 
 let sharedPromise: Promise<{
   device: GPUDevice;
   mathShader: string;
   resolveShader: string;
+  histogramShader: string;
 }> | null = null;
 
 function getShared() {
@@ -26,8 +31,9 @@ function getShared() {
 
       const mathShader = getCompiledMathShader();
       const resolveShader = getResolveShader();
-      const engine = await initEngine(undefined, mathShader, resolveShader);
-      return { device: engine.device, mathShader, resolveShader };
+      const histogramShader = getHistogramShader();
+      const engine = await initEngine(undefined, mathShader, resolveShader, histogramShader);
+      return { device: engine.device, mathShader, resolveShader, histogramShader };
     })();
   }
   return sharedPromise;
@@ -99,7 +105,7 @@ async function assertGpuMatchesOracle(
     requireOffsetRef?: boolean;
   },
 ) {
-  const { device, mathShader, resolveShader } = await getShared();
+  const { device, mathShader, resolveShader, histogramShader } = await getShared();
   const {
     zr,
     zi,
@@ -174,7 +180,15 @@ async function assertGpuMatchesOracle(
 
   // 3) Real PassManager renders using math_compute_mode == 2 (ComplexExp perturbation):
   //    Pass A: BLA OFF, Pass B: BLA ON — verify both against Oracle and against each other!
-  const pm = new PassManager(device, width, height, 'bgra8unorm', mathShader, resolveShader);
+  const pm = new PassManager(
+    device,
+    width,
+    height,
+    'bgra8unorm',
+    mathShader,
+    resolveShader,
+    histogramShader,
+  );
 
   // Wait for async pipeline compilation of (exp=1, mode=2, col=0)
   const dummyTarget = device.createTexture({

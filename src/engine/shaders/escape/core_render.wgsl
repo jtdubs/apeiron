@@ -8,9 +8,15 @@ struct CameraScaleParams {
   pad2: f32,
 };
 
+struct HistogramCdfBuffer {
+  header: HistogramHeader,
+  cdf: array<f32, HISTOGRAM_BINS>,
+};
+
 @group(0) @binding(0) var g_buffer: texture_2d<f32>;
 @group(0) @binding(1) var<uniform> camera_scale: CameraScaleParams;
 @group(1) @binding(0) var<uniform> params: ResolveUniforms;
+@group(1) @binding(1) var<storage, read> hist_cdf: HistogramCdfBuffer;
 
 struct VertexOutput {
   @builtin(position) position: vec4<f32>,
@@ -33,6 +39,25 @@ fn vs_main(@builtin(vertex_index) VertexIndex : u32) -> VertexOutput {
 
 fn palette_func(t: f32, a: vec3<f32>, b: vec3<f32>, c: vec3<f32>, d: vec3<f32>) -> vec3<f32> {
   return a + b * cos(6.28318530718 * (c * t + d));
+}
+
+fn sample_histogram_cdf(iter: f32) -> f32 {
+  if (hist_cdf.header.total_escaped == 0u) {
+    return iter / max(params.palette_max_iter, 1.0);
+  }
+  if (hist_cdf.header.inv_span <= 0.0) {
+    return 0.5;
+  }
+  let norm = clamp((iter - hist_cdf.header.min_iter) * hist_cdf.header.inv_span, 0.0, 1.0);
+  let pos = norm * f32(HISTOGRAM_BINS);
+  let idx = min(u32(pos), HISTOGRAM_BINS - 1u);
+  let frac = clamp(pos - f32(idx), 0.0, 1.0);
+  var lo = 0.0;
+  if (idx > 0u) {
+    lo = hist_cdf.cdf[idx - 1u];
+  }
+  let hi = hist_cdf.cdf[idx];
+  return mix(lo, hi, frac);
 }
 
 @fragment
@@ -76,7 +101,9 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     return vec4<f32>(0.0, 0.0, 0.0, 1.0);
   } else {
     var t: f32;
-    if (params.coloring_mode > 1.5) {
+    if (params.coloring_mode > 2.5) {
+      t = sample_histogram_cdf(iter); // Histogram Auto-Normalized CDF
+    } else if (params.coloring_mode > 1.5) {
       t = floor(iter) / params.palette_max_iter; // Banded
     } else if (params.coloring_mode > 0.5) {
       t = iter; // TIA is directly bounded

@@ -1,5 +1,5 @@
 import { viewportStore } from '../ui/stores/viewportStore';
-import { renderStore, THEMES } from '../ui/stores/renderStore';
+import { renderStore, THEMES, type ColoringMode } from '../ui/stores/renderStore';
 import { normalizeFloatExp } from './floatExp';
 
 let syncTimeout: number | null = null;
@@ -24,7 +24,7 @@ export interface SerializedState {
   r: {
     pn: string;
     rm: 'auto' | 'f32' | 'ds' | 'perturbation';
-    cm: 'iteration' | 'stripe' | 'banded';
+    cm: ColoringMode;
     sm: 'off' | '3d-topography' | 'soft-glow' | 'contours';
     gf: number;
     gs: number;

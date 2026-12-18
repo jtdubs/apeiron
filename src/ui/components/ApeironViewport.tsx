@@ -5,6 +5,7 @@ import type { ApeironEngine } from '../../engine/initEngine';
 
 import mathAccumWgsl from '../../engine/generated/core_compute.bundled.wgsl?raw';
 import resolvePresentWgsl from '../../engine/generated/core_render.bundled.wgsl?raw';
+import histogramComputeWgsl from '../../engine/generated/histogram.bundled.wgsl?raw';
 import { DEEP_ZOOM_PERTURB_THRESHOLD, isPurePlane, viewportStore } from '../stores/viewportStore';
 import { renderStore } from '../stores/renderStore';
 import { RenderOrchestrator } from '../../engine/RenderOrchestrator';
@@ -158,7 +159,12 @@ export const ApeironViewport: React.FC = () => {
       try {
         const compiledMathShader = mathAccumWgsl;
 
-        const engine = await initEngine(canvas, compiledMathShader, resolvePresentWgsl);
+        const engine = await initEngine(
+          canvas,
+          compiledMathShader,
+          resolvePresentWgsl,
+          histogramComputeWgsl,
+        );
         if (!isMounted) return;
         engineRef.current = engine;
 

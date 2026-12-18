@@ -8,3 +8,7 @@ export function getCompiledMathShader(): string {
 export function getResolveShader(): string {
   return fs.readFileSync(path.resolve('./src/engine/generated/core_render.bundled.wgsl'), 'utf8');
 }
+
+export function getHistogramShader(): string {
+  return fs.readFileSync(path.resolve('./src/engine/generated/histogram.bundled.wgsl'), 'utf8');
+}

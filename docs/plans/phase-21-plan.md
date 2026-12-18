@@ -2,7 +2,7 @@
 
 Operational batch plan for the remaining Phase 21 items from [docs/roadmap.md](../roadmap.md) (Smart Reference Selection already landed in `wuwtmxvv`).
 
-- [ ] **Batch 1: WebGPU Histogram / Auto-Normalized Coloring**
+- [x] **Batch 1: WebGPU Histogram / Auto-Normalized Coloring**
   - **Objective**: Prevent washed-out gradients and Moiré color banding at deep zooms (where visible pixels span narrow high-iteration bands such as `20,000..25,000`) via a fast 3-stage WebGPU compute histogram + CDF lookup pass over the active G-Buffer before fragment resolve.
   - **Scope & Primary Files**:
     - `schema/MemoryLayout.json` (define `HISTOGRAM_BINS` and shared histogram metadata/header struct via SSOT; run `npm run build:schema`)
