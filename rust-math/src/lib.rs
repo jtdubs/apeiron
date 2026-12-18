@@ -13,7 +13,7 @@ use crate::bla::build_bla_table;
 use crate::fixed::{frac_limbs_for_zoom, Fixed};
 use crate::float_exp::FloatExp;
 use crate::oracle::evaluate_grid_oracle;
-use crate::orbit::{compute_julia_orbits, compute_mandelbrot_orbit, ReferenceOrbit};
+use crate::orbit::{compute_max_dc_for_offset, select_smart_reference, ReferenceOrbit};
 
 /// Fold a `FloatExp` pan delta (`delta_m * 2^delta_exp`, full 53-bit `f64` mantissa)
 /// into an arbitrary-precision decimal anchor string, formatted with enough decimal digits
@@ -59,6 +59,10 @@ pub struct DeepZoomPayload {
     critical_len: u32,
     escaped_iter: u32,
     escaped: bool,
+    ref_offset_x_m: f32,
+    ref_offset_x_exp: i32,
+    ref_offset_y_m: f32,
+    ref_offset_y_exp: i32,
 }
 
 #[wasm_bindgen]
@@ -103,9 +107,26 @@ impl DeepZoomPayload {
     pub fn escaped(&self) -> bool {
         self.escaped
     }
+    #[wasm_bindgen(getter)]
+    pub fn ref_offset_x_m(&self) -> f32 {
+        self.ref_offset_x_m
+    }
+    #[wasm_bindgen(getter)]
+    pub fn ref_offset_x_exp(&self) -> i32 {
+        self.ref_offset_x_exp
+    }
+    #[wasm_bindgen(getter)]
+    pub fn ref_offset_y_m(&self) -> f32 {
+        self.ref_offset_y_m
+    }
+    #[wasm_bindgen(getter)]
+    pub fn ref_offset_y_exp(&self) -> i32 {
+        self.ref_offset_y_exp
+    }
 }
 
 /// Compute single-reference orbit(s) and linear BLA table(s) for Mandelbrot or Julia deep zoom.
+/// Automatically probes the viewport when the center escapes to pick a deeper/non-escaping reference.
 #[wasm_bindgen]
 #[allow(clippy::too_many_arguments)]
 pub fn compute_deep_zoom_payload(
@@ -124,61 +145,54 @@ pub fn compute_deep_zoom_payload(
 
     let cr = Fixed::from_decimal_str(cr_str, frac_limbs).map_err(|e| JsValue::from_str(&e))?;
     let ci = Fixed::from_decimal_str(ci_str, frac_limbs).map_err(|e| JsValue::from_str(&e))?;
+    let (zr, zi) = if is_julia {
+        (
+            Fixed::from_decimal_str(zr_str, frac_limbs).map_err(|e| JsValue::from_str(&e))?,
+            Fixed::from_decimal_str(zi_str, frac_limbs).map_err(|e| JsValue::from_str(&e))?,
+        )
+    } else {
+        (Fixed::zero(frac_limbs), Fixed::zero(frac_limbs))
+    };
 
-    // Max |dc| across the viewport (diagonal half-width: sqrt(aspect^2 + 1) * zoom).
-    let diag = (aspect * aspect + 1.0).sqrt().max(1.0);
+    let selected = select_smart_reference(&zr, &zi, &cr, &ci, zoom, aspect, max_iter, is_julia);
+
     let max_dc = if is_julia {
         FloatExp::ZERO
     } else {
-        zoom.mul(FloatExp::from_f32(diag))
+        compute_max_dc_for_offset(zoom, aspect, selected.ref_offset_x, selected.ref_offset_y)
     };
 
-    if is_julia {
-        let zr = Fixed::from_decimal_str(zr_str, frac_limbs).map_err(|e| JsValue::from_str(&e))?;
-        let zi = Fixed::from_decimal_str(zi_str, frac_limbs).map_err(|e| JsValue::from_str(&e))?;
-        let (primary, critical) = compute_julia_orbits(&zr, &zi, &cr, &ci, max_iter);
+    let primary_bla = build_bla_table(&selected.primary.points, max_dc, is_julia);
+    let p_orb = pack_orbit_u32(&selected.primary);
+    let p_bla = primary_bla.pack_nodes_u32();
 
-        let primary_bla = build_bla_table(&primary.points, FloatExp::ZERO, true);
+    let (c_orb, c_bla, c_bla_offsets, critical_len) = if let Some(ref critical) = selected.critical
+    {
         let critical_bla = build_bla_table(&critical.points, FloatExp::ZERO, true);
-
-        let p_orb = pack_orbit_u32(&primary);
-        let p_bla = primary_bla.pack_nodes_u32();
-        let c_orb = pack_orbit_u32(&critical);
+        let c_orb = pack_orbit_u32(critical);
         let c_bla = critical_bla.pack_nodes_u32();
-
-        Ok(DeepZoomPayload {
-            primary_orbit: js_sys::Uint32Array::from(&p_orb[..]),
-            primary_bla: js_sys::Uint32Array::from(&p_bla[..]),
-            primary_bla_offsets: js_sys::Uint32Array::from(&primary_bla.level_offsets[..]),
-            critical_orbit: js_sys::Uint32Array::from(&c_orb[..]),
-            critical_bla: js_sys::Uint32Array::from(&c_bla[..]),
-            critical_bla_offsets: js_sys::Uint32Array::from(&critical_bla.level_offsets[..]),
-            primary_len: primary.points.len() as u32,
-            critical_len: critical.points.len() as u32,
-            escaped_iter: primary.escaped_iter,
-            escaped: primary.escaped,
-        })
+        let len = critical.points.len() as u32;
+        (c_orb, c_bla, critical_bla.level_offsets, len)
     } else {
-        let primary = compute_mandelbrot_orbit(&cr, &ci, max_iter);
-        let primary_bla = build_bla_table(&primary.points, max_dc, false);
+        (Vec::new(), Vec::new(), Vec::new(), 0)
+    };
 
-        let p_orb = pack_orbit_u32(&primary);
-        let p_bla = primary_bla.pack_nodes_u32();
-        let empty: [u32; 0] = [];
-
-        Ok(DeepZoomPayload {
-            primary_orbit: js_sys::Uint32Array::from(&p_orb[..]),
-            primary_bla: js_sys::Uint32Array::from(&p_bla[..]),
-            primary_bla_offsets: js_sys::Uint32Array::from(&primary_bla.level_offsets[..]),
-            critical_orbit: js_sys::Uint32Array::from(&empty[..]),
-            critical_bla: js_sys::Uint32Array::from(&empty[..]),
-            critical_bla_offsets: js_sys::Uint32Array::from(&empty[..]),
-            primary_len: primary.points.len() as u32,
-            critical_len: 0,
-            escaped_iter: primary.escaped_iter,
-            escaped: primary.escaped,
-        })
-    }
+    Ok(DeepZoomPayload {
+        primary_orbit: js_sys::Uint32Array::from(&p_orb[..]),
+        primary_bla: js_sys::Uint32Array::from(&p_bla[..]),
+        primary_bla_offsets: js_sys::Uint32Array::from(&primary_bla.level_offsets[..]),
+        critical_orbit: js_sys::Uint32Array::from(&c_orb[..]),
+        critical_bla: js_sys::Uint32Array::from(&c_bla[..]),
+        critical_bla_offsets: js_sys::Uint32Array::from(&c_bla_offsets[..]),
+        primary_len: selected.primary.points.len() as u32,
+        critical_len,
+        escaped_iter: selected.primary.escaped_iter,
+        escaped: selected.primary.escaped,
+        ref_offset_x_m: selected.ref_offset_x.m,
+        ref_offset_x_exp: selected.ref_offset_x.exp,
+        ref_offset_y_m: selected.ref_offset_y.m,
+        ref_offset_y_exp: selected.ref_offset_y.exp,
+    })
 }
 
 /// Layer 1 arbitrary-precision grid oracle exposed to WASM for headless Deno WebGPU differential tests.

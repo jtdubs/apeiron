@@ -20,6 +20,7 @@ export interface ApeironEngine {
   resize: () => void;
   getMathPassMs: () => number;
   isIterationTargetMet: () => boolean;
+  didLastFrameDispatch: () => boolean;
 }
 
 export async function initEngine(
@@ -127,6 +128,10 @@ export async function initEngine(
     return passManager ? passManager.isIterationTargetMet : false;
   };
 
+  const didLastFrameDispatch = () => {
+    return passManager ? passManager.didLastFrameDispatch : false;
+  };
+
   return {
     device,
     adapter,
@@ -137,5 +142,6 @@ export async function initEngine(
     resize,
     getMathPassMs,
     isIterationTargetMet,
+    didLastFrameDispatch,
   };
 }

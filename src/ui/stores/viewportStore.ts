@@ -59,6 +59,9 @@ export interface ViewportState {
   /** Residual FloatExp pan offset from the active deep-zoom reference anchor. */
   panOffsetX: FloatExp;
   panOffsetY: FloatExp;
+  /** Offset of the smart-selected reference orbit from the viewport anchor (ref - anchor). */
+  refOffsetX: FloatExp;
+  refOffsetY: FloatExp;
   /** Incremented whenever a new Rust deep-zoom reference orbit + BLA is uploaded. */
   orbitVersion: number;
   /** True once a valid deep-zoom reference orbit has been uploaded to the GPU. */
@@ -90,6 +93,8 @@ export interface ViewportState {
     newZi: string,
     appliedPanX: FloatExp,
     appliedPanY: FloatExp,
+    refOffsetX?: FloatExp,
+    refOffsetY?: FloatExp,
   ) => void;
   setAnchorsAndDeltas: (
     azr: string,
@@ -123,6 +128,8 @@ export const viewportStore = createStore<ViewportState>((set) => ({
 
   panOffsetX: FLOAT_EXP_ZERO,
   panOffsetY: FLOAT_EXP_ZERO,
+  refOffsetX: FLOAT_EXP_ZERO,
+  refOffsetY: FLOAT_EXP_ZERO,
   orbitVersion: 0,
   hasDeepOrbit: false,
 
@@ -158,7 +165,16 @@ export const viewportStore = createStore<ViewportState>((set) => ({
   },
   setIsWorkerBusy: (isWorkerBusy) => set({ isWorkerBusy }),
 
-  applyDeepOrbitAnchor: (newCr, newCi, newZr, newZi, appliedPanX, appliedPanY) =>
+  applyDeepOrbitAnchor: (
+    newCr,
+    newCi,
+    newZr,
+    newZi,
+    appliedPanX,
+    appliedPanY,
+    refOffsetX = FLOAT_EXP_ZERO,
+    refOffsetY = FLOAT_EXP_ZERO,
+  ) =>
     set((state) => ({
       anchorCr: newCr,
       anchorCi: newCi,
@@ -170,6 +186,8 @@ export const viewportStore = createStore<ViewportState>((set) => ({
       deltaZi: 0.0,
       panOffsetX: floatExpSub(state.panOffsetX, appliedPanX),
       panOffsetY: floatExpSub(state.panOffsetY, appliedPanY),
+      refOffsetX,
+      refOffsetY,
       hasDeepOrbit: true,
       orbitVersion: state.orbitVersion + 1,
     })),
@@ -191,6 +209,8 @@ export const viewportStore = createStore<ViewportState>((set) => ({
       deltaCi: dci,
       panOffsetX,
       panOffsetY,
+      refOffsetX: FLOAT_EXP_ZERO,
+      refOffsetY: FLOAT_EXP_ZERO,
       hasDeepOrbit: false,
       zoomExp,
       zoom: zoomNum,

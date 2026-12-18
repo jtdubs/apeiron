@@ -2,7 +2,10 @@ use rust_math::bla::build_bla_table;
 use rust_math::fixed::{frac_limbs_for_zoom, Fixed};
 use rust_math::float_exp::{ComplexExp, FloatExp};
 use rust_math::oracle::{evaluate_grid_oracle, evaluate_pixel_perturbation};
-use rust_math::orbit::{compute_julia_orbits, compute_mandelbrot_orbit};
+use rust_math::orbit::{
+    compute_julia_orbits, compute_mandelbrot_orbit, compute_max_dc_for_offset,
+    select_smart_reference,
+};
 
 /// Helper to run Layer 1 (Oracle) vs Layer 2 (Perturbation BLA-off and BLA-on) across a grid
 /// and assert exact pixel-for-pixel iteration agreement.
@@ -342,4 +345,210 @@ fn test_oracle_julia_1e40_and_rebasing() {
         false,
         true,
     );
+}
+
+#[test]
+fn test_smart_reference_selection_mandelbrot_escaping_center() {
+    // Deep-zoom viewport (zoom = 5e-11, deep in BLA range) centered on an escaping point
+    // right next to the period-7 antenna minibrot at cr = -1.99909568318546950:
+    //   center = (-1.99909568318546950, 1.4158e-7) -> escapes at ~733 iterations
+    //   probing finds a non-escaping point inside the minibrot (1500 iterations).
+    let center_cr = "-1.99909568318546950";
+    let center_ci = "0.00000014158";
+    let zoom = FloatExp::from_f32(5e-11);
+    let width = 8usize;
+    let height = 8usize;
+    let aspect = (width as f32) / (height as f32);
+    let max_iter = 1500u32;
+
+    let frac_limbs = frac_limbs_for_zoom(zoom);
+    let zero = Fixed::zero(frac_limbs);
+    let ccr = Fixed::from_decimal_str(center_cr, frac_limbs).unwrap();
+    let cci = Fixed::from_decimal_str(center_ci, frac_limbs).unwrap();
+
+    // Layer 1 ground-truth oracle
+    let oracle_grid = evaluate_grid_oracle(
+        "0", "0", center_cr, center_ci, zoom, false, width, height, max_iter,
+    )
+    .unwrap();
+
+    // Baseline: naive centered reference orbit
+    let naive_orbit = compute_mandelbrot_orbit(&ccr, &cci, max_iter);
+    assert!(
+        naive_orbit.escaped && naive_orbit.escaped_iter < max_iter,
+        "Expected viewport center to escape before max_iter, got iter={}",
+        naive_orbit.escaped_iter
+    );
+    let naive_max_dc = compute_max_dc_for_offset(zoom, aspect, FloatExp::ZERO, FloatExp::ZERO);
+    let naive_bla = build_bla_table(&naive_orbit.points, naive_max_dc, false);
+
+    // Smart reference selection: should pick a non-escaping point inside the minibrot
+    let smart = select_smart_reference(&zero, &zero, &ccr, &cci, zoom, aspect, max_iter, false);
+    assert!(
+        !smart.primary.escaped,
+        "Expected smart reference to find a non-escaping point inside the minibrot, got escaped at {}",
+        smart.primary.escaped_iter
+    );
+    assert!(
+        smart.ref_offset_x.m != 0.0 || smart.ref_offset_y.m != 0.0,
+        "Expected non-zero ref_offset when center escapes"
+    );
+
+    let smart_max_dc =
+        compute_max_dc_for_offset(zoom, aspect, smart.ref_offset_x, smart.ref_offset_y);
+    let smart_bla = build_bla_table(&smart.primary.points, smart_max_dc, false);
+
+    let mut naive_bla_steps = 0u32;
+    let mut smart_bla_steps = 0u32;
+
+    for py in 0..height {
+        let uv_y = 1.0_f32 - ((py as f32) + 0.5) / (height as f32) * 2.0;
+        let dy_fe = zoom.mul(FloatExp::from_f32(uv_y));
+
+        for px in 0..width {
+            let uv_x = ((px as f32) + 0.5) / (width as f32) * 2.0 - 1.0;
+            let dx_fe = zoom.mul(FloatExp::from_f32(uv_x * aspect));
+
+            let naive_delta = ComplexExp::from_float_exps(dx_fe, dy_fe);
+            let smart_delta = ComplexExp::from_float_exps(
+                dx_fe.sub(smart.ref_offset_x),
+                dy_fe.sub(smart.ref_offset_y),
+            );
+
+            let oracle = oracle_grid[py * width + px];
+
+            let naive_res = evaluate_pixel_perturbation(
+                &naive_orbit,
+                Some(&naive_bla),
+                None,
+                None,
+                naive_delta,
+                max_iter,
+                false,
+            );
+            let smart_no_bla = evaluate_pixel_perturbation(
+                &smart.primary,
+                None,
+                None,
+                None,
+                smart_delta,
+                max_iter,
+                false,
+            );
+            let smart_res = evaluate_pixel_perturbation(
+                &smart.primary,
+                Some(&smart_bla),
+                None,
+                None,
+                smart_delta,
+                max_iter,
+                false,
+            );
+
+            naive_bla_steps += naive_res.bla_steps_skipped;
+            smart_bla_steps += smart_res.bla_steps_skipped;
+
+            assert!(
+                oracle.iter.abs_diff(smart_no_bla.iter) <= 1,
+                "Smart ref (no BLA) mismatch at ({px},{py}): oracle={}, pert={}",
+                oracle.iter,
+                smart_no_bla.iter
+            );
+            assert_eq!(oracle.escaped, smart_no_bla.escaped);
+
+            assert!(
+                oracle.iter.abs_diff(smart_res.iter) <= 1,
+                "Smart ref (BLA) mismatch at ({px},{py}): oracle={}, pert={}",
+                oracle.iter,
+                smart_res.iter
+            );
+            assert_eq!(oracle.escaped, smart_res.escaped);
+        }
+    }
+
+    assert!(
+        smart_bla_steps > naive_bla_steps,
+        "Expected smart reference to skip significantly more BLA steps than naive escaping center: smart={smart_bla_steps}, naive={naive_bla_steps}"
+    );
+}
+
+#[test]
+fn test_smart_reference_selection_julia_escaping_center() {
+    // Deep-zoom Julia Douady rabbit (c = -0.123 + 0.745i) at zoom = 1e-10:
+    //   center = (0.3547932910404418, 0.0) -> escapes at ~93 iterations
+    //   probe at u = -0.75 (-7.5e-11) lands inside the bounded Julia interior (600 iters).
+    let center_zr = "0.3547932910404418";
+    let center_zi = "0.0";
+    let center_cr = "-0.123";
+    let center_ci = "0.745";
+    let zoom = FloatExp::from_power_of_10(-10, 1.0);
+    let width = 8usize;
+    let height = 8usize;
+    let aspect = (width as f32) / (height as f32);
+    let max_iter = 600u32;
+
+    let frac_limbs = frac_limbs_for_zoom(zoom);
+    let czr = Fixed::from_decimal_str(center_zr, frac_limbs).unwrap();
+    let czi = Fixed::from_decimal_str(center_zi, frac_limbs).unwrap();
+    let ccr = Fixed::from_decimal_str(center_cr, frac_limbs).unwrap();
+    let cci = Fixed::from_decimal_str(center_ci, frac_limbs).unwrap();
+
+    let oracle_grid = evaluate_grid_oracle(
+        center_zr, center_zi, center_cr, center_ci, zoom, true, width, height, max_iter,
+    )
+    .unwrap();
+
+    let (naive_primary, _) = compute_julia_orbits(&czr, &czi, &ccr, &cci, max_iter);
+    assert!(
+        naive_primary.escaped,
+        "Expected Julia viewport center to escape"
+    );
+
+    let smart = select_smart_reference(&czr, &czi, &ccr, &cci, zoom, aspect, max_iter, true);
+    assert!(
+        smart.primary.escaped_iter > naive_primary.escaped_iter,
+        "Expected smart Julia reference to last longer than center: smart={}, center={}",
+        smart.primary.escaped_iter,
+        naive_primary.escaped_iter
+    );
+
+    let smart_bla = build_bla_table(&smart.primary.points, FloatExp::ZERO, true);
+    let crit_bla = smart
+        .critical
+        .as_ref()
+        .map(|c| build_bla_table(&c.points, FloatExp::ZERO, true));
+
+    for py in 0..height {
+        let uv_y = 1.0_f32 - ((py as f32) + 0.5) / (height as f32) * 2.0;
+        let dy_fe = zoom.mul(FloatExp::from_f32(uv_y));
+
+        for px in 0..width {
+            let uv_x = ((px as f32) + 0.5) / (width as f32) * 2.0 - 1.0;
+            let dx_fe = zoom.mul(FloatExp::from_f32(uv_x * aspect));
+
+            let smart_delta = ComplexExp::from_float_exps(
+                dx_fe.sub(smart.ref_offset_x),
+                dy_fe.sub(smart.ref_offset_y),
+            );
+
+            let oracle = oracle_grid[py * width + px];
+            let smart_res = evaluate_pixel_perturbation(
+                &smart.primary,
+                Some(&smart_bla),
+                smart.critical.as_ref(),
+                crit_bla.as_ref(),
+                smart_delta,
+                max_iter,
+                true,
+            );
+
+            assert!(
+                oracle.iter.abs_diff(smart_res.iter) <= 1,
+                "Smart Julia ref mismatch at ({px},{py}): oracle={}, pert={}",
+                oracle.iter,
+                smart_res.iter
+            );
+            assert_eq!(oracle.escaped, smart_res.escaped);
+        }
+    }
 }

@@ -145,7 +145,7 @@
 
 ## Phase 21: Deep-Zoom Quality & Exploration Polish
 
-- [ ] [Task 097: Smart Reference Selection (Viewport Probing & Nucleus Refinement)](tasks/097-smart-reference-selection.md)
+- [x] [Task 097: Smart Reference Selection (Viewport Probing & Nucleus Refinement)](tasks/completed/097-smart-reference-selection.md)
 - [ ] [Task 098: WebGPU Histogram / Auto-Normalized Coloring](tasks/098-histogram-auto-coloring.md)
 - [ ] [Task 099: Deep-Zoom HUD, Full-Precision Coordinates & Bookmarks Gallery](tasks/099-deep-zoom-hud-and-bookmarks.md)
 

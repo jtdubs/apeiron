@@ -12,11 +12,11 @@ This document defines Apeiron's deep-zoom architecture for arbitrarily deep expl
 
 Perturbation tracks relative pixel offsets ($\Delta z$), where `f32`'s 24-bit mantissa (~7 decimal digits) is already more than sufficient for 4K viewports. What limits `f32` perturbation is **exponent underflow** ($\sim 10^{-38}$, and $(\Delta z)^2$ at $\sim 10^{-19}$), not mantissa width. Therefore, Double-Single perturbation (`f64p`) is unnecessary.
 
-| Tier | Zoom Range | Formula Scope | Math Kernel |
-| :--- | :--- | :--- | :--- |
-| **Tier 1 (Shallow)** | `zoom >= 1e-5` (or 4D / `d != 2` down to `1e-12`) | All 4D slices & exponents | Brute-force `f32` / `ds` (zero worker latency) |
-| **Tier 2 (Medium-Deep)** | `1e-25 <= zoom < 1e-5` | Mandelbrot / Julia ($z^2 + c$) | Single-ref `f32` perturbation + inline rebasing + `f32` BLA |
-| **Tier 3 (Ultra-Deep)** | `zoom < 1e-25` (unbounded) | Mandelbrot / Julia ($z^2 + c$) | Single-ref `ComplexExp` perturbation + inline rebasing + `ComplexExp` BLA |
+| Tier                     | Zoom Range                                        | Formula Scope                  | Math Kernel                                                               |
+| :----------------------- | :------------------------------------------------ | :----------------------------- | :------------------------------------------------------------------------ |
+| **Tier 1 (Shallow)**     | `zoom >= 1e-5` (or 4D / `d != 2` down to `1e-12`) | All 4D slices & exponents      | Brute-force `f32` / `ds` (zero worker latency)                            |
+| **Tier 2 (Medium-Deep)** | `1e-25 <= zoom < 1e-5`                            | Mandelbrot / Julia ($z^2 + c$) | Single-ref `f32` perturbation + inline rebasing + `f32` BLA               |
+| **Tier 3 (Ultra-Deep)**  | `zoom < 1e-25` (unbounded)                        | Mandelbrot / Julia ($z^2 + c$) | Single-ref `ComplexExp` perturbation + inline rebasing + `ComplexExp` BLA |
 
 Tier 2 and Tier 3 share the exact same algorithm, orbit layout, and BLA structure; Tier 2 is simply the hardware-`f32` fast path.
 
@@ -51,13 +51,16 @@ The previous `bigdecimal` backend (base-10, hardcoded `.with_prec(100)`, per-op 
 Multi-reference trees, GPU→CPU `GlitchRecord` readbacks, K-means clustering, and `REBASING_WAIT` stalls are eliminated. Every pixel heals itself inline inside the WGSL compute loop:
 
 ### 5.1 Mandelbrot ($z_0 = 0$, varying $c$)
+
 - Compute **one** reference orbit $Z_0 = 0, Z_{n+1} = Z_n^2 + C$ in Rust.
+- **Smart Reference Selection:** When zoomed into deep perturbation range (`zoom.exp <= -17`) and the viewport center escapes below `max_iter`, `rust-math` probes an inner-to-outer 5×5 dyadic NDC grid using fast $O(1)$ `ComplexExp` perturbation + inline rebasing (early-exiting on the first non-escaping point). If a deeper/bounded reference is found, it computes the exact `Fixed` orbit at that offset, widens BLA's `max_dc` to the furthest viewport corner, and returns `refOffsetX/Y: FloatExp`. `viewportStore` keeps `refOffset` separate from user `panOffset`, and `mathContextAdapter` folds `panOffset - refOffset` into `CameraParams` with zero shader changes.
 - Per-pixel perturbation step: $\Delta z_{n+1} = 2 Z_n \Delta z_n + \Delta z_n^2 + \Delta c$.
 - **Inline Rebase Condition:** After stepping, let $z = Z_n + \Delta z_n$. If $|z|^2 < |\Delta z_n|^2$ (or $n = N_{\text{ref}}$):
   $$\Delta z \leftarrow z, \quad n \leftarrow 0$$
   Because $Z_0 = 0$, $Z_0 + \Delta z_{\text{new}} = z$ is an exact identity.
 
 ### 5.2 Julia ($c = C$ fixed, varying $z_0$)
+
 - Compute **at most two** orbits up front in Rust:
   1. Primary reference orbit $Z$: $Z_0 = Z_{\text{ref}}, Z_{n+1} = Z_n^2 + C$.
   2. Critical orbit $W$: $W_0 = 0, W_{n+1} = W_n^2 + C$.
@@ -67,6 +70,7 @@ Multi-reference trees, GPU→CPU `GlitchRecord` readbacks, K-means clustering, a
   - While `on_critical`: step against $W$; if $|W_n + \Delta z|^2 < |\Delta z|^2$ or $n = N_W$, set $\Delta z \leftarrow W_n + \Delta z$, $n \leftarrow 0$.
 
 ### 5.3 Distance Estimation (DE) & Derivatives
+
 - Track running derivative $d_n$ in `ComplexExp`:
   - Mandelbrot: $d_{n+1} = 2 (Z_n + \Delta z_n) d_n + 1$, $d_0 = 0$.
   - Julia: $d_{n+1} = 2 (Z_n + \Delta z_n) d_n$, $d_0 = 1$.

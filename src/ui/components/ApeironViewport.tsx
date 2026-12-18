@@ -5,11 +5,7 @@ import type { ApeironEngine } from '../../engine/initEngine';
 
 import mathAccumWgsl from '../../engine/generated/core_compute.bundled.wgsl?raw';
 import resolvePresentWgsl from '../../engine/generated/core_render.bundled.wgsl?raw';
-import {
-  DEEP_ZOOM_PERTURB_THRESHOLD,
-  isPurePlane,
-  viewportStore,
-} from '../stores/viewportStore';
+import { DEEP_ZOOM_PERTURB_THRESHOLD, isPurePlane, viewportStore } from '../stores/viewportStore';
 import { renderStore } from '../stores/renderStore';
 import { RenderOrchestrator } from '../../engine/RenderOrchestrator';
 import { DeepZoomOrchestrator } from '../../engine/DeepZoomOrchestrator';
@@ -225,6 +221,7 @@ export const ApeironViewport: React.FC = () => {
             canvas?.width ?? 1,
             canvas?.height ?? 1,
             canvasSizeVersion,
+            engine.didLastFrameDispatch(),
           );
 
           if (!descriptor) {
@@ -311,6 +308,8 @@ export const ApeironViewport: React.FC = () => {
             res.newAnchorZi,
             res.appliedPanX,
             res.appliedPanY,
+            res.refOffsetX,
+            res.refOffsetY,
           );
       },
       getLatestDeepOrbitRequest,

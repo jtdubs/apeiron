@@ -76,4 +76,25 @@ describe('RenderOrchestrator f32 Precision Transition', () => {
     // Should invalidate scheduler due to context change
     expect(desc3?.command.loadCheckpoint).toBe(false);
   });
+
+  it('does not transition to ACCUMULATING if the previous frame did not dispatch a compute pass', () => {
+    const orchestrator = new RenderOrchestrator();
+    state.zoom = 1.5;
+    state.paletteMaxIter = 150;
+
+    // Frame 1: initial DEEPENING frame, but PassManager skips dispatch (async pipeline compiling)
+    const desc1 = orchestrator.tick(state, theme, 16.6, false, 800, 600, 1, false);
+    expect(desc1?.command.blendWeight).toBe(0.0);
+
+    // Frame 2: previous frame did NOT dispatch (didLastFrameDispatch = false).
+    // Even though stepLimit (1000) >= computeMaxIter (150), we must NOT jump to ACCUMULATING
+    // (blendWeight = 0.5) against an uninitialized zeroed G-Buffer.
+    const desc2 = orchestrator.tick(state, theme, 16.6, false, 800, 600, 1, false);
+    expect(desc2?.command.blendWeight).toBe(0.0);
+
+    // Frame 3: Frame 2 actually dispatched (didLastFrameDispatch = true), so now we can
+    // transition to ACCUMULATING with blendWeight = 0.5.
+    const desc3 = orchestrator.tick(state, theme, 16.6, false, 800, 600, 1, true);
+    expect(desc3?.command.blendWeight).toBe(0.5);
+  });
 });

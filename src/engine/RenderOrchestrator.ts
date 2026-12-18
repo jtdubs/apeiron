@@ -74,6 +74,7 @@ export class RenderOrchestrator {
     canvasWidth: number,
     canvasHeight: number,
     canvasSizeVersion: number,
+    didLastFrameDispatch: boolean = true,
   ): RenderFrameDescriptor | null {
     const isInteracting = state.interactionState !== 'STATIC';
     const renderDpr = window.devicePixelRatio || 1;
@@ -148,7 +149,10 @@ export class RenderOrchestrator {
 
     // When stepLimit >= computeMaxIter, every pixel finishes in a single pass—no need to stall
     // 1-2 frames waiting for async completionStagingBuffer.mapAsync() during accumulation!
-    const effectiveTargetMet = isTargetMet || (!isInteracting && stepLimit >= context.computeMaxIter);
+    // Gate on didLastFrameDispatch so we never transition to ACCUMULATING if the previous frame
+    // skipped compute dispatch (e.g. while an async pipeline was still compiling on initial load).
+    const effectiveTargetMet =
+      isTargetMet || (!isInteracting && didLastFrameDispatch && stepLimit >= context.computeMaxIter);
 
     // Feed FSM (never stall on worker busy — inline Zhuoran rebasing renders smoothly with panOffset)
     const command = this.scheduler.update(

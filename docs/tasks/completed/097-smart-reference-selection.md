@@ -1,5 +1,5 @@
 ---
-status: open
+status: closed
 ---
 
 # Task 097: Smart Reference Selection (Viewport Probing & Nucleus Refinement)
@@ -25,6 +25,6 @@ Eliminate BLA degradation when the viewport center lands on a fast-escaping poin
 
 ## Verification Steps
 
-- [ ] Rust Layer 1+2 oracle test (`rust-math/tests/deep_zoom_oracle.rs`) verifies that an escaping-center viewport next to a minibrot selects a non-escaping reference and matches the arbitrary-precision oracle pixel-for-pixel with significantly higher `bla_steps_skipped`.
-- [ ] Layer 3 Deno WebGPU test (`npm run test:deep-zoom`) verifies pixel-for-pixel GPU parity with offset references.
-- [ ] `npm run test:ui`, `npm run lint`, and `cargo test` all pass.
+- [x] Rust Layer 1+2 oracle test (`rust-math/tests/deep_zoom_oracle.rs`) verifies that an escaping-center viewport next to a minibrot selects a non-escaping reference and matches the arbitrary-precision oracle pixel-for-pixel with significantly higher `bla_steps_skipped`.
+- [x] Layer 3 Deno WebGPU test (`npm run test:deep-zoom`) verifies pixel-for-pixel GPU parity with offset references.
+- [x] `npm run test:ui`, `npm run lint`, and `cargo test` all pass.

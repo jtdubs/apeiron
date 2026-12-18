@@ -280,6 +280,7 @@ export class PassManager {
   private _isCompletionQueryPending = false;
 
   private _hasEverAccumulated = false;
+  private _didLastFrameDispatch = false;
   public latestMapPromise: Promise<void> | null = null;
 
   public get lastMathPassMs(): number {
@@ -288,6 +289,10 @@ export class PassManager {
 
   public get isIterationTargetMet(): boolean {
     return this._isIterationTargetMet;
+  }
+
+  public get didLastFrameDispatch(): boolean {
+    return this._didLastFrameDispatch;
   }
 
   constructor(
@@ -458,6 +463,7 @@ export class PassManager {
   public initGBuffer(width: number, height: number) {
     this.width = width;
     this.height = height;
+    this._didLastFrameDispatch = false;
 
     if (this.gBufferTextureA) this.gBufferTextureA.destroy();
     if (this.gBufferTextureB) this.gBufferTextureB.destroy();
@@ -701,6 +707,7 @@ export class PassManager {
 
     if (!accumPipeline) {
       // Pipeline is still compiling async, yield accumulation to prevent stutter
+      this._didLastFrameDispatch = false;
       const latestTex = this.pingPongTargetIsB ? this.gBufferTextureB : this.gBufferTextureA;
       const resolveBindGroup0 = this.presentPass.getBindGroup0(latestTex!.createView());
       this.presentPass.execute(
@@ -714,6 +721,7 @@ export class PassManager {
     }
 
     this._hasEverAccumulated = true;
+    this._didLastFrameDispatch = true;
 
     if (desc.command.clearCheckpoint && this.checkpointBuffer) {
       commandEncoder.clearBuffer(this.checkpointBuffer);

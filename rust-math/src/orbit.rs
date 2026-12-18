@@ -1,5 +1,6 @@
 use crate::fixed::Fixed;
-use crate::float_exp::ComplexExp;
+use crate::float_exp::{ComplexExp, FloatExp};
+use crate::oracle::evaluate_pixel_perturbation;
 
 /// Escape radius squared (`16^2 = 256.0`) matching Apeiron's smooth-iteration / DE shaders.
 pub const ESCAPE_RADIUS_SQ: f64 = 256.0;
@@ -96,4 +97,178 @@ pub fn compute_julia_orbits(
     let primary = compute_reference_orbit(z0_r, z0_i, c_r, c_i, max_iter);
     let critical = compute_mandelbrot_orbit(c_r, c_i, max_iter);
     (primary, critical)
+}
+
+/// Result of smart reference selection: the chosen primary (and optional Julia critical) orbit
+/// plus its exact `FloatExp` offset from the viewport center (`ref - center`).
+#[derive(Debug, Clone)]
+pub struct SelectedReference {
+    pub primary: ReferenceOrbit,
+    pub critical: Option<ReferenceOrbit>,
+    pub ref_offset_x: FloatExp,
+    pub ref_offset_y: FloatExp,
+}
+
+/// Compute the conservative maximum `|dc|` across the viewport relative to an offset reference.
+///
+/// The viewport spans `[-aspect * zoom, +aspect * zoom]` in X and `[-zoom, +zoom]` in Y
+/// around the viewport center. Relative to `(ref_offset_x, ref_offset_y)`, the furthest corner
+/// is at distance `sqrt((|ref_offset_x| + aspect * zoom)^2 + (|ref_offset_y| + zoom)^2)`.
+pub fn compute_max_dc_for_offset(
+    zoom: FloatExp,
+    aspect: f32,
+    ref_offset_x: FloatExp,
+    ref_offset_y: FloatExp,
+) -> FloatExp {
+    let safe_aspect = aspect.max(1.0 / 1024.0);
+    let half_w = zoom.mul(FloatExp::from_f32(safe_aspect));
+    let half_h = zoom;
+    let max_dx = ref_offset_x.abs().add(half_w);
+    let max_dy = ref_offset_y.abs().add(half_h);
+    ComplexExp::from_float_exps(max_dx, max_dy).abs()
+}
+
+/// Ordered 5×5 dyadic NDC probe offsets (excluding center `(0, 0)`), inner ring first so
+/// bounded references closer to the viewport center are preferred (keeping BLA `max_dc` tighter).
+/// Using exact binary fractions (`0.375 = 3/8`, `0.75 = 3/4`) avoids binary representation drift.
+const VIEWPORT_PROBE_OFFSETS: [(f32, f32); 24] = [
+    // Inner ring (axial first, then diagonal)
+    (-0.375, 0.0),
+    (0.375, 0.0),
+    (0.0, -0.375),
+    (0.0, 0.375),
+    (-0.375, -0.375),
+    (0.375, -0.375),
+    (-0.375, 0.375),
+    (0.375, 0.375),
+    // Outer ring (axial, edge-midpoints, then corners)
+    (-0.75, 0.0),
+    (0.75, 0.0),
+    (0.0, -0.75),
+    (0.0, 0.75),
+    (-0.75, -0.375),
+    (-0.75, 0.375),
+    (0.75, -0.375),
+    (0.75, 0.375),
+    (-0.375, -0.75),
+    (0.375, -0.75),
+    (-0.375, 0.75),
+    (0.375, 0.75),
+    (-0.75, -0.75),
+    (0.75, -0.75),
+    (-0.75, 0.75),
+    (0.75, 0.75),
+];
+
+/// Only run viewport probing when zoomed deep enough (`zoom < 2^-16 ≈ 1.5e-5`) that BLA
+/// can actually fire and benefit from a longer reference orbit. At shallow zooms (`zoom >= 1e-5`),
+/// inline Zhuoran rebasing handles escaping centers directly without introducing `f32` offset
+/// subtraction noise.
+const SMART_REF_MAX_ZOOM_EXP: i32 = -17;
+
+/// Automatically select a high-iteration (or non-escaping) reference point inside the viewport.
+///
+/// 1. Evaluates the viewport center first; if it does not escape (or zoom is shallow), returns
+///    immediately with zero offset.
+/// 2. If the center escapes before `max_iter`, probes a 5×5 grid inside the viewport using fast
+///    `ComplexExp` perturbation + inline Zhuoran rebasing ($O(1)$ per iteration regardless of zoom depth).
+/// 3. Early-exits on the first non-escaping probe; otherwise switches only if the best probe
+///    meaningfully beats the center (`>= max(16, 10%)` more iterations), then computes the exact
+///    arbitrary-precision `Fixed` orbit at the chosen offset.
+#[allow(clippy::too_many_arguments)]
+pub fn select_smart_reference(
+    z0_r: &Fixed,
+    z0_i: &Fixed,
+    c_r: &Fixed,
+    c_i: &Fixed,
+    zoom: FloatExp,
+    aspect: f32,
+    max_iter: u32,
+    is_julia: bool,
+) -> SelectedReference {
+    let (center_primary, critical) = if is_julia {
+        let (p, c) = compute_julia_orbits(z0_r, z0_i, c_r, c_i, max_iter);
+        (p, Some(c))
+    } else {
+        (compute_mandelbrot_orbit(c_r, c_i, max_iter), None)
+    };
+
+    if !center_primary.escaped || zoom.is_zero() || zoom.exp > SMART_REF_MAX_ZOOM_EXP {
+        return SelectedReference {
+            primary: center_primary,
+            critical,
+            ref_offset_x: FloatExp::ZERO,
+            ref_offset_y: FloatExp::ZERO,
+        };
+    }
+
+    let safe_aspect = aspect.max(1.0 / 1024.0);
+    let mut best_iter = center_primary.escaped_iter;
+    let mut best_escaped = true;
+    let mut best_dx = FloatExp::ZERO;
+    let mut best_dy = FloatExp::ZERO;
+
+    for &(u, v) in &VIEWPORT_PROBE_OFFSETS {
+        let dx_fe = zoom.mul(FloatExp::from_f32(u * safe_aspect));
+        let dy_fe = zoom.mul(FloatExp::from_f32(v));
+        let delta = ComplexExp::from_float_exps(dx_fe, dy_fe);
+
+        let res = evaluate_pixel_perturbation(
+            &center_primary,
+            None,
+            critical.as_ref(),
+            None,
+            delta,
+            max_iter,
+            is_julia,
+        );
+
+        if !res.escaped {
+            best_iter = max_iter;
+            best_escaped = false;
+            best_dx = dx_fe;
+            best_dy = dy_fe;
+            break;
+        }
+
+        if res.iter > best_iter {
+            best_iter = res.iter;
+            best_dx = dx_fe;
+            best_dy = dy_fe;
+        }
+    }
+
+    let min_gain = (center_primary.escaped_iter / 10).max(16);
+    let should_switch =
+        !best_escaped || best_iter >= center_primary.escaped_iter.saturating_add(min_gain);
+
+    if !should_switch || (best_dx.is_zero() && best_dy.is_zero()) {
+        return SelectedReference {
+            primary: center_primary,
+            critical,
+            ref_offset_x: FloatExp::ZERO,
+            ref_offset_y: FloatExp::ZERO,
+        };
+    }
+
+    let frac_limbs = c_r.frac_limbs();
+    let dx_fix = Fixed::from_float_exp(best_dx, frac_limbs);
+    let dy_fix = Fixed::from_float_exp(best_dy, frac_limbs);
+
+    let primary = if is_julia {
+        let new_zr = z0_r.add(&dx_fix);
+        let new_zi = z0_i.add(&dy_fix);
+        compute_reference_orbit(&new_zr, &new_zi, c_r, c_i, max_iter)
+    } else {
+        let new_cr = c_r.add(&dx_fix);
+        let new_ci = c_i.add(&dy_fix);
+        compute_mandelbrot_orbit(&new_cr, &new_ci, max_iter)
+    };
+
+    SelectedReference {
+        primary,
+        critical,
+        ref_offset_x: best_dx,
+        ref_offset_y: best_dy,
+    }
 }

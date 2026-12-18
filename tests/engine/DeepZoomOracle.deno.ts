@@ -9,7 +9,7 @@ import initWasm, {
 import { initEngine } from '../../src/engine/initEngine.ts';
 import { PassManager } from '../../src/engine/PassManager.ts';
 import { getCompiledMathShader, getResolveShader } from './compileShaderHelper.ts';
-import { floatExpFromPowerOf10, floatExpToNumber } from '../../src/util/floatExp.ts';
+import { floatExpFromPowerOf10, floatExpNeg, floatExpToNumber } from '../../src/util/floatExp.ts';
 
 let sharedPromise: Promise<{
   device: GPUDevice;
@@ -89,12 +89,14 @@ async function assertGpuMatchesOracle(
     cr: string;
     ci: string;
     zoomExp10: number;
+    zoomCoeff?: number;
     isJulia: boolean;
     width: number;
     height: number;
     maxIter: number;
     mathMode?: number;
     requireMixedEscape?: boolean;
+    requireOffsetRef?: boolean;
   },
 ) {
   const { device, mathShader, resolveShader } = await getShared();
@@ -104,15 +106,17 @@ async function assertGpuMatchesOracle(
     cr,
     ci,
     zoomExp10,
+    zoomCoeff = 1.0,
     isJulia,
     width,
     height,
     maxIter,
     mathMode = 2,
     requireMixedEscape,
+    requireOffsetRef,
   } = opts;
 
-  const zoomFe = floatExpFromPowerOf10(zoomExp10);
+  const zoomFe = floatExpFromPowerOf10(zoomExp10, zoomCoeff);
   const aspect = width / height;
 
   // 1) Layer 1 Rust arbitrary-precision oracle
@@ -150,7 +154,23 @@ async function assertGpuMatchesOracle(
   const criticalLen = payload.critical_len;
   const criticalBla = payload.critical_bla;
   const criticalBlaOffsets = payload.critical_bla_offsets;
+  const refOffsetX = { mantissa: payload.ref_offset_x_m, exp: payload.ref_offset_x_exp };
+  const refOffsetY = { mantissa: payload.ref_offset_y_m, exp: payload.ref_offset_y_exp };
+  const refEscaped = payload.escaped;
   payload.free();
+
+  if (requireOffsetRef) {
+    if (refOffsetX.mantissa === 0 && refOffsetY.mantissa === 0) {
+      throw new Error(
+        `[${label}] Expected smart reference selection to pick an offset reference, but refOffset == (0, 0)`,
+      );
+    }
+    if (refEscaped) {
+      throw new Error(
+        `[${label}] Expected smart reference selection to find a non-escaping reference`,
+      );
+    }
+  }
 
   // 3) Real PassManager renders using math_compute_mode == 2 (ComplexExp perturbation):
   //    Pass A: BLA OFF, Pass B: BLA ON — verify both against Oracle and against each other!
@@ -171,6 +191,8 @@ async function assertGpuMatchesOracle(
       ci: 0,
       zoom: floatExpToNumber(zoomFe),
       zoomExp: zoomFe,
+      panOffsetX: floatExpNeg(refOffsetX),
+      panOffsetY: floatExpNeg(refOffsetY),
       computeMaxIter: maxIter,
       paletteMaxIter: maxIter,
       sliceAngle: isJulia ? Math.PI / 2 : 0,
@@ -338,8 +360,7 @@ Deno.test({
     // Item 0: (3 + 4i) * 2^0 and (1 - 2i) * 2^0 => sum = (4 + 2i), prod = (11 - 2i)
     // Item 1: (0.5 + 0i) * 2^-1329 and (0.5 + 0i) * 2^-1329 => sum = 0.5*2^-1328, prod = 0.5*2^-2659
     const input = new Float32Array([
-      3.0, 4.0, 0.0, 1.0, -2.0, 0.0,
-      0.5, 0.0, -1329.0, 0.5, 0.0, -1329.0,
+      3.0, 4.0, 0.0, 1.0, -2.0, 0.0, 0.5, 0.0, -1329.0, 0.5, 0.0, -1329.0,
     ]);
 
     const inBuf = device.createBuffer({
@@ -615,6 +636,63 @@ Deno.test({
       height: 12,
       maxIter: 300,
       mathMode: 3,
+    });
+  },
+});
+
+Deno.test({
+  name: 'Layer 3 Smart Reference Selection: Offset Reference GPU Parity (Tier 3 & Tier 2)',
+  sanitizeOps: false,
+  sanitizeResources: false,
+  async fn() {
+    // Escaping center right above period-7 antenna minibrot at 5e-11 zoom:
+    // smart reference picks a non-escaping point inside the minibrot and passes non-zero refOffset.
+    await assertGpuMatchesOracle('SmartRef Tier3 Mandelbrot 5e-11', {
+      zr: '0',
+      zi: '0',
+      cr: '-1.99909568318546950',
+      ci: '0.00000014158',
+      zoomExp10: -11,
+      zoomCoeff: 5.0,
+      isJulia: false,
+      width: 8,
+      height: 8,
+      maxIter: 1500,
+      mathMode: 2,
+      requireMixedEscape: true,
+      requireOffsetRef: true,
+    });
+
+    await assertGpuMatchesOracle('SmartRef Tier2 f32 Mandelbrot 5e-11', {
+      zr: '0',
+      zi: '0',
+      cr: '-1.99909568318546950',
+      ci: '0.00000014158',
+      zoomExp10: -11,
+      zoomCoeff: 5.0,
+      isJulia: false,
+      width: 8,
+      height: 8,
+      maxIter: 1500,
+      mathMode: 3,
+      requireMixedEscape: true,
+      requireOffsetRef: true,
+    });
+
+    // Escaping center on Douady rabbit Julia edge at 1e-10 zoom
+    await assertGpuMatchesOracle('SmartRef Tier3 Julia 1e-10', {
+      zr: '0.3547932910404418',
+      zi: '0.0',
+      cr: '-0.123',
+      ci: '0.745',
+      zoomExp10: -10,
+      isJulia: true,
+      width: 8,
+      height: 8,
+      maxIter: 600,
+      mathMode: 2,
+      requireMixedEscape: true,
+      requireOffsetRef: true,
     });
   },
 });

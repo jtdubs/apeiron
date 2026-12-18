@@ -1,6 +1,7 @@
 import { calculateMaxIter, type ViewportState } from './viewportStore';
 import type { RenderState } from './renderStore';
 import type { MathContext } from '../../engine/RenderFrameDescriptor';
+import { FLOAT_EXP_ZERO, floatExpSub } from '../../util/floatExp';
 
 const INTERACT_ITER_FRACTION = 0.33;
 
@@ -39,8 +40,8 @@ export function buildMathContext(
     paletteMaxIter: state.paletteMaxIter,
     zoom: state.zoom,
     zoomExp: state.zoomExp,
-    panOffsetX: state.panOffsetX,
-    panOffsetY: state.panOffsetY,
+    panOffsetX: floatExpSub(state.panOffsetX ?? FLOAT_EXP_ZERO, state.refOffsetX ?? FLOAT_EXP_ZERO),
+    panOffsetY: floatExpSub(state.panOffsetY ?? FLOAT_EXP_ZERO, state.refOffsetY ?? FLOAT_EXP_ZERO),
     orbitVersion: state.orbitVersion,
     sliceAngle: state.sliceAngle,
     exponent: state.exponent,

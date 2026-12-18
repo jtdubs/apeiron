@@ -5,6 +5,8 @@ import {
   type WorkerLike,
 } from '../DeepZoomOrchestrator';
 import { viewportStore, isDeepZoomLocked } from '../../ui/stores/viewportStore';
+import { renderStore } from '../../ui/stores/renderStore';
+import { buildMathContext } from '../../ui/stores/mathContextAdapter';
 import {
   FLOAT_EXP_ZERO,
   floatExpFromNumber,
@@ -281,5 +283,44 @@ describe('viewportStore Deep Zoom & UX Locking', () => {
     const s = viewportStore.getState();
     expect(floatExpToNumber(s.panOffsetX)).toBeCloseTo(0.7879523490082696, 15);
     expect(floatExpToNumber(s.panOffsetY)).toBeCloseTo(0.8493251923083626, 15);
+    expect(s.refOffsetX.mantissa).toBe(0);
+    expect(s.refOffsetY.mantissa).toBe(0);
+  });
+
+  it('keeps smart refOffset separate from panOffset and folds (panOffset - refOffset) into MathContext', () => {
+    const zoom = floatExpFromPowerOf10(-50);
+    viewportStore
+      .getState()
+      .setAnchorsAndDeltas('0.0', '0.0', '-1.75', '0.0', 0, 0, 0, 0, zoom, 0.0, 2.0);
+
+    const refOffsetX = floatExpFromPowerOf10(-50, 0.375);
+    const refOffsetY = floatExpFromPowerOf10(-50, -0.75);
+
+    viewportStore
+      .getState()
+      .applyDeepOrbitAnchor(
+        '-1.75',
+        '0.0',
+        '0.0',
+        '0.0',
+        FLOAT_EXP_ZERO,
+        FLOAT_EXP_ZERO,
+        refOffsetX,
+        refOffsetY,
+      );
+
+    const s = viewportStore.getState();
+    // Residual user pan MUST stay zero so worker re-dispatch does not loop.
+    expect(s.panOffsetX.mantissa).toBe(0);
+    expect(s.panOffsetY.mantissa).toBe(0);
+    expect(s.refOffsetX).toEqual(refOffsetX);
+    expect(s.refOffsetY).toEqual(refOffsetY);
+
+    // MathContext folds (panOffset - refOffset) = -refOffset for the GPU shader.
+    const ctx = buildMathContext(s, renderStore.getState(), null, 2);
+    expect(ctx.panOffsetX!.mantissa).toBeCloseTo(-refOffsetX.mantissa, 6);
+    expect(ctx.panOffsetX!.exp).toBe(refOffsetX.exp);
+    expect(ctx.panOffsetY!.mantissa).toBeCloseTo(-refOffsetY.mantissa, 6);
+    expect(ctx.panOffsetY!.exp).toBe(refOffsetY.exp);
   });
 });

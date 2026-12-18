@@ -1,8 +1,5 @@
 /// <reference lib="webworker" />
-import initWasm, {
-  compute_deep_zoom_payload,
-  rebase_anchor,
-} from './wasm/rust_math.js';
+import initWasm, { compute_deep_zoom_payload, rebase_anchor } from './wasm/rust_math.js';
 import type { FloatExp } from '../../util/floatExp';
 
 export interface DeepZoomWorkerRequest {
@@ -27,6 +24,8 @@ export interface DeepZoomWorkerResponse {
   newAnchorZi: string;
   appliedPanX: FloatExp;
   appliedPanY: FloatExp;
+  refOffsetX: FloatExp;
+  refOffsetY: FloatExp;
   primaryOrbit: Uint32Array;
   primaryLen: number;
   primaryBla: Uint32Array;
@@ -97,6 +96,14 @@ self.onmessage = async (event: MessageEvent<DeepZoomWorkerRequest>) => {
     const criticalBlaOffsets = payload.critical_bla_offsets;
     const escapedIter = payload.escaped_iter;
     const escaped = payload.escaped;
+    const refOffsetX: FloatExp = {
+      mantissa: payload.ref_offset_x_m,
+      exp: payload.ref_offset_x_exp,
+    };
+    const refOffsetY: FloatExp = {
+      mantissa: payload.ref_offset_y_m,
+      exp: payload.ref_offset_y_exp,
+    };
 
     // Immediately free WASM linear memory to prevent heap leaks during continuous panning.
     payload.free();
@@ -109,6 +116,8 @@ self.onmessage = async (event: MessageEvent<DeepZoomWorkerRequest>) => {
       newAnchorZi: newZi,
       appliedPanX: req.panOffsetX,
       appliedPanY: req.panOffsetY,
+      refOffsetX,
+      refOffsetY,
       primaryOrbit,
       primaryLen,
       primaryBla,
