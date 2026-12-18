@@ -22,7 +22,7 @@ Operational batch plan for the remaining Phase 21 items from [docs/roadmap.md](.
   - **Verification Tier**: Tier 2 (Headless WebGPU / Deno) + Tier 3 browser visual check (coloring smoothness at deep zoom & interactive pan responsiveness).
   - **Suggested Worktree Name**: `.worktrees/histogram-auto-coloring`
 
-- [ ] **Batch 2: Deep-Zoom HUD, Full-Precision Coordinates & Bookmarks Gallery**
+- [x] **Batch 2: Deep-Zoom HUD, Full-Precision Coordinates & Bookmarks Gallery**
   - **Objective**: Make deep-zoom exploration effortless by exposing full arbitrary-precision coordinates beyond `f64`'s 15 digits, one-click share URL copy, a curated gallery of verified deep-zoom Mandelbrot/Julia presets, and an active math-tier status indicator.
   - **Scope & Primary Files**:
     - `src/engine/mathTier.ts` (or shared pure helper used by both `src/engine/RenderOrchestrator.ts` and `src/ui/components/ApeironHUD.tsx`): extract `resolveEffectiveMathMode(viewportState, renderState)` as SSOT for active math-tier badge (`F32` / `DS` / `Perturb F32` / `Perturb Exp`) without RAF-to-React polling.

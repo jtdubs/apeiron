@@ -1,9 +1,4 @@
-import {
-  DEEP_ZOOM_PERTURB_THRESHOLD,
-  isPurePlane,
-  type ViewportState,
-} from '../ui/stores/viewportStore';
-import { floatExpCompare, floatExpFromNumber } from '../util/floatExp';
+import type { ViewportState } from '../ui/stores/viewportStore';
 import type { RenderState } from '../ui/stores/renderStore';
 import type { RenderFrameDescriptor } from './RenderFrameDescriptor';
 import { ProgressiveRenderScheduler } from './ProgressiveRenderScheduler';
@@ -11,6 +6,7 @@ import { AdaptiveDRSController } from './AdaptiveDRS';
 import { IterationBudgetController } from './IterationBudgetController';
 import { buildMathContext } from '../ui/stores/mathContextAdapter';
 import { TelemetryRegistry, type TelemetryChannel } from './debug/TelemetryRegistry';
+import { isPerturbationMathMode, resolveEffectiveMathMode } from './mathTier';
 
 export class RenderOrchestrator {
   private scheduler = new ProgressiveRenderScheduler();
@@ -79,32 +75,11 @@ export class RenderOrchestrator {
     const isInteracting = state.interactionState !== 'STATIC';
     const renderDpr = window.devicePixelRatio || 1;
 
-    let effectiveMathMode = 0;
-    const canPerturb =
-      state.exponent === 2.0 && isPurePlane(state.sliceAngle) && state.hasDeepOrbit;
-    const zoomExp = state.zoomExp ?? floatExpFromNumber(state.zoom);
-    const wantsDeepPerturb = floatExpCompare(zoomExp, DEEP_ZOOM_PERTURB_THRESHOLD) < 0;
-    // Tier 2 native hardware f32 perturbation covers 1e-11 .. 1e-28 (exp >= -93);
-    // Tier 3 ComplexExp perturbation covers 1e-28 .. 1e-1000+.
-    const canUseF32Perturb = zoomExp.exp >= -93;
-
-    if (theme.renderMode === 'auto') {
-      if (wantsDeepPerturb && canPerturb) {
-        effectiveMathMode = canUseF32Perturb ? 3 : 2;
-      } else if (state.zoom < 1e-5 && state.exponent === 2.0) {
-        effectiveMathMode = 1; // DS
-      } else {
-        effectiveMathMode = 0; // f32
-      }
-    } else if (theme.renderMode === 'perturbation') {
-      effectiveMathMode = canPerturb ? (canUseF32Perturb ? 3 : 2) : state.exponent === 2.0 ? 1 : 0;
-    } else {
-      effectiveMathMode = theme.renderMode === 'ds' && state.exponent === 2.0 ? 1 : 0;
-    }
+    const effectiveMathMode = resolveEffectiveMathMode(state, theme);
 
     this.devChannels.mathMode.set(effectiveMathMode);
 
-    const isPerturbMode = effectiveMathMode === 2 || effectiveMathMode === 3;
+    const isPerturbMode = isPerturbationMathMode(effectiveMathMode);
 
     // Reset controllers on state transition
     // With BLA active (modes 2 & 3), slashing maxIter to 33% cuts below the escape floor and

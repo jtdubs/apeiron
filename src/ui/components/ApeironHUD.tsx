@@ -1,11 +1,14 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useStore } from 'zustand';
 import { useShallow } from 'zustand/react/shallow';
 import { isDeepZoomLocked, viewportStore } from '../stores/viewportStore';
 import type { ViewportState } from '../stores/viewportStore';
+import { renderStore } from '../stores/renderStore';
+import { formatMathTierLabel, resolveEffectiveMathMode } from '../../engine/mathTier';
 import { floatExpFormat } from '../../util/floatExp';
+import { serializeState } from '../../util/urlSync';
 import { ScrubbableNumber } from './ScrubbableNumber';
-import { ApeironSettingsPanel } from './ApeironSettingsPanel';
+import { ApeironSettingsPanel, type SettingsPanelTab } from './ApeironSettingsPanel';
 import './ApeironHUD.css';
 
 const getAbs = (
@@ -50,7 +53,148 @@ const setAnchors = (
   );
 };
 
-const HUDCoordinates = () => {
+const formatTruncatedAnchor = (raw: string): string => {
+  const num = parseFloat(raw);
+  if (!Number.isFinite(num)) return raw;
+  return num.toFixed(6);
+};
+
+const HUDMathTierBadge: React.FC = () => {
+  const viewport = useStore(
+    viewportStore,
+    useShallow((s) => ({
+      exponent: s.exponent,
+      sliceAngle: s.sliceAngle,
+      hasDeepOrbit: s.hasDeepOrbit,
+      zoom: s.zoom,
+      zoomExp: s.zoomExp,
+      isWorkerBusy: s.isWorkerBusy,
+    })),
+  );
+  const renderMode = useStore(renderStore, (s) => s.renderMode);
+  const effectiveMode = resolveEffectiveMathMode(viewport, { renderMode });
+  const label = formatMathTierLabel(effectiveMode);
+
+  return (
+    <div
+      className={`hud-tier-badge tier-${effectiveMode}`}
+      data-testid="hud-math-tier-badge"
+      data-math-mode={effectiveMode}
+      title={`Active compute math tier: ${label}${viewport.isWorkerBusy ? ' (computing reference orbit)' : ''}`}
+    >
+      <span className="hud-tier-label">{label}</span>
+      {viewport.isWorkerBusy && (
+        <span
+          className="hud-tier-busy"
+          data-testid="hud-worker-busy"
+          aria-label="Computing reference orbit"
+        />
+      )}
+    </div>
+  );
+};
+
+const HUDFullPrecisionPanel: React.FC<{ onClose: () => void }> = ({ onClose }) => {
+  const [copied, setCopied] = useState(false);
+  const copyTimerRef = useRef<number | null>(null);
+  const state = useStore(
+    viewportStore,
+    useShallow((s) => ({
+      anchorCr: s.anchorCr,
+      anchorCi: s.anchorCi,
+      anchorZr: s.anchorZr,
+      anchorZi: s.anchorZi,
+      zoomExp: s.zoomExp,
+    })),
+  );
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
+
+  const handleCopyCoords = () => {
+    const text = [
+      `Cr: ${state.anchorCr}`,
+      `Ci: ${state.anchorCi}`,
+      `Zr: ${state.anchorZr}`,
+      `Zi: ${state.anchorZi}`,
+      `Zoom: ${floatExpFormat(state.zoomExp, 6)}`,
+    ].join('\n');
+
+    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+      void navigator.clipboard.writeText(text).catch(() => {
+        /* ignore clipboard errors in restricted contexts */
+      });
+    }
+    setCopied(true);
+    if (copyTimerRef.current !== null) {
+      window.clearTimeout(copyTimerRef.current);
+    }
+    copyTimerRef.current = window.setTimeout(() => {
+      setCopied(false);
+      copyTimerRef.current = null;
+    }, 1800);
+  };
+
+  return (
+    <div
+      className="hud-full-precision-panel"
+      data-testid="hud-full-precision-panel"
+      role="region"
+      aria-label="Full-precision coordinates"
+    >
+      <div className="hud-full-precision-header">
+        <span className="hud-settings-label" style={{ marginBottom: 0 }}>
+          Full-Precision Anchor Coordinates
+        </span>
+        <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+          <button
+            type="button"
+            className="hud-small-btn"
+            onClick={handleCopyCoords}
+            data-testid="hud-copy-coords-btn"
+          >
+            {copied ? 'Copied!' : 'Copy Coords'}
+          </button>
+          <button
+            type="button"
+            className="hud-small-btn"
+            onClick={onClose}
+            aria-label="Close full-precision coordinates"
+          >
+            ✕
+          </button>
+        </div>
+      </div>
+      <div className="hud-precision-grid">
+        <span className="hud-precision-key">anchorCr</span>
+        <code className="hud-precision-value">{state.anchorCr}</code>
+        <span className="hud-precision-key">anchorCi</span>
+        <code className="hud-precision-value">{state.anchorCi}</code>
+        <span className="hud-precision-key">anchorZr</span>
+        <code className="hud-precision-value">{state.anchorZr}</code>
+        <span className="hud-precision-key">anchorZi</span>
+        <code className="hud-precision-value">{state.anchorZi}</code>
+        <span className="hud-precision-key">Zoom</span>
+        <code className="hud-precision-value">{floatExpFormat(state.zoomExp, 6)}</code>
+      </div>
+    </div>
+  );
+};
+
+interface HUDCoordinatesProps {
+  showFullPrecision: boolean;
+  onToggleFullPrecision: () => void;
+}
+
+const HUDCoordinates: React.FC<HUDCoordinatesProps> = ({
+  showFullPrecision,
+  onToggleFullPrecision,
+}) => {
   const state = useStore(
     viewportStore,
     useShallow((s) => ({
@@ -70,7 +214,32 @@ const HUDCoordinates = () => {
     })),
   );
 
-  const renderCoordinate = (x: number, y: number, prefix: string, isC: boolean) => {
+  const deepLocked = isDeepZoomLocked(state.zoomExp);
+
+  const renderCoordinate = (
+    x: number,
+    y: number,
+    rawX: string,
+    rawY: string,
+    prefix: string,
+    isC: boolean,
+  ) => {
+    if (deepLocked) {
+      const sign = rawY.trim().startsWith('-') ? '-' : '+';
+      const absIm = formatTruncatedAnchor(rawY.trim().replace(/^[+-]/, ''));
+      return (
+        <span
+          style={{ display: 'flex', alignItems: 'center' }}
+          title="Scrubbing disabled below 1e-12 to preserve arbitrary-precision anchor digits"
+        >
+          <span style={{ color: '#888', marginRight: '8px', width: '60px' }}>{prefix}</span>({' '}
+          <span className="hud-coord-locked">{formatTruncatedAnchor(rawX)}</span>
+          <span style={{ margin: '0 4px' }}>{sign}</span>
+          <span className="hud-coord-locked">{absIm}</span>i )
+        </span>
+      );
+    }
+
     const onChangeRe = (val: number) => {
       const [absZr, absZi, absCr, absCi] = getAbs(state);
       if (isC) setAnchors(state, absZr, absZi, val, absCi, state.zoom);
@@ -113,29 +282,53 @@ const HUDCoordinates = () => {
       {renderCoordinate(
         parseFloat(state.anchorCr) + state.deltaCr,
         parseFloat(state.anchorCi) + state.deltaCi,
+        state.anchorCr,
+        state.anchorCi,
         'Focus C:',
         true,
       )}
       {renderCoordinate(
         parseFloat(state.anchorZr) + state.deltaZr,
         parseFloat(state.anchorZi) + state.deltaZi,
+        state.anchorZr,
+        state.anchorZi,
         'Focus Z:',
         false,
       )}
-      <span style={{ display: 'flex', alignItems: 'center' }}>
-        <span style={{ color: '#888', marginRight: '8px', width: '60px' }}>Zoom:</span>
-        <ScrubbableNumber
-          value={state.zoom}
-          onChange={(val) => {
-            const [absZr, absZi, absCr, absCi] = getAbs(state);
-            setAnchors(state, absZr, absZi, absCr, absCi, val);
-          }}
-          step={0.01}
-          isLogScale={true}
-          format={() => floatExpFormat(state.zoomExp, 2)}
-          onInteractionStart={() => viewportStore.getState().setInteractionState('INTERACT_SAFE')}
-          onInteractionEnd={() => viewportStore.getState().setInteractionState('STATIC')}
-        />
+      <span style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+        <span style={{ color: '#888', width: '60px' }}>Zoom:</span>
+        {deepLocked ? (
+          <span
+            className="hud-coord-locked"
+            title="Use canvas wheel/pinch to zoom at arbitrary precision"
+          >
+            {floatExpFormat(state.zoomExp, 2)}
+          </span>
+        ) : (
+          <ScrubbableNumber
+            value={state.zoom}
+            onChange={(val) => {
+              const [absZr, absZi, absCr, absCi] = getAbs(state);
+              setAnchors(state, absZr, absZi, absCr, absCi, val);
+            }}
+            step={0.01}
+            isLogScale={true}
+            format={() => floatExpFormat(state.zoomExp, 2)}
+            onInteractionStart={() => viewportStore.getState().setInteractionState('INTERACT_SAFE')}
+            onInteractionEnd={() => viewportStore.getState().setInteractionState('STATIC')}
+          />
+        )}
+        {deepLocked && (
+          <button
+            type="button"
+            className="hud-small-btn"
+            onClick={onToggleFullPrecision}
+            aria-expanded={showFullPrecision}
+            data-testid="hud-full-precision-toggle"
+          >
+            {showFullPrecision ? 'Hide Digits ▴' : 'Full Precision ▾'}
+          </button>
+        )}
       </span>
     </div>
   );
@@ -168,8 +361,8 @@ const HUDEquation = () => {
 
   return (
     <div
-      className="hud-equation"
-      style={{ flexDirection: 'column', gap: '8px' }}
+      className={`hud-equation ${deepLocked ? 'is-deep-locked' : ''}`}
+      style={{ flexDirection: 'column', gap: '4px' }}
       title={deepLocked ? 'Deep zoom (< 1e-12) locks z² + c for Mandelbrot & Julia' : undefined}
     >
       <div style={{ display: 'flex', alignItems: 'center' }}>
@@ -202,6 +395,11 @@ const HUDEquation = () => {
         </sup>
         <span> + c</span>
       </div>
+      {deepLocked && (
+        <span className="hud-lock-note" data-testid="hud-equation-lock-note">
+          Locked z² + c (&lt; 1e-12)
+        </span>
+      )}
     </div>
   );
 };
@@ -253,7 +451,10 @@ const HUDLens = () => {
   };
 
   return (
-    <div className="hud-lens">
+    <div
+      className={`hud-lens ${deepLocked ? 'is-deep-locked' : ''}`}
+      title={deepLocked ? '4D oblique slicing is locked below 1e-12' : undefined}
+    >
       <div className="hud-lens-controls">
         <div className="hud-lens-labels">
           <button
@@ -292,16 +493,20 @@ const HUDLens = () => {
           </button>
         </div>
         <div
+          aria-disabled={deepLocked}
+          data-testid="hud-lens-slider"
           style={{
             position: 'relative',
             width: '100%',
             height: '24px',
             display: 'flex',
             alignItems: 'center',
-            cursor: 'grab',
+            cursor: deepLocked ? 'not-allowed' : 'grab',
+            opacity: deepLocked ? 0.45 : 1.0,
             touchAction: 'none',
           }}
           onPointerDown={(e) => {
+            if (deepLocked) return;
             const target = e.currentTarget;
             target.setPointerCapture(e.pointerId);
             const rect = target.getBoundingClientRect();
@@ -357,6 +562,11 @@ const HUDLens = () => {
             }}
           />
         </div>
+        {deepLocked && (
+          <span className="hud-lock-note" data-testid="hud-lens-lock-note">
+            4D slice locked (&lt; 1e-12)
+          </span>
+        )}
       </div>
     </div>
   );
@@ -369,7 +579,13 @@ export const ApeironHUD: React.FC = () => {
     }
     return false;
   });
-  const [showSettings, setShowSettings] = useState(false);
+  const [drawerTab, setDrawerTab] = useState<SettingsPanelTab | null>(null);
+  const [showFullPrecision, setShowFullPrecision] = useState(false);
+  const [shareCopied, setShareCopied] = useState(false);
+  const shareTimerRef = useRef<number | null>(null);
+
+  const zoomExp = useStore(viewportStore, (s) => s.zoomExp);
+  const deepLocked = isDeepZoomLocked(zoomExp);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -383,6 +599,33 @@ export const ApeironHUD: React.FC = () => {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, []);
 
+  useEffect(() => {
+    return () => {
+      if (shareTimerRef.current !== null) {
+        window.clearTimeout(shareTimerRef.current);
+      }
+    };
+  }, []);
+
+  const handleCopyShareUrl = () => {
+    const hash = serializeState();
+    const url = `${window.location.origin}${window.location.pathname}#${hash}`;
+    window.history.replaceState(null, '', `#${hash}`);
+    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+      void navigator.clipboard.writeText(url).catch(() => {
+        /* ignore clipboard errors in restricted contexts */
+      });
+    }
+    setShareCopied(true);
+    if (shareTimerRef.current !== null) {
+      window.clearTimeout(shareTimerRef.current);
+    }
+    shareTimerRef.current = window.setTimeout(() => {
+      setShareCopied(false);
+      shareTimerRef.current = null;
+    }, 1800);
+  };
+
   return (
     <div className={`hud-container ${isMobileExpanded ? 'is-expanded' : ''}`}>
       <div className="hud-panel">
@@ -390,18 +633,49 @@ export const ApeironHUD: React.FC = () => {
         <HUDLens />
         <div className="hud-mobile-bottom-row">
           <HUDEquation />
-          <HUDCoordinates />
+          <HUDCoordinates
+            showFullPrecision={showFullPrecision}
+            onToggleFullPrecision={() => setShowFullPrecision((prev) => !prev)}
+          />
         </div>
 
         <div className="hud-actions">
+          <HUDMathTierBadge />
           <button
-            onClick={() => setShowSettings(!showSettings)}
-            className="hud-icon-btn"
-            style={{ fontSize: '16px' }}
+            type="button"
+            onClick={handleCopyShareUrl}
+            className={`hud-icon-btn ${shareCopied ? 'is-copied' : ''}`}
+            style={{ fontSize: '15px' }}
+            aria-label="Copy Share URL"
+            title={shareCopied ? 'Share URL copied!' : 'Copy Share URL'}
+            data-testid="hud-share-url-btn"
           >
-            {showSettings ? '✕' : '⚙'}
+            {shareCopied ? '✓' : '🔗'}
           </button>
           <button
+            type="button"
+            onClick={() => setDrawerTab((prev) => (prev === 'bookmarks' ? null : 'bookmarks'))}
+            className={`hud-icon-btn ${drawerTab === 'bookmarks' ? 'is-active' : ''}`}
+            style={{ fontSize: '16px' }}
+            aria-label="Deep-Zoom Bookmarks"
+            title="Deep-Zoom Bookmarks"
+            data-testid="hud-bookmarks-btn"
+          >
+            ★
+          </button>
+          <button
+            type="button"
+            onClick={() => setDrawerTab((prev) => (prev === 'controls' ? null : 'controls'))}
+            className={`hud-icon-btn ${drawerTab === 'controls' ? 'is-active' : ''}`}
+            style={{ fontSize: '16px' }}
+            aria-label="Render Controls"
+            title="Render Controls"
+            data-testid="hud-settings-btn"
+          >
+            {drawerTab === 'controls' ? '✕' : '⚙'}
+          </button>
+          <button
+            type="button"
             onClick={() => {
               const next = !isMobileExpanded;
               setIsMobileExpanded(next);
@@ -411,13 +685,24 @@ export const ApeironHUD: React.FC = () => {
             }}
             className="hud-icon-btn hud-mobile-only"
             style={{ fontSize: '12px' }}
+            aria-label="Toggle HUD Details"
           >
             {isMobileExpanded ? '▼' : '▲'}
           </button>
         </div>
       </div>
 
-      {showSettings && <ApeironSettingsPanel onClose={() => setShowSettings(false)} />}
+      {deepLocked && showFullPrecision && (
+        <HUDFullPrecisionPanel onClose={() => setShowFullPrecision(false)} />
+      )}
+
+      {drawerTab !== null && (
+        <ApeironSettingsPanel
+          key={drawerTab}
+          initialTab={drawerTab}
+          onClose={() => setDrawerTab(null)}
+        />
+      )}
     </div>
   );
 };
