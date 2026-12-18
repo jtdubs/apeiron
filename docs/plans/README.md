@@ -7,4 +7,3 @@ Once 100% of a plan's batches are checked off (`- [x]`) and landed on `main`, th
 | Plan | Target Phase / Scope | Status |
 | :--- | :--- | :--- |
 | [phase-22-plan.md](phase-22-plan.md) | Phase 22: Exploration Power-Tools & High-Res Export | In progress (4/5 batches) |
-| [bookmarks-navigator-plan.md](bookmarks-navigator-plan.md) | Bookmarks Navigator: Curated 19-Location Atlas, Thumbnails & Full-Screen UI | Planned (0/3 batches) |

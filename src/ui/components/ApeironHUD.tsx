@@ -10,6 +10,7 @@ import { floatExpFormat } from '../../util/floatExp';
 import { serializeState } from '../../util/urlSync';
 import { ScrubbableNumber } from './ScrubbableNumber';
 import { ApeironSettingsPanel, type SettingsPanelTab } from './ApeironSettingsPanel';
+import { BookmarksNavigator } from './BookmarksNavigator';
 import './ApeironHUD.css';
 
 const getAbs = (
@@ -581,6 +582,7 @@ export const ApeironHUD: React.FC = () => {
     return false;
   });
   const [drawerTab, setDrawerTab] = useState<SettingsPanelTab | null>(null);
+  const [isBookmarksOpen, setIsBookmarksOpen] = useState(false);
   const [showFullPrecision, setShowFullPrecision] = useState(false);
   const [shareCopied, setShareCopied] = useState(false);
   const shareTimerRef = useRef<number | null>(null);
@@ -654,167 +656,181 @@ export const ApeironHUD: React.FC = () => {
   };
 
   return (
-    <div className={`hud-container ${isMobileExpanded ? 'is-expanded' : ''}`}>
-      <div className="hud-panel">
-        <div className="hud-mobile-divider" />
-        <HUDLens />
-        <div className="hud-mobile-bottom-row">
-          <HUDEquation />
-          <HUDCoordinates
-            showFullPrecision={showFullPrecision}
-            onToggleFullPrecision={() => setShowFullPrecision((prev) => !prev)}
-          />
+    <>
+      <div className={`hud-container ${isMobileExpanded ? 'is-expanded' : ''}`}>
+        <div className="hud-panel">
+          <div className="hud-mobile-divider" />
+          <HUDLens />
+          <div className="hud-mobile-bottom-row">
+            <HUDEquation />
+            <HUDCoordinates
+              showFullPrecision={showFullPrecision}
+              onToggleFullPrecision={() => setShowFullPrecision((prev) => !prev)}
+            />
+          </div>
+
+          <div className="hud-actions">
+            <HUDMathTierBadge />
+            <button
+              type="button"
+              onClick={() => {
+                const state = viewportStore.getState();
+                state.setInteractionTool(state.interactionTool === 'box-zoom' ? 'pan' : 'box-zoom');
+              }}
+              className={`hud-icon-btn ${interactionTool === 'box-zoom' ? 'is-active' : ''}`}
+              aria-label="Box-Zoom Tool (B)"
+              aria-pressed={interactionTool === 'box-zoom'}
+              title={
+                interactionTool === 'box-zoom'
+                  ? 'Box-Zoom Active (B to exit, Shift+Drag anytime)'
+                  : 'Box-Zoom Tool (B, or Shift+Drag)'
+              }
+              data-testid="hud-box-zoom-btn"
+            >
+              <svg
+                width="16"
+                height="16"
+                viewBox="0 0 16 16"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.5"
+                aria-hidden="true"
+              >
+                <rect x="2" y="2" width="12" height="12" rx="1.5" strokeDasharray="3 2" />
+                <line x1="8" y1="5" x2="8" y2="11" />
+                <line x1="5" y1="8" x2="11" y2="8" />
+              </svg>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                void engineBridge.findNucleus();
+              }}
+              disabled={!canFindNucleus}
+              className="hud-icon-btn"
+              aria-label="Find Minibrot Nucleus"
+              title={
+                canFindNucleus
+                  ? 'Find Minibrot Nucleus (snap dead-center onto nearest minibrot)'
+                  : 'Find Minibrot Nucleus requires Mandelbrot z² + c C-Plane mode'
+              }
+              data-testid="hud-find-nucleus-btn"
+            >
+              <svg
+                width="16"
+                height="16"
+                viewBox="0 0 16 16"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.5"
+                aria-hidden="true"
+              >
+                <circle cx="8" cy="8" r="5" />
+                <circle cx="8" cy="8" r="1.5" fill="currentColor" stroke="none" />
+                <line x1="8" y1="1" x2="8" y2="3.5" />
+                <line x1="8" y1="12.5" x2="8" y2="15" />
+                <line x1="1" y1="8" x2="3.5" y2="8" />
+                <line x1="12.5" y1="8" x2="15" y2="8" />
+              </svg>
+            </button>
+            <button
+              type="button"
+              onClick={handleCopyShareUrl}
+              className={`hud-icon-btn ${shareCopied ? 'is-copied' : ''}`}
+              style={{ fontSize: '15px' }}
+              aria-label="Copy Share URL"
+              title={shareCopied ? 'Share URL copied!' : 'Copy Share URL'}
+              data-testid="hud-share-url-btn"
+            >
+              {shareCopied ? '✓' : '🔗'}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                const next = !isBookmarksOpen;
+                setIsBookmarksOpen(next);
+                if (next) setDrawerTab(null);
+              }}
+              className={`hud-icon-btn ${isBookmarksOpen ? 'is-active' : ''}`}
+              style={{ fontSize: '16px' }}
+              aria-label="Location Bookmarks"
+              aria-expanded={isBookmarksOpen}
+              title="Location Bookmarks"
+              data-testid="hud-bookmarks-btn"
+            >
+              ★
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                const next = drawerTab !== null ? null : 'controls';
+                setDrawerTab(next);
+                if (next !== null) setIsBookmarksOpen(false);
+              }}
+              className={`hud-icon-btn ${drawerTab !== null ? 'is-active' : ''}`}
+              style={{ fontSize: '16px' }}
+              aria-label="Render Controls"
+              aria-expanded={drawerTab !== null}
+              title="Render Controls"
+              data-testid="hud-settings-btn"
+            >
+              {drawerTab !== null ? '✕' : '⚙'}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                const next = !isMobileExpanded;
+                setIsMobileExpanded(next);
+                if (typeof window !== 'undefined') {
+                  localStorage.setItem('apeiron_hud_expanded', String(next));
+                }
+              }}
+              className="hud-icon-btn hud-mobile-only"
+              style={{ fontSize: '12px' }}
+              aria-label="Toggle HUD Details"
+            >
+              {isMobileExpanded ? '▼' : '▲'}
+            </button>
+          </div>
         </div>
 
-        <div className="hud-actions">
-          <HUDMathTierBadge />
-          <button
-            type="button"
-            onClick={() => {
-              const state = viewportStore.getState();
-              state.setInteractionTool(state.interactionTool === 'box-zoom' ? 'pan' : 'box-zoom');
-            }}
-            className={`hud-icon-btn ${interactionTool === 'box-zoom' ? 'is-active' : ''}`}
-            aria-label="Box-Zoom Tool (B)"
-            aria-pressed={interactionTool === 'box-zoom'}
-            title={
-              interactionTool === 'box-zoom'
-                ? 'Box-Zoom Active (B to exit, Shift+Drag anytime)'
-                : 'Box-Zoom Tool (B, or Shift+Drag)'
-            }
-            data-testid="hud-box-zoom-btn"
+        {lastNucleusResult && (
+          <div
+            className={`hud-nucleus-status ${lastNucleusResult.converged ? 'is-found' : 'is-not-found'}`}
+            data-testid="hud-nucleus-status"
+            role="status"
           >
-            <svg
-              width="16"
-              height="16"
-              viewBox="0 0 16 16"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.5"
-              aria-hidden="true"
+            <span>
+              {lastNucleusResult.converged
+                ? `Nucleus P=${lastNucleusResult.period}`
+                : 'No nucleus in view'}
+            </span>
+            <button
+              type="button"
+              className="hud-nucleus-dismiss"
+              onClick={() => viewportStore.getState().setLastNucleusResult(null)}
+              aria-label="Dismiss nucleus status"
+              data-testid="hud-nucleus-status-dismiss"
             >
-              <rect x="2" y="2" width="12" height="12" rx="1.5" strokeDasharray="3 2" />
-              <line x1="8" y1="5" x2="8" y2="11" />
-              <line x1="5" y1="8" x2="11" y2="8" />
-            </svg>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              void engineBridge.findNucleus();
-            }}
-            disabled={!canFindNucleus}
-            className="hud-icon-btn"
-            aria-label="Find Minibrot Nucleus"
-            title={
-              canFindNucleus
-                ? 'Find Minibrot Nucleus (snap dead-center onto nearest minibrot)'
-                : 'Find Minibrot Nucleus requires Mandelbrot z² + c C-Plane mode'
-            }
-            data-testid="hud-find-nucleus-btn"
-          >
-            <svg
-              width="16"
-              height="16"
-              viewBox="0 0 16 16"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.5"
-              aria-hidden="true"
-            >
-              <circle cx="8" cy="8" r="5" />
-              <circle cx="8" cy="8" r="1.5" fill="currentColor" stroke="none" />
-              <line x1="8" y1="1" x2="8" y2="3.5" />
-              <line x1="8" y1="12.5" x2="8" y2="15" />
-              <line x1="1" y1="8" x2="3.5" y2="8" />
-              <line x1="12.5" y1="8" x2="15" y2="8" />
-            </svg>
-          </button>
-          <button
-            type="button"
-            onClick={handleCopyShareUrl}
-            className={`hud-icon-btn ${shareCopied ? 'is-copied' : ''}`}
-            style={{ fontSize: '15px' }}
-            aria-label="Copy Share URL"
-            title={shareCopied ? 'Share URL copied!' : 'Copy Share URL'}
-            data-testid="hud-share-url-btn"
-          >
-            {shareCopied ? '✓' : '🔗'}
-          </button>
-          <button
-            type="button"
-            onClick={() => setDrawerTab((prev) => (prev === 'bookmarks' ? null : 'bookmarks'))}
-            className={`hud-icon-btn ${drawerTab === 'bookmarks' ? 'is-active' : ''}`}
-            style={{ fontSize: '16px' }}
-            aria-label="Deep-Zoom Bookmarks"
-            title="Deep-Zoom Bookmarks"
-            data-testid="hud-bookmarks-btn"
-          >
-            ★
-          </button>
-          <button
-            type="button"
-            onClick={() => setDrawerTab((prev) => (prev === 'controls' ? null : 'controls'))}
-            className={`hud-icon-btn ${drawerTab === 'controls' ? 'is-active' : ''}`}
-            style={{ fontSize: '16px' }}
-            aria-label="Render Controls"
-            title="Render Controls"
-            data-testid="hud-settings-btn"
-          >
-            {drawerTab === 'controls' ? '✕' : '⚙'}
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              const next = !isMobileExpanded;
-              setIsMobileExpanded(next);
-              if (typeof window !== 'undefined') {
-                localStorage.setItem('apeiron_hud_expanded', String(next));
-              }
-            }}
-            className="hud-icon-btn hud-mobile-only"
-            style={{ fontSize: '12px' }}
-            aria-label="Toggle HUD Details"
-          >
-            {isMobileExpanded ? '▼' : '▲'}
-          </button>
-        </div>
+              ✕
+            </button>
+          </div>
+        )}
+
+        {deepLocked && showFullPrecision && (
+          <HUDFullPrecisionPanel onClose={() => setShowFullPrecision(false)} />
+        )}
+
+        {drawerTab !== null && (
+          <ApeironSettingsPanel
+            key={drawerTab}
+            initialTab={drawerTab}
+            onClose={() => setDrawerTab(null)}
+          />
+        )}
       </div>
 
-      {lastNucleusResult && (
-        <div
-          className={`hud-nucleus-status ${lastNucleusResult.converged ? 'is-found' : 'is-not-found'}`}
-          data-testid="hud-nucleus-status"
-          role="status"
-        >
-          <span>
-            {lastNucleusResult.converged
-              ? `Nucleus P=${lastNucleusResult.period}`
-              : 'No nucleus in view'}
-          </span>
-          <button
-            type="button"
-            className="hud-nucleus-dismiss"
-            onClick={() => viewportStore.getState().setLastNucleusResult(null)}
-            aria-label="Dismiss nucleus status"
-            data-testid="hud-nucleus-status-dismiss"
-          >
-            ✕
-          </button>
-        </div>
-      )}
-
-      {deepLocked && showFullPrecision && (
-        <HUDFullPrecisionPanel onClose={() => setShowFullPrecision(false)} />
-      )}
-
-      {drawerTab !== null && (
-        <ApeironSettingsPanel
-          key={drawerTab}
-          initialTab={drawerTab}
-          onClose={() => setDrawerTab(null)}
-        />
-      )}
-    </div>
+      {isBookmarksOpen && <BookmarksNavigator onClose={() => setIsBookmarksOpen(false)} />}
+    </>
   );
 };

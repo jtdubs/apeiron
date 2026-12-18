@@ -150,13 +150,32 @@ describe('ApeironHUD Deep-Zoom Controls & Bookmarks', () => {
     expect(viewportStore.getState().zoomExp.exp).toBe(abyssal.zoomExp.exp);
   });
 
-  it('opens the bookmarks gallery and applies a selected deep-zoom preset', () => {
-    const { getByTestId, getByText } = render(<ApeironHUD />);
+  it('opens the full-screen BookmarksNavigator via HUD button, closes mutually with Settings, and applies a selected preset', () => {
+    const { getByTestId, queryByTestId, queryByRole, getByText } = render(<ApeironHUD />);
 
+    expect(queryByTestId('bookmarks-navigator')).toBeNull();
+
+    // Open BookmarksNavigator
     fireEvent.click(getByTestId('hud-bookmarks-btn'));
+    expect(getByTestId('bookmarks-navigator')).not.toBeNull();
+
+    // Opening Settings closes BookmarksNavigator, and Settings has only Controls & Export tabs
+    fireEvent.click(getByTestId('hud-settings-btn'));
+    expect(queryByTestId('bookmarks-navigator')).toBeNull();
+    expect(queryByRole('tab', { name: 'Controls' })).not.toBeNull();
+    expect(queryByRole('tab', { name: 'Export' })).not.toBeNull();
+    expect(queryByRole('tab', { name: 'Bookmarks' })).toBeNull();
+
+    // Opening BookmarksNavigator closes Settings popover
+    fireEvent.click(getByTestId('hud-bookmarks-btn'));
+    expect(getByTestId('bookmarks-navigator')).not.toBeNull();
+    expect(queryByRole('tab', { name: 'Controls' })).toBeNull();
+
+    // Selecting a preset updates viewportStore and dismisses the overlay
     const seahorseCard = getByText('Seahorse Valley');
     fireEvent.click(seahorseCard);
 
+    expect(queryByTestId('bookmarks-navigator')).toBeNull();
     const seahorse = DEEP_ZOOM_PRESETS.find((p) => p.id === 'seahorse-valley')!;
     expect(viewportStore.getState().anchorCr).toBe(seahorse.anchorCr);
     expect(viewportStore.getState().anchorCi).toBe(seahorse.anchorCi);
