@@ -13,12 +13,16 @@ import {
   viewportStore,
 } from '../stores/viewportStore';
 import { renderStore } from '../stores/renderStore';
+import { buildMathContext } from '../stores/mathContextAdapter';
 import { RenderOrchestrator } from '../../engine/RenderOrchestrator';
 import { DeepZoomOrchestrator } from '../../engine/DeepZoomOrchestrator';
-import { engineBridge } from '../../engine/engineBridge';
+import { engineBridge, type ExportStillRequest } from '../../engine/engineBridge';
+import type { DeepZoomOrbitPayload } from '../../engine/OffscreenExporter';
+import { isPerturbationMathMode, resolveEffectiveMathMode } from '../../engine/mathTier';
 
 import { TelemetryRegistry } from '../../engine/debug/TelemetryRegistry';
-import { floatExpCompare } from '../../util/floatExp';
+import { FLOAT_EXP_ZERO, floatExpCompare } from '../../util/floatExp';
+import { buildExportFilename, encodeRgbaToBlob, triggerBlobDownload } from '../../util/imageEncode';
 import {
   type BoxZoomRect,
   boxRectToViewportTransform,
@@ -345,7 +349,10 @@ export const ApeironViewport: React.FC = () => {
           resolvePresentWgsl,
           histogramComputeWgsl,
         );
-        if (!isMounted) return;
+        if (!isMounted) {
+          engine.destroy();
+          return;
+        }
         engineRef.current = engine;
 
         // Kick off immediately now that engineRef is ready (handles initial deep-zoom URLs).
@@ -434,6 +441,8 @@ export const ApeironViewport: React.FC = () => {
 
     let lastOrbitMaxIter = 0;
     let lastOrbitZoomExp = 0;
+    let lastDispatchedOrbitAspect = 0;
+    let liveOrbitAspect = 0;
 
     const getLatestDeepOrbitRequest = () => {
       const s = viewportStore.getState();
@@ -455,6 +464,7 @@ export const ApeironViewport: React.FC = () => {
         lastOrbitMaxIter = s.paletteMaxIter;
         lastOrbitZoomExp = s.zoomExp.exp;
         const aspect = cssHeight > 0 ? cssWidth / cssHeight : 1.0;
+        lastDispatchedOrbitAspect = aspect;
         const isJulia = Math.abs(s.sliceAngle - Math.PI / 2) < 1e-4;
         return {
           anchorCr: s.anchorCr,
@@ -475,6 +485,7 @@ export const ApeironViewport: React.FC = () => {
     const deepZoomOrchestrator = new DeepZoomOrchestrator(
       (res) => {
         if (!isMounted || !engineRef.current) return;
+        liveOrbitAspect = lastDispatchedOrbitAspect;
         engineRef.current.setDeepZoomOrbits(
           res.primaryOrbit,
           res.primaryLen,
@@ -559,6 +570,153 @@ export const ApeironViewport: React.FC = () => {
           viewportStore.getState().setLastNucleusResult({ period: 0, converged: false });
         }
       },
+
+      getViewportResolution: () => ({
+        width: Math.max(1, canvas.width),
+        height: Math.max(1, canvas.height),
+      }),
+
+      exportStill: async (req: ExportStillRequest) => {
+        const engine = engineRef.current;
+        if (!engine) {
+          throw new Error('WebGPU engine is not ready');
+        }
+        if (req.signal?.aborted) {
+          const abortErr =
+            typeof DOMException !== 'undefined'
+              ? new DOMException('Export aborted', 'AbortError')
+              : Object.assign(new Error('Export aborted'), { name: 'AbortError' });
+          throw abortErr;
+        }
+
+        const s = viewportStore.getState();
+        const theme = renderStore.getState();
+        const exportMathMode = resolveEffectiveMathMode({ ...s, hasDeepOrbit: true }, theme);
+        const isPerturbExport = isPerturbationMathMode(exportMathMode);
+
+        let exportOrbits: DeepZoomOrbitPayload | undefined;
+        let exportContext = buildMathContext(
+          { ...s, interactionState: 'STATIC' },
+          theme,
+          null,
+          exportMathMode,
+        );
+
+        if (isPerturbExport) {
+          const targetAspect = req.width / req.height;
+          const hasResidualPan = s.panOffsetX.mantissa !== 0 || s.panOffsetY.mantissa !== 0;
+          const needsExportOrbit =
+            !s.hasDeepOrbit || hasResidualPan || targetAspect > liveOrbitAspect + 1e-4;
+
+          if (needsExportOrbit) {
+            req.onProgress?.({
+              completedTiles: 0,
+              totalTiles: 1,
+              phase: 'orbit',
+            });
+            const isJulia = Math.abs(s.sliceAngle - Math.PI / 2) < 1e-4;
+            const orbitRes = await deepZoomOrchestrator.computeExportOrbit(
+              {
+                anchorCr: s.anchorCr,
+                anchorCi: s.anchorCi,
+                anchorZr: s.anchorZr,
+                anchorZi: s.anchorZi,
+                panOffsetX: s.panOffsetX,
+                panOffsetY: s.panOffsetY,
+                zoomExp: s.zoomExp,
+                maxIter: s.paletteMaxIter,
+                isJulia,
+                aspect: targetAspect,
+              },
+              req.signal,
+            );
+            exportOrbits = {
+              primaryOrbit: orbitRes.primaryOrbit,
+              primaryLen: orbitRes.primaryLen,
+              criticalOrbit: orbitRes.criticalOrbit,
+              criticalLen: orbitRes.criticalLen,
+              primaryBla: orbitRes.primaryBla,
+              primaryBlaOffsets: orbitRes.primaryBlaOffsets,
+              criticalBla: orbitRes.criticalBla,
+              criticalBlaOffsets: orbitRes.criticalBlaOffsets,
+            };
+            exportContext = buildMathContext(
+              {
+                ...s,
+                interactionState: 'STATIC',
+                anchorCr: orbitRes.newAnchorCr,
+                anchorCi: orbitRes.newAnchorCi,
+                anchorZr: orbitRes.newAnchorZr,
+                anchorZi: orbitRes.newAnchorZi,
+                deltaCr: 0,
+                deltaCi: 0,
+                deltaZr: 0,
+                deltaZi: 0,
+                panOffsetX: FLOAT_EXP_ZERO,
+                panOffsetY: FLOAT_EXP_ZERO,
+                refOffsetX: orbitRes.refOffsetX,
+                refOffsetY: orbitRes.refOffsetY,
+                hasDeepOrbit: true,
+              },
+              theme,
+              null,
+              exportMathMode,
+            );
+          }
+        }
+
+        const rendered = await engine.exportStill(
+          req.width,
+          req.height,
+          exportContext,
+          theme,
+          exportOrbits,
+          {
+            samplesPerPixel: req.samplesPerPixel,
+            onProgress: req.onProgress,
+            signal: req.signal,
+          },
+        );
+
+        if (req.signal?.aborted) {
+          const abortErr =
+            typeof DOMException !== 'undefined'
+              ? new DOMException('Export aborted', 'AbortError')
+              : Object.assign(new Error('Export aborted'), { name: 'AbortError' });
+          throw abortErr;
+        }
+
+        req.onProgress?.({
+          completedTiles: rendered.tilesRendered,
+          totalTiles: rendered.tilesRendered,
+          phase: 'encoding',
+        });
+
+        const blob = await encodeRgbaToBlob(
+          rendered.pixels,
+          rendered.width,
+          rendered.height,
+          req.format,
+          req.quality,
+        );
+
+        if (req.signal?.aborted) {
+          const abortErr =
+            typeof DOMException !== 'undefined'
+              ? new DOMException('Export aborted', 'AbortError')
+              : Object.assign(new Error('Export aborted'), { name: 'AbortError' });
+          throw abortErr;
+        }
+
+        const filename = buildExportFilename(
+          rendered.width,
+          rendered.height,
+          s.zoomExp,
+          req.format,
+        );
+        triggerBlobDownload(blob, filename);
+        return { filename };
+      },
     };
     engineBridge.register(bridgeHandlers);
 
@@ -633,6 +791,8 @@ export const ApeironViewport: React.FC = () => {
       unsubRender();
       engineBridge.unregister(bridgeHandlers);
       deepZoomOrchestrator.destroy();
+      engineRef.current?.destroy();
+      engineRef.current = null;
       resizeObserver.disconnect();
       canvas.removeEventListener('pointerdown', onPointerDown);
       canvas.removeEventListener('pointermove', onPointerMove);

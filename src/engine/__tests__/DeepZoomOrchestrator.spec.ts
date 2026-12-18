@@ -499,6 +499,117 @@ describe('DeepZoomOrchestrator (Latest-Only Dispatch)', () => {
 
     errorSpy.mockRestore();
   });
+
+  it('computes one-shot export orbits without invoking onPayloadReady and handles error/abort/destroy', async () => {
+    const { worker, posted } = createMockWorker();
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const onPayloadReady = vi.fn();
+
+    const orch = new DeepZoomOrchestrator(
+      onPayloadReady,
+      () => null,
+      undefined,
+      () => worker,
+    );
+
+    const baseInput: DeepZoomRequestInput = {
+      anchorCr: '-1.75',
+      anchorCi: '0.0',
+      anchorZr: '0.0',
+      anchorZi: '0.0',
+      panOffsetX: FLOAT_EXP_ZERO,
+      panOffsetY: FLOAT_EXP_ZERO,
+      zoomExp: floatExpFromPowerOf10(-30),
+      maxIter: 4000,
+      isJulia: false,
+      aspect: 16 / 9,
+    };
+
+    // 1) Happy path: resolves response without touching onPayloadReady
+    const pOk = orch.computeExportOrbit(baseInput);
+    expect(posted.length).toBe(1);
+    expect((posted[0] as { exportOnly?: boolean }).exportOnly).toBe(true);
+    expect(orch.busy).toBe(true);
+
+    worker.onmessage!({
+      data: {
+        type: 'deep-zoom',
+        requestId: 1,
+        exportOnly: true,
+        newAnchorCr: '-1.75',
+        newAnchorCi: '0.0',
+        newAnchorZr: '0.0',
+        newAnchorZi: '0.0',
+        appliedPanX: FLOAT_EXP_ZERO,
+        appliedPanY: FLOAT_EXP_ZERO,
+        refOffsetX: FLOAT_EXP_ZERO,
+        refOffsetY: FLOAT_EXP_ZERO,
+        primaryOrbit: new Uint32Array([1, 2, 3, 4]),
+        primaryLen: 1,
+        primaryBla: new Uint32Array(12),
+        primaryBlaOffsets: new Uint32Array([0]),
+        criticalOrbit: new Uint32Array(0),
+        criticalLen: 0,
+        criticalBla: new Uint32Array(0),
+        criticalBlaOffsets: new Uint32Array(0),
+        escapedIter: 4000,
+        escaped: false,
+      },
+    } as MessageEvent);
+
+    const res = await pOk;
+    expect(res.primaryLen).toBe(1);
+    expect(onPayloadReady).not.toHaveBeenCalled();
+    expect(orch.busy).toBe(false);
+
+    // 2) AbortSignal rejects cleanly and ignores late worker reply
+    const controller = new AbortController();
+    const pAbort = orch.computeExportOrbit(baseInput, controller.signal);
+    controller.abort();
+    await expect(pAbort).rejects.toMatchObject({ name: 'AbortError' });
+    expect(orch.busy).toBe(false);
+
+    worker.onmessage!({
+      data: {
+        type: 'deep-zoom',
+        requestId: 2,
+        exportOnly: true,
+        newAnchorCr: '-1.75',
+        newAnchorCi: '0.0',
+        newAnchorZr: '0.0',
+        newAnchorZi: '0.0',
+        appliedPanX: FLOAT_EXP_ZERO,
+        appliedPanY: FLOAT_EXP_ZERO,
+        refOffsetX: FLOAT_EXP_ZERO,
+        refOffsetY: FLOAT_EXP_ZERO,
+        primaryOrbit: new Uint32Array(4),
+        primaryLen: 1,
+        primaryBla: new Uint32Array(12),
+        primaryBlaOffsets: new Uint32Array([0]),
+        criticalOrbit: new Uint32Array(0),
+        criticalLen: 0,
+        criticalBla: new Uint32Array(0),
+        criticalBlaOffsets: new Uint32Array(0),
+        escapedIter: 4000,
+        escaped: false,
+      },
+    } as MessageEvent);
+    expect(onPayloadReady).not.toHaveBeenCalled();
+
+    // 3) Worker error rejects pending export orbit
+    const pWorkerErr = orch.computeExportOrbit(baseInput);
+    worker.onerror!({ message: 'oom' } as ErrorEvent);
+    await expect(pWorkerErr).rejects.toThrow('oom');
+    expect(orch.busy).toBe(false);
+
+    // 4) destroy() rejects pending export orbit
+    const pDestroyExport = orch.computeExportOrbit(baseInput);
+    orch.destroy();
+    await expect(pDestroyExport).rejects.toThrow('DeepZoomOrchestrator destroyed');
+    expect(orch.busy).toBe(false);
+
+    errorSpy.mockRestore();
+  });
 });
 
 describe('viewportStore Deep Zoom & UX Locking', () => {

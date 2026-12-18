@@ -4,8 +4,9 @@ import { renderStore, THEMES, type ColoringMode } from '../stores/renderStore';
 import { viewportStore } from '../stores/viewportStore';
 import { ScrubbableNumber } from './ScrubbableNumber';
 import { DeepZoomBookmarks } from './DeepZoomBookmarks';
+import { ExportPanel } from './ExportPanel';
 
-export type SettingsPanelTab = 'controls' | 'bookmarks';
+export type SettingsPanelTab = 'controls' | 'bookmarks' | 'export';
 
 export const ApeironSettingsPanel: React.FC<{
   onClose?: () => void;
@@ -25,7 +26,7 @@ export const ApeironSettingsPanel: React.FC<{
           className={`hud-settings-tab ${activeTab === 'controls' ? 'is-active' : ''}`}
           onClick={() => setActiveTab('controls')}
         >
-          Render Controls
+          Controls
         </button>
         <button
           type="button"
@@ -36,10 +37,21 @@ export const ApeironSettingsPanel: React.FC<{
         >
           Bookmarks
         </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'export'}
+          className={`hud-settings-tab ${activeTab === 'export' ? 'is-active' : ''}`}
+          onClick={() => setActiveTab('export')}
+        >
+          Export
+        </button>
       </div>
 
       {activeTab === 'bookmarks' ? (
         <DeepZoomBookmarks onSelect={() => onClose?.()} />
+      ) : activeTab === 'export' ? (
+        <ExportPanel />
       ) : (
         <>
           {/* Render Modes */}

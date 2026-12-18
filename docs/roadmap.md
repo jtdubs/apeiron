@@ -25,9 +25,9 @@ Strategic phased roadmap for **Apeiron**. Active batch execution plans live in [
 
 ## Phase 22: Exploration Power-Tools & High-Res Export
 
-- [ ] **Box-Zoom**: Aspect-locked drag-rectangle zoom (modifier drag or toolbar toggle) for rapid deep-zoom navigation.
-- [ ] **Minibrot Nucleus Finder**: Arbitrary-precision Newton's method in `rust-math` to snap dead-center onto the nearest minibrot nucleus and report its period.
-- [ ] **High-Res Still Export (1080p / 4K / 8K PNG & WebP)**: Deterministic offscreen render-to-texture pipeline with full supersampling, independent of browser viewport dimensions (reusable foundation for post-launch video export).
+- [x] **Box-Zoom**: Aspect-locked drag-rectangle zoom (modifier drag or toolbar toggle) for rapid deep-zoom navigation.
+- [x] **Minibrot Nucleus Finder**: Arbitrary-precision Newton's method in `rust-math` to snap dead-center onto the nearest minibrot nucleus and report its period.
+- [x] **High-Res Still Export (1080p / 4K / 8K PNG & WebP)**: Deterministic offscreen render-to-texture pipeline with full supersampling, independent of browser viewport dimensions (reusable foundation for post-launch video export).
 
 ---
 

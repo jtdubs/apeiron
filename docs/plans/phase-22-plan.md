@@ -68,7 +68,7 @@ Operational batch plan for **Phase 22** of [docs/roadmap.md](../roadmap.md):
   - **Verification Tier**: Tier 2: Headless WebGPU / Deno
   - **Suggested Worktree Name**: `.worktrees/phase22-offscreen-exporter`
 
-- [ ] **Batch 5: High-Res Export UI & PNG/WebP Encoding**
+- [x] **Batch 5: High-Res Export UI & PNG/WebP Encoding**
   - **Scope & Primary Files**:
     - Create `src/util/imageEncode.ts` and `src/util/__tests__/imageEncode.spec.ts` — browser-side RGBA `Uint8ClampedArray` encoder to `image/png` and `image/webp` `Blob` (via `OffscreenCanvas` with `<canvas>` fallback), deterministic filename generator (resolution + zoom depth + extension), and download trigger.
     - Update `src/engine/initEngine.ts` and `src/ui/components/ApeironViewport.tsx` — expose an `exportStill(options, onProgress, signal)` method on `ApeironEngine` (or clean bridge using the active `GPUDevice` and uploaded deep-zoom orbit/BLA buffers) so exports never disturb the live viewport's G-Buffer or canvas dimensions.

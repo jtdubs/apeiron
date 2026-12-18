@@ -202,7 +202,11 @@ describe('ApeironHUD Deep-Zoom Controls & Bookmarks', () => {
 
   it('enables Find Minibrot Nucleus only on pure Mandelbrot d=2 C-plane and invokes engineBridge', () => {
     const findNucleusSpy = vi.fn().mockResolvedValue(undefined);
-    engineBridge.register({ findNucleus: findNucleusSpy });
+    engineBridge.register({
+      findNucleus: findNucleusSpy,
+      exportStill: vi.fn().mockResolvedValue({ filename: 'test.png' }),
+      getViewportResolution: vi.fn().mockReturnValue({ width: 1920, height: 1080 }),
+    });
 
     const { getByTestId } = render(<ApeironHUD />);
     const btn = getByTestId('hud-find-nucleus-btn') as HTMLButtonElement;

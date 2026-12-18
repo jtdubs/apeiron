@@ -1,5 +1,29 @@
+import type { ImageExportFormat } from '../util/imageEncode';
+
+export interface ExportProgress {
+  completedTiles: number;
+  totalTiles: number;
+  phase: 'orbit' | 'histogram-prepass' | 'rendering' | 'encoding';
+}
+
+export interface ExportStillRequest {
+  width: number;
+  height: number;
+  format: ImageExportFormat;
+  quality?: number;
+  samplesPerPixel: number;
+  onProgress?: (progress: ExportProgress) => void;
+  signal?: AbortSignal;
+}
+
+export interface ExportStillResponse {
+  filename: string;
+}
+
 export interface EngineBridgeHandlers {
   findNucleus: () => Promise<void>;
+  exportStill: (req: ExportStillRequest) => Promise<ExportStillResponse>;
+  getViewportResolution: () => { width: number; height: number } | null;
 }
 
 let activeHandlers: EngineBridgeHandlers | null = null;
@@ -24,5 +48,19 @@ export const engineBridge = {
       return Promise.resolve();
     }
     return activeHandlers.findNucleus();
+  },
+
+  exportStill(req: ExportStillRequest): Promise<ExportStillResponse> {
+    if (!activeHandlers) {
+      return Promise.reject(new Error('WebGPU viewport is not ready for export'));
+    }
+    return activeHandlers.exportStill(req);
+  },
+
+  getViewportResolution(): { width: number; height: number } | null {
+    if (!activeHandlers) {
+      return null;
+    }
+    return activeHandlers.getViewportResolution();
   },
 };

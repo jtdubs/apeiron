@@ -19,7 +19,10 @@ const { renderFrameMock, initEngineMock } = vi.hoisted(() => {
     renderFrameMock,
     initEngineMock: vi.fn().mockResolvedValue({
       renderFrame: renderFrameMock,
+      setDeepZoomOrbits: vi.fn(),
+      exportStill: vi.fn(),
       resize: vi.fn(),
+      destroy: vi.fn(),
       getMathPassMs: vi.fn().mockReturnValue(14),
       isIterationTargetMet: vi.fn().mockReturnValue(true),
       didLastFrameDispatch: vi.fn().mockReturnValue(true),

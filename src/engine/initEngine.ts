@@ -1,5 +1,12 @@
-import type { RenderFrameDescriptor } from './RenderFrameDescriptor';
+import type { MathContext, RenderFrameDescriptor } from './RenderFrameDescriptor';
+import type { RenderState } from '../ui/stores/renderStore';
 import { PassManager } from './PassManager';
+import {
+  renderOffscreenTiled,
+  type DeepZoomOrbitPayload,
+  type OffscreenExportOptions,
+  type OffscreenExportResult,
+} from './OffscreenExporter';
 
 export interface ApeironEngine {
   device: GPUDevice;
@@ -17,7 +24,16 @@ export interface ApeironEngine {
     criticalBla?: Uint32Array,
     criticalBlaOffsets?: Uint32Array,
   ) => void;
+  exportStill: (
+    width: number,
+    height: number,
+    context: MathContext,
+    theme: RenderState,
+    orbitsOverride?: DeepZoomOrbitPayload,
+    options?: OffscreenExportOptions,
+  ) => Promise<OffscreenExportResult>;
   resize: () => void;
+  destroy: () => void;
   getMathPassMs: () => number;
   isIterationTargetMet: () => boolean;
   didLastFrameDispatch: () => boolean;
@@ -68,6 +84,12 @@ export async function initEngine(
   }
 
   let passManager: PassManager | null = null;
+  let cachedOrbits: DeepZoomOrbitPayload | undefined = undefined;
+  const shaders = {
+    mathShader: compiledMathShaderCode,
+    resolveShader: resolveShaderCode,
+    histogramShader: histogramShaderCode,
+  };
 
   if (canvas) {
     passManager = new PassManager(
@@ -96,6 +118,16 @@ export async function initEngine(
     criticalBla?: Uint32Array,
     criticalBlaOffsets?: Uint32Array,
   ) => {
+    cachedOrbits = {
+      primaryOrbit,
+      primaryLen,
+      criticalOrbit,
+      criticalLen,
+      primaryBla,
+      primaryBlaOffsets,
+      criticalBla,
+      criticalBlaOffsets,
+    };
     if (!passManager) return;
     passManager.setDeepZoomOrbits(
       primaryOrbit,
@@ -106,6 +138,26 @@ export async function initEngine(
       primaryBlaOffsets,
       criticalBla,
       criticalBlaOffsets,
+    );
+  };
+
+  const exportStill = (
+    width: number,
+    height: number,
+    mathContext: MathContext,
+    theme: RenderState,
+    orbitsOverride?: DeepZoomOrbitPayload,
+    options?: OffscreenExportOptions,
+  ): Promise<OffscreenExportResult> => {
+    return renderOffscreenTiled(
+      device,
+      shaders,
+      width,
+      height,
+      mathContext,
+      theme,
+      orbitsOverride ?? cachedOrbits,
+      options,
     );
   };
 
@@ -120,6 +172,12 @@ export async function initEngine(
         passManager.initGBuffer(canvas.width, canvas.height);
       }
     }
+  };
+
+  const destroy = () => {
+    passManager?.destroy();
+    passManager = null;
+    cachedOrbits = undefined;
   };
 
   const getMathPassMs = () => {
@@ -141,7 +199,9 @@ export async function initEngine(
 
     renderFrame,
     setDeepZoomOrbits,
+    exportStill,
     resize,
+    destroy,
     getMathPassMs,
     isIterationTargetMet,
     didLastFrameDispatch,

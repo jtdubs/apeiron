@@ -12,7 +12,7 @@ export interface WorkerLike {
   onerror: ((ev: ErrorEvent) => void) | null;
 }
 
-export type DeepZoomRequestInput = Omit<DeepZoomOrbitRequest, 'type' | 'requestId'>;
+export type DeepZoomRequestInput = Omit<DeepZoomOrbitRequest, 'type' | 'requestId' | 'exportOnly'>;
 export type FindNucleusInput = Omit<FindNucleusRequest, 'type' | 'requestId'>;
 
 export interface FindNucleusResult {
@@ -44,6 +44,14 @@ export class DeepZoomOrchestrator {
   private activeNucleusRequestId: number | null = null;
   private pendingNucleusResolve: ((result: FindNucleusResult | null) => void) | null = null;
   private pendingNucleusReject: ((reason: Error) => void) | null = null;
+  private pendingExportOrbits = new Map<
+    number,
+    {
+      resolve: (response: DeepZoomOrbitResponse) => void;
+      reject: (reason: Error) => void;
+      cleanupAbort?: () => void;
+    }
+  >();
   private onPayloadReady: (response: DeepZoomOrbitResponse) => void;
   private getLatestRequest: () => DeepZoomRequestInput | null;
   private onBusyChange?: (busy: boolean) => void;
@@ -67,7 +75,8 @@ export class DeepZoomOrchestrator {
   }
 
   private syncBusy(): void {
-    const nextBusy = this.orbitInFlight || this.nucleusInFlight;
+    const nextBusy =
+      this.orbitInFlight || this.nucleusInFlight || this.pendingExportOrbits.size > 0;
     if (nextBusy !== this.reportedBusy) {
       this.reportedBusy = nextBusy;
       this.onBusyChange?.(nextBusy);
@@ -106,6 +115,27 @@ export class DeepZoomOrchestrator {
           return;
         }
 
+        if (
+          data.type === 'deep-zoom' &&
+          (data.exportOnly || this.pendingExportOrbits.has(data.requestId))
+        ) {
+          const pending = this.pendingExportOrbits.get(data.requestId);
+          if (!pending) {
+            return;
+          }
+          this.pendingExportOrbits.delete(data.requestId);
+          pending.cleanupAbort?.();
+          this.syncBusy();
+
+          if (data.error) {
+            console.error('[DeepZoomOrchestrator] Export orbit error:', data.error);
+            pending.reject(new Error(data.error));
+          } else {
+            pending.resolve(data);
+          }
+          return;
+        }
+
         // Apply payload BEFORE clearing busy / notifying subscribers so store state
         // (anchor + residual panOffset) is already reconciled before any follow-up check.
         if (data.error) {
@@ -128,7 +158,10 @@ export class DeepZoomOrchestrator {
       };
       this.worker.onerror = (err: ErrorEvent) => {
         console.error('[DeepZoomOrchestrator] Worker fatal error:', err.message);
+        const fatalError = new Error(err.message || 'Worker fatal error');
         const reject = this.pendingNucleusReject;
+        const exportEntries = Array.from(this.pendingExportOrbits.values());
+        this.pendingExportOrbits.clear();
         this.orbitInFlight = false;
         this.hasPendingOrbit = false;
         this.nucleusInFlight = false;
@@ -136,7 +169,11 @@ export class DeepZoomOrchestrator {
         this.pendingNucleusResolve = null;
         this.pendingNucleusReject = null;
         this.syncBusy();
-        reject?.(new Error(err.message || 'Worker fatal error'));
+        reject?.(fatalError);
+        for (const entry of exportEntries) {
+          entry.cleanupAbort?.();
+          entry.reject(fatalError);
+        }
       };
     }
     return this.worker;
@@ -219,8 +256,60 @@ export class DeepZoomOrchestrator {
     resolve?.(null);
   }
 
+  /**
+   * One-shot orbit + BLA computation for offscreen still exports.
+   * Reuses the shared WASM worker without invoking `onPayloadReady` or mutating live viewport state.
+   */
+  public computeExportOrbit(
+    input: DeepZoomRequestInput,
+    signal?: AbortSignal,
+  ): Promise<DeepZoomOrbitResponse> {
+    if (signal?.aborted) {
+      const err =
+        typeof DOMException !== 'undefined'
+          ? new DOMException('Export orbit computation aborted', 'AbortError')
+          : Object.assign(new Error('Export orbit computation aborted'), { name: 'AbortError' });
+      return Promise.reject(err);
+    }
+
+    const worker = this.ensureWorker();
+    const requestId = this.nextRequestId++;
+    const req: DeepZoomOrbitRequest = {
+      ...input,
+      type: 'deep-zoom',
+      requestId,
+      exportOnly: true,
+    };
+
+    return new Promise<DeepZoomOrbitResponse>((resolve, reject) => {
+      let cleanupAbort: (() => void) | undefined;
+      if (signal) {
+        const onAbort = () => {
+          const pending = this.pendingExportOrbits.get(requestId);
+          if (!pending) return;
+          this.pendingExportOrbits.delete(requestId);
+          pending.cleanupAbort?.();
+          this.syncBusy();
+          const err =
+            typeof DOMException !== 'undefined'
+              ? new DOMException('Export orbit computation aborted', 'AbortError')
+              : Object.assign(new Error('Export orbit computation aborted'), {
+                  name: 'AbortError',
+                });
+          reject(err);
+        };
+        signal.addEventListener('abort', onAbort, { once: true });
+        cleanupAbort = () => signal.removeEventListener('abort', onAbort);
+      }
+
+      this.pendingExportOrbits.set(requestId, { resolve, reject, cleanupAbort });
+      this.syncBusy();
+      worker.postMessage(req);
+    });
+  }
+
   public get busy(): boolean {
-    return this.orbitInFlight || this.nucleusInFlight;
+    return this.orbitInFlight || this.nucleusInFlight || this.pendingExportOrbits.size > 0;
   }
 
   public destroy(): void {
@@ -229,6 +318,8 @@ export class DeepZoomOrchestrator {
       this.worker = null;
     }
     const resolve = this.pendingNucleusResolve;
+    const exportEntries = Array.from(this.pendingExportOrbits.values());
+    this.pendingExportOrbits.clear();
     this.orbitInFlight = false;
     this.hasPendingOrbit = false;
     this.nucleusInFlight = false;
@@ -237,5 +328,10 @@ export class DeepZoomOrchestrator {
     this.pendingNucleusReject = null;
     this.syncBusy();
     resolve?.(null);
+    const destroyError = new Error('DeepZoomOrchestrator destroyed');
+    for (const entry of exportEntries) {
+      entry.cleanupAbort?.();
+      entry.reject(destroyError);
+    }
   }
 }

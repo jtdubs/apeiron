@@ -9,6 +9,7 @@ import type { FloatExp } from '../../util/floatExp';
 export interface DeepZoomOrbitRequest {
   type: 'deep-zoom';
   requestId: number;
+  exportOnly?: boolean;
   anchorCr: string;
   anchorCi: string;
   anchorZr: string;
@@ -38,6 +39,7 @@ export type DeepZoomWorkerRequest = DeepZoomOrbitRequest | FindNucleusRequest;
 export interface DeepZoomOrbitResponse {
   type: 'deep-zoom';
   requestId: number;
+  exportOnly?: boolean;
   newAnchorCr: string;
   newAnchorCi: string;
   newAnchorZr: string;
@@ -142,6 +144,7 @@ async function handleDeepZoomOrbit(req: DeepZoomOrbitRequest): Promise<void> {
   const response: DeepZoomOrbitResponse = {
     type: 'deep-zoom',
     requestId: req.requestId,
+    exportOnly: req.exportOnly,
     newAnchorCr: newCr,
     newAnchorCi: newCi,
     newAnchorZr: newZr,
@@ -235,6 +238,7 @@ self.onmessage = async (event: MessageEvent<DeepZoomWorkerRequest>) => {
       self.postMessage({
         type: 'deep-zoom',
         requestId: req.requestId,
+        exportOnly: req.exportOnly,
         error,
       });
     }
