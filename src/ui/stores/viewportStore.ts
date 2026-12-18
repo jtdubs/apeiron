@@ -26,6 +26,10 @@ export function isPurePlane(sliceAngle: number): boolean {
   return Math.abs(sliceAngle) < 1e-4 || Math.abs(sliceAngle - Math.PI / 2) < 1e-4;
 }
 
+export function isPureMandelbrotPlane(exponent: number, sliceAngle: number): boolean {
+  return exponent === 2.0 && Math.abs(sliceAngle) < 1e-4;
+}
+
 export function snapSliceAngleToPlane(sliceAngle: number): number {
   return sliceAngle >= Math.PI / 4 ? Math.PI / 2 : 0.0;
 }
@@ -46,6 +50,11 @@ export function calculateMaxIter(zoom: FloatExp | number): number {
 }
 
 export type InteractionTool = 'pan' | 'box-zoom';
+
+export interface NucleusStatus {
+  period: number;
+  converged: boolean;
+}
 
 export interface ViewportState {
   anchorZr: string;
@@ -83,6 +92,7 @@ export interface ViewportState {
   isTelemetryOpen: boolean;
   telemetryDock: 'bottom' | 'right' | 'left';
   isWorkerBusy: boolean;
+  lastNucleusResult: NucleusStatus | null;
 
   setInteractionState: (state: 'STATIC' | 'INTERACT_SAFE' | 'INTERACT_FAST') => void;
   setInteractionTool: (tool: InteractionTool) => void;
@@ -90,6 +100,8 @@ export interface ViewportState {
   setIsTelemetryOpen: (isOpen: boolean) => void;
   setTelemetryDock: (dock: 'bottom' | 'right' | 'left') => void;
   setIsWorkerBusy: (busy: boolean) => void;
+  setLastNucleusResult: (result: NucleusStatus | null) => void;
+  snapToNucleus: (cr: string, ci: string, period: number) => void;
   applyDeepOrbitAnchor: (
     newCr: string,
     newCi: string,
@@ -153,6 +165,7 @@ export const viewportStore = createStore<ViewportState>((set) => ({
       (localStorage.getItem('apeiron_telemetry_dock') as 'bottom' | 'right' | 'left')) ||
     'bottom',
   isWorkerBusy: false,
+  lastNucleusResult: null,
 
   setInteractionState: (interactionState) => set({ interactionState }),
   setInteractionTool: (interactionTool) => set({ interactionTool }),
@@ -170,6 +183,20 @@ export const viewportStore = createStore<ViewportState>((set) => ({
     set({ telemetryDock });
   },
   setIsWorkerBusy: (isWorkerBusy) => set({ isWorkerBusy }),
+  setLastNucleusResult: (lastNucleusResult) => set({ lastNucleusResult }),
+  snapToNucleus: (cr, ci, period) =>
+    set({
+      anchorCr: cr,
+      anchorCi: ci,
+      deltaCr: 0.0,
+      deltaCi: 0.0,
+      panOffsetX: FLOAT_EXP_ZERO,
+      panOffsetY: FLOAT_EXP_ZERO,
+      refOffsetX: FLOAT_EXP_ZERO,
+      refOffsetY: FLOAT_EXP_ZERO,
+      hasDeepOrbit: false,
+      lastNucleusResult: { period, converged: true },
+    }),
 
   applyDeepOrbitAnchor: (
     newCr,
@@ -223,6 +250,7 @@ export const viewportStore = createStore<ViewportState>((set) => ({
       sliceAngle,
       exponent,
       paletteMaxIter: calculateMaxIter(zoomExp),
+      lastNucleusResult: null,
     });
   },
 
@@ -267,6 +295,7 @@ export const viewportStore = createStore<ViewportState>((set) => ({
         zoomExp: newZoomExp,
         zoom: newZoom,
         paletteMaxIter: calculateMaxIter(newZoomExp),
+        lastNucleusResult: null,
       };
     }),
 
@@ -303,6 +332,7 @@ export const viewportStore = createStore<ViewportState>((set) => ({
         zoomExp: newZoomExp,
         zoom: newZoom,
         paletteMaxIter: calculateMaxIter(newZoomExp),
+        lastNucleusResult: null,
       };
     }),
 }));

@@ -3,6 +3,7 @@ import { render, act, fireEvent, cleanup } from '@testing-library/react';
 import { ApeironViewport } from '../ApeironViewport';
 import { viewportStore } from '../../stores/viewportStore';
 import { renderStore } from '../../stores/renderStore';
+import { engineBridge } from '../../../engine/engineBridge';
 import type { RenderFrameDescriptor } from '../../../engine/RenderFrameDescriptor';
 import {
   FLOAT_EXP_ZERO,
@@ -45,6 +46,12 @@ vi.stubGlobal('Worker', MockWorker);
 
 describe('ApeironViewport Orchestration', () => {
   let workerPostMessage: ReturnType<typeof vi.fn>;
+  let createdWorker: {
+    postMessage: ReturnType<typeof vi.fn>;
+    terminate: ReturnType<typeof vi.fn>;
+    onmessage: ((ev: MessageEvent) => void) | null;
+    onerror: ((ev: ErrorEvent) => void) | null;
+  } | null;
 
   beforeEach(() => {
     window.HTMLElement.prototype.setPointerCapture = vi.fn();
@@ -52,13 +59,17 @@ describe('ApeironViewport Orchestration', () => {
     vi.useFakeTimers();
 
     workerPostMessage = vi.fn();
+    createdWorker = null;
     window.Worker = vi.fn().mockImplementation(function () {
       const mockWorker = {
         postMessage: workerPostMessage,
         terminate: vi.fn(),
+        onmessage: null as ((ev: MessageEvent) => void) | null,
+        onerror: null as ((ev: ErrorEvent) => void) | null,
         addEventListener: vi.fn(),
         removeEventListener: vi.fn(),
       };
+      createdWorker = mockWorker;
       return mockWorker;
     }) as unknown as typeof Worker;
 
@@ -81,6 +92,7 @@ describe('ApeironViewport Orchestration', () => {
       paletteMaxIter: 150,
       interactionState: 'STATIC',
       interactionTool: 'pan',
+      lastNucleusResult: null,
     });
   });
 
@@ -508,5 +520,64 @@ describe('ApeironViewport Orchestration', () => {
 
     // 100px box on 1000px viewport -> 0.1x zoom -> 1e-401
     expect(floatExpLog10(viewportStore.getState().zoomExp)).toBeCloseTo(-401, 4);
+  });
+
+  it('wires engineBridge.findNucleus to snap on convergence and discard stale snaps after panning', async () => {
+    render(<ApeironViewport />);
+
+    // 1) Trigger nucleus search via engineBridge
+    const searchPromise = engineBridge.findNucleus();
+    expect(workerPostMessage).toHaveBeenCalledTimes(1);
+    const req1 = workerPostMessage.mock.calls[0][0] as { type: string; requestId: number };
+    expect(req1.type).toBe('find-nucleus');
+
+    // Worker replies with converged period-3 nucleus
+    await act(async () => {
+      createdWorker!.onmessage!({
+        data: {
+          type: 'find-nucleus',
+          requestId: req1.requestId,
+          cr: '-1.75487766624669276',
+          ci: '0.0',
+          period: 3,
+          converged: true,
+        },
+      } as MessageEvent);
+      await searchPromise;
+    });
+
+    expect(viewportStore.getState().anchorCr).toBe('-1.75487766624669276');
+    expect(viewportStore.getState().anchorCi).toBe('0.0');
+    expect(viewportStore.getState().lastNucleusResult).toEqual({ period: 3, converged: true });
+
+    // 2) Start another search, then pan before worker replies -> stale reply must NOT snap back
+    const search2 = engineBridge.findNucleus();
+    expect(workerPostMessage).toHaveBeenCalledTimes(2);
+    const req2 = workerPostMessage.mock.calls[1][0] as { type: string; requestId: number };
+
+    act(() => {
+      viewportStore.getState().panAndZoom(0.25, 0.0, 1.0, 0.0);
+    });
+    const deltaAfterPan = viewportStore.getState().deltaCr;
+    expect(deltaAfterPan).not.toBe(0);
+
+    await act(async () => {
+      createdWorker!.onmessage!({
+        data: {
+          type: 'find-nucleus',
+          requestId: req2.requestId,
+          cr: '-1.0',
+          ci: '0.0',
+          period: 2,
+          converged: true,
+        },
+      } as MessageEvent);
+      await search2;
+    });
+
+    // Anchor must remain untouched at the panned position
+    expect(viewportStore.getState().anchorCr).toBe('-1.75487766624669276');
+    expect(viewportStore.getState().deltaCr).toBe(deltaAfterPan);
+    expect(viewportStore.getState().lastNucleusResult).toBeNull();
   });
 });

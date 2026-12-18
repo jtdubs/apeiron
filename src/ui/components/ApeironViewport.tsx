@@ -6,10 +6,16 @@ import type { ApeironEngine } from '../../engine/initEngine';
 import mathAccumWgsl from '../../engine/generated/core_compute.bundled.wgsl?raw';
 import resolvePresentWgsl from '../../engine/generated/core_render.bundled.wgsl?raw';
 import histogramComputeWgsl from '../../engine/generated/histogram.bundled.wgsl?raw';
-import { DEEP_ZOOM_PERTURB_THRESHOLD, isPurePlane, viewportStore } from '../stores/viewportStore';
+import {
+  DEEP_ZOOM_PERTURB_THRESHOLD,
+  isPureMandelbrotPlane,
+  isPurePlane,
+  viewportStore,
+} from '../stores/viewportStore';
 import { renderStore } from '../stores/renderStore';
 import { RenderOrchestrator } from '../../engine/RenderOrchestrator';
 import { DeepZoomOrchestrator } from '../../engine/DeepZoomOrchestrator';
+import { engineBridge } from '../../engine/engineBridge';
 
 import { TelemetryRegistry } from '../../engine/debug/TelemetryRegistry';
 import { floatExpCompare } from '../../util/floatExp';
@@ -498,12 +504,94 @@ export const ApeironViewport: React.FC = () => {
       },
     );
 
-    const onStoreChange = () => {
+    let navigationGeneration = 0;
+    const captureNavSnapshot = () => {
+      const s = viewportStore.getState();
+      return {
+        anchorCr: s.anchorCr,
+        anchorCi: s.anchorCi,
+        deltaCr: s.deltaCr,
+        deltaCi: s.deltaCi,
+        panOffsetX: s.panOffsetX,
+        panOffsetY: s.panOffsetY,
+        zoomExp: s.zoomExp,
+        sliceAngle: s.sliceAngle,
+        exponent: s.exponent,
+        orbitVersion: s.orbitVersion,
+      };
+    };
+    let prevNavSnapshot = captureNavSnapshot();
+
+    const bridgeHandlers = {
+      findNucleus: async () => {
+        const s = viewportStore.getState();
+        if (!isPureMandelbrotPlane(s.exponent, s.sliceAngle)) {
+          return;
+        }
+        const startGen = navigationGeneration;
+        const aspect = cssHeight > 0 ? cssWidth / cssHeight : 1.0;
+
+        try {
+          const result = await deepZoomOrchestrator.findNucleus({
+            anchorCr: s.anchorCr,
+            anchorCi: s.anchorCi,
+            panOffsetX: s.panOffsetX,
+            panOffsetY: s.panOffsetY,
+            zoomExp: s.zoomExp,
+            aspect,
+            maxIter: s.paletteMaxIter,
+          });
+
+          if (!isMounted || !result || navigationGeneration !== startGen) {
+            return;
+          }
+
+          if (result.converged) {
+            viewportStore.getState().snapToNucleus(result.cr, result.ci, result.period);
+          } else {
+            viewportStore.getState().setLastNucleusResult({ period: 0, converged: false });
+          }
+        } catch (err) {
+          if (!isMounted || navigationGeneration !== startGen) {
+            return;
+          }
+          console.error('[ApeironViewport] Nucleus search failed:', err);
+          viewportStore.getState().setLastNucleusResult({ period: 0, converged: false });
+        }
+      },
+    };
+    engineBridge.register(bridgeHandlers);
+
+    const onViewportStoreChange = () => {
+      syncCursor();
+      const next = captureNavSnapshot();
+      // Ignore orbit-rebase anchor folding (which increments orbitVersion) so an
+      // in-flight deep-zoom orbit finishing does not cancel an active nucleus search.
+      if (next.orbitVersion === prevNavSnapshot.orbitVersion) {
+        const navChanged =
+          next.anchorCr !== prevNavSnapshot.anchorCr ||
+          next.anchorCi !== prevNavSnapshot.anchorCi ||
+          next.deltaCr !== prevNavSnapshot.deltaCr ||
+          next.deltaCi !== prevNavSnapshot.deltaCi ||
+          next.panOffsetX !== prevNavSnapshot.panOffsetX ||
+          next.panOffsetY !== prevNavSnapshot.panOffsetY ||
+          next.zoomExp !== prevNavSnapshot.zoomExp ||
+          next.sliceAngle !== prevNavSnapshot.sliceAngle ||
+          next.exponent !== prevNavSnapshot.exponent;
+        if (navChanged) {
+          navigationGeneration++;
+          deepZoomOrchestrator.cancelPendingNucleus();
+        }
+      }
+      prevNavSnapshot = next;
+      deepZoomOrchestrator.notifyStateChanged();
+    };
+    const onRenderStoreChange = () => {
       syncCursor();
       deepZoomOrchestrator.notifyStateChanged();
     };
-    const unsubViewport = viewportStore.subscribe(onStoreChange);
-    const unsubRender = renderStore.subscribe(onStoreChange);
+    const unsubViewport = viewportStore.subscribe(onViewportStoreChange);
+    const unsubRender = renderStore.subscribe(onRenderStoreChange);
 
     initialize();
 
@@ -543,6 +631,7 @@ export const ApeironViewport: React.FC = () => {
 
       unsubViewport();
       unsubRender();
+      engineBridge.unregister(bridgeHandlers);
       deepZoomOrchestrator.destroy();
       resizeObserver.disconnect();
       canvas.removeEventListener('pointerdown', onPointerDown);

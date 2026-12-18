@@ -1,9 +1,10 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useStore } from 'zustand';
 import { useShallow } from 'zustand/react/shallow';
-import { isDeepZoomLocked, viewportStore } from '../stores/viewportStore';
+import { isDeepZoomLocked, isPureMandelbrotPlane, viewportStore } from '../stores/viewportStore';
 import type { ViewportState } from '../stores/viewportStore';
 import { renderStore } from '../stores/renderStore';
+import { engineBridge } from '../../engine/engineBridge';
 import { formatMathTierLabel, resolveEffectiveMathMode } from '../../engine/mathTier';
 import { floatExpFormat } from '../../util/floatExp';
 import { serializeState } from '../../util/urlSync';
@@ -584,9 +585,18 @@ export const ApeironHUD: React.FC = () => {
   const [shareCopied, setShareCopied] = useState(false);
   const shareTimerRef = useRef<number | null>(null);
 
-  const zoomExp = useStore(viewportStore, (s) => s.zoomExp);
-  const interactionTool = useStore(viewportStore, (s) => s.interactionTool);
+  const { zoomExp, interactionTool, exponent, sliceAngle, lastNucleusResult } = useStore(
+    viewportStore,
+    useShallow((s) => ({
+      zoomExp: s.zoomExp,
+      interactionTool: s.interactionTool,
+      exponent: s.exponent,
+      sliceAngle: s.sliceAngle,
+      lastNucleusResult: s.lastNucleusResult,
+    })),
+  );
   const deepLocked = isDeepZoomLocked(zoomExp);
+  const canFindNucleus = isPureMandelbrotPlane(exponent, sliceAngle);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -690,6 +700,38 @@ export const ApeironHUD: React.FC = () => {
           </button>
           <button
             type="button"
+            onClick={() => {
+              void engineBridge.findNucleus();
+            }}
+            disabled={!canFindNucleus}
+            className="hud-icon-btn"
+            aria-label="Find Minibrot Nucleus"
+            title={
+              canFindNucleus
+                ? 'Find Minibrot Nucleus (snap dead-center onto nearest minibrot)'
+                : 'Find Minibrot Nucleus requires Mandelbrot z² + c C-Plane mode'
+            }
+            data-testid="hud-find-nucleus-btn"
+          >
+            <svg
+              width="16"
+              height="16"
+              viewBox="0 0 16 16"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.5"
+              aria-hidden="true"
+            >
+              <circle cx="8" cy="8" r="5" />
+              <circle cx="8" cy="8" r="1.5" fill="currentColor" stroke="none" />
+              <line x1="8" y1="1" x2="8" y2="3.5" />
+              <line x1="8" y1="12.5" x2="8" y2="15" />
+              <line x1="1" y1="8" x2="3.5" y2="8" />
+              <line x1="12.5" y1="8" x2="15" y2="8" />
+            </svg>
+          </button>
+          <button
+            type="button"
             onClick={handleCopyShareUrl}
             className={`hud-icon-btn ${shareCopied ? 'is-copied' : ''}`}
             style={{ fontSize: '15px' }}
@@ -738,6 +780,29 @@ export const ApeironHUD: React.FC = () => {
           </button>
         </div>
       </div>
+
+      {lastNucleusResult && (
+        <div
+          className={`hud-nucleus-status ${lastNucleusResult.converged ? 'is-found' : 'is-not-found'}`}
+          data-testid="hud-nucleus-status"
+          role="status"
+        >
+          <span>
+            {lastNucleusResult.converged
+              ? `Nucleus P=${lastNucleusResult.period}`
+              : 'No nucleus in view'}
+          </span>
+          <button
+            type="button"
+            className="hud-nucleus-dismiss"
+            onClick={() => viewportStore.getState().setLastNucleusResult(null)}
+            aria-label="Dismiss nucleus status"
+            data-testid="hud-nucleus-status-dismiss"
+          >
+            ✕
+          </button>
+        </div>
+      )}
 
       {deepLocked && showFullPrecision && (
         <HUDFullPrecisionPanel onClose={() => setShowFullPrecision(false)} />

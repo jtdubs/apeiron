@@ -37,7 +37,7 @@ Operational batch plan for **Phase 22** of [docs/roadmap.md](../roadmap.md):
   - **Verification Tier**: Tier 1: Pure Host
   - **Suggested Worktree Name**: `.worktrees/phase22-nucleus-rust`
 
-- [ ] **Batch 3: Nucleus Finder Worker RPC & HUD Integration**
+- [x] **Batch 3: Nucleus Finder Worker RPC & HUD Integration**
   - **Scope & Primary Files**:
     - Update `src/engine/math-workers/deepZoom.worker.ts` — introduce a typed discriminated union (`type: 'deep-zoom' | 'find-nucleus'`) sharing the existing WASM instance; fold any residual `FloatExp` pan offset via `rebase_anchor` before invoking `find_minibrot_nucleus_wasm`.
     - Update `src/engine/DeepZoomOrchestrator.ts` and `src/engine/__tests__/DeepZoomOrchestrator.spec.ts` — add promise-based `findNucleus(...)` request routing with stale-response rejection and busy-state integration, without disrupting latest-only orbit dispatch.

@@ -3,6 +3,7 @@ import { render, fireEvent, cleanup, act } from '@testing-library/react';
 import { ApeironHUD } from '../ApeironHUD';
 import { viewportStore } from '../../stores/viewportStore';
 import { renderStore } from '../../stores/renderStore';
+import { engineBridge } from '../../../engine/engineBridge';
 import { DEEP_ZOOM_PRESETS, applyDeepZoomPreset } from '../../presets/deepZoomPresets';
 import { deserializeState } from '../../../util/urlSync';
 import { floatExpFromNumber, floatExpFromPowerOf10 } from '../../../util/floatExp';
@@ -35,11 +36,13 @@ describe('ApeironHUD Deep-Zoom Controls & Bookmarks', () => {
       hasDeepOrbit: false,
       isWorkerBusy: false,
       interactionTool: 'pan',
+      lastNucleusResult: null,
     });
     renderStore.getState().setRenderMode('auto');
   });
 
   afterEach(() => {
+    engineBridge.unregister();
     cleanup();
     vi.restoreAllMocks();
   });
@@ -195,5 +198,68 @@ describe('ApeironHUD Deep-Zoom Controls & Bookmarks', () => {
     // Uppercase B toggles back on
     fireEvent.keyDown(window, { key: 'B' });
     expect(viewportStore.getState().interactionTool).toBe('box-zoom');
+  });
+
+  it('enables Find Minibrot Nucleus only on pure Mandelbrot d=2 C-plane and invokes engineBridge', () => {
+    const findNucleusSpy = vi.fn().mockResolvedValue(undefined);
+    engineBridge.register({ findNucleus: findNucleusSpy });
+
+    const { getByTestId } = render(<ApeironHUD />);
+    const btn = getByTestId('hud-find-nucleus-btn') as HTMLButtonElement;
+
+    // Default: exponent=2.0, sliceAngle=0 -> enabled
+    expect(btn.disabled).toBe(false);
+    fireEvent.click(btn);
+    expect(findNucleusSpy).toHaveBeenCalledTimes(1);
+
+    // Julia mode (sliceAngle = pi/2) -> disabled with clear tooltip
+    act(() => {
+      viewportStore.setState({ sliceAngle: Math.PI / 2 });
+    });
+    expect(btn.disabled).toBe(true);
+    expect(btn.title).toContain('Mandelbrot');
+
+    // Oblique 4D slice -> disabled
+    act(() => {
+      viewportStore.setState({ sliceAngle: 0.5 });
+    });
+    expect(btn.disabled).toBe(true);
+
+    // Non-quadratic exponent (d = 3.0) on C-plane -> disabled
+    act(() => {
+      viewportStore.setState({ sliceAngle: 0, exponent: 3.0 });
+    });
+    expect(btn.disabled).toBe(true);
+
+    // Back to Mandelbrot d=2 C-plane -> enabled again
+    act(() => {
+      viewportStore.setState({ sliceAngle: 0, exponent: 2.0 });
+    });
+    expect(btn.disabled).toBe(false);
+  });
+
+  it('displays and dismisses the nucleus status pill for converged and non-converged results', () => {
+    const { getByTestId, queryByTestId } = render(<ApeironHUD />);
+    expect(queryByTestId('hud-nucleus-status')).toBeNull();
+
+    // Converged nucleus
+    act(() => {
+      viewportStore.getState().snapToNucleus('-1.75487766624669276', '0.0', 37);
+    });
+    const status = getByTestId('hud-nucleus-status');
+    expect(status.textContent).toContain('Nucleus P=37');
+    expect(status.classList.contains('is-found')).toBe(true);
+
+    // Dismiss button clears the pill
+    fireEvent.click(getByTestId('hud-nucleus-status-dismiss'));
+    expect(queryByTestId('hud-nucleus-status')).toBeNull();
+
+    // Non-converged result
+    act(() => {
+      viewportStore.getState().setLastNucleusResult({ period: 0, converged: false });
+    });
+    const notFound = getByTestId('hud-nucleus-status');
+    expect(notFound.textContent).toContain('No nucleus in view');
+    expect(notFound.classList.contains('is-not-found')).toBe(true);
   });
 });

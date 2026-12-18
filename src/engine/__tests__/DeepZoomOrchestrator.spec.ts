@@ -73,6 +73,7 @@ describe('DeepZoomOrchestrator (Latest-Only Dispatch)', () => {
     // Worker finishes #1 -> immediately queries getLatest() and dispatches #2 with maxIter=4000
     worker.onmessage!({
       data: {
+        type: 'deep-zoom',
         requestId: 1,
         newAnchorCr: '-0.75',
         newAnchorCi: '0.1',
@@ -80,6 +81,8 @@ describe('DeepZoomOrchestrator (Latest-Only Dispatch)', () => {
         newAnchorZi: '0',
         appliedPanX: FLOAT_EXP_ZERO,
         appliedPanY: FLOAT_EXP_ZERO,
+        refOffsetX: FLOAT_EXP_ZERO,
+        refOffsetY: FLOAT_EXP_ZERO,
         primaryOrbit: new Uint32Array(4),
         primaryLen: 1,
         primaryBla: new Uint32Array(12),
@@ -95,6 +98,8 @@ describe('DeepZoomOrchestrator (Latest-Only Dispatch)', () => {
 
     expect(received).toEqual([1]);
     expect(posted.length).toBe(2);
+    expect((posted[0] as { type: string }).type).toBe('deep-zoom');
+    expect((posted[1] as { type: string; maxIter: number }).type).toBe('deep-zoom');
     expect((posted[1] as { maxIter: number }).maxIter).toBe(4000);
     expect(orch.busy).toBe(true);
 
@@ -102,6 +107,7 @@ describe('DeepZoomOrchestrator (Latest-Only Dispatch)', () => {
     shouldDispatch = false;
     worker.onmessage!({
       data: {
+        type: 'deep-zoom',
         requestId: 2,
         newAnchorCr: '-0.75',
         newAnchorCi: '0.1',
@@ -109,6 +115,8 @@ describe('DeepZoomOrchestrator (Latest-Only Dispatch)', () => {
         newAnchorZi: '0',
         appliedPanX: FLOAT_EXP_ZERO,
         appliedPanY: FLOAT_EXP_ZERO,
+        refOffsetX: FLOAT_EXP_ZERO,
+        refOffsetY: FLOAT_EXP_ZERO,
         primaryOrbit: new Uint32Array(4),
         primaryLen: 1,
         primaryBla: new Uint32Array(12),
@@ -189,6 +197,7 @@ describe('DeepZoomOrchestrator (Latest-Only Dispatch)', () => {
     const req1 = posted[0] as DeepZoomRequestInput;
     worker.onmessage!({
       data: {
+        type: 'deep-zoom',
         requestId: 1,
         newAnchorCr: '-0.0120476509917304',
         newAnchorCi: '1.0053251923083626',
@@ -196,6 +205,8 @@ describe('DeepZoomOrchestrator (Latest-Only Dispatch)', () => {
         newAnchorZi: '0.0',
         appliedPanX: req1.panOffsetX,
         appliedPanY: req1.panOffsetY,
+        refOffsetX: FLOAT_EXP_ZERO,
+        refOffsetY: FLOAT_EXP_ZERO,
         primaryOrbit: new Uint32Array(4),
         primaryLen: 1,
         primaryBla: new Uint32Array(12),
@@ -217,6 +228,276 @@ describe('DeepZoomOrchestrator (Latest-Only Dispatch)', () => {
 
     unsub();
     orch.destroy();
+  });
+
+  it('multiplexes orbit and nucleus requests independently and transitions onBusyChange cleanly', async () => {
+    const { worker, posted } = createMockWorker();
+    const busyTransitions: boolean[] = [];
+    const receivedOrbits: number[] = [];
+
+    const orch = new DeepZoomOrchestrator(
+      (res) => receivedOrbits.push(res.requestId),
+      () => ({
+        anchorCr: '-1.75',
+        anchorCi: '0.0',
+        anchorZr: '0',
+        anchorZi: '0',
+        panOffsetX: FLOAT_EXP_ZERO,
+        panOffsetY: FLOAT_EXP_ZERO,
+        zoomExp: floatExpFromPowerOf10(-20),
+        maxIter: 2000,
+        isJulia: false,
+        aspect: 1.5,
+      }),
+      (busy) => busyTransitions.push(busy),
+      () => worker,
+    );
+
+    // Start an orbit request
+    orch.notifyStateChanged();
+    expect(posted.length).toBe(1);
+    expect(orch.busy).toBe(true);
+    expect(busyTransitions).toEqual([true]);
+
+    // While orbit is in flight, also dispatch a nucleus search
+    const nucleusPromise = orch.findNucleus({
+      anchorCr: '-1.75',
+      anchorCi: '0.0',
+      panOffsetX: FLOAT_EXP_ZERO,
+      panOffsetY: FLOAT_EXP_ZERO,
+      zoomExp: floatExpFromPowerOf10(-20),
+      aspect: 1.5,
+      maxIter: 2000,
+    });
+    expect(posted.length).toBe(2);
+    expect((posted[1] as { type: string; requestId: number }).type).toBe('find-nucleus');
+    expect(busyTransitions).toEqual([true]);
+
+    // Orbit completes first -> still busy because nucleus is in flight
+    worker.onmessage!({
+      data: {
+        type: 'deep-zoom',
+        requestId: 1,
+        newAnchorCr: '-1.75',
+        newAnchorCi: '0.0',
+        newAnchorZr: '0',
+        newAnchorZi: '0',
+        appliedPanX: FLOAT_EXP_ZERO,
+        appliedPanY: FLOAT_EXP_ZERO,
+        refOffsetX: FLOAT_EXP_ZERO,
+        refOffsetY: FLOAT_EXP_ZERO,
+        primaryOrbit: new Uint32Array(4),
+        primaryLen: 1,
+        primaryBla: new Uint32Array(12),
+        primaryBlaOffsets: new Uint32Array([0]),
+        criticalOrbit: new Uint32Array(0),
+        criticalLen: 0,
+        criticalBla: new Uint32Array(0),
+        criticalBlaOffsets: new Uint32Array(0),
+        escapedIter: 2000,
+        escaped: false,
+      },
+    } as MessageEvent);
+    expect(receivedOrbits).toEqual([1]);
+    expect(orch.busy).toBe(true);
+    expect(busyTransitions).toEqual([true]);
+
+    // Nucleus completes -> now transitions to idle
+    worker.onmessage!({
+      data: {
+        type: 'find-nucleus',
+        requestId: 2,
+        cr: '-1.75487766624669276',
+        ci: '0.0',
+        period: 3,
+        converged: true,
+      },
+    } as MessageEvent);
+
+    const res = await nucleusPromise;
+    expect(res).toEqual({
+      cr: '-1.75487766624669276',
+      ci: '0.0',
+      period: 3,
+      converged: true,
+    });
+    expect(orch.busy).toBe(false);
+    expect(busyTransitions).toEqual([true, false]);
+
+    orch.destroy();
+  });
+
+  it('supersedes repeated findNucleus calls and ignores stale responses', async () => {
+    const { worker, posted } = createMockWorker();
+    const orch = new DeepZoomOrchestrator(
+      () => {},
+      () => null,
+      undefined,
+      () => worker,
+    );
+
+    const p1 = orch.findNucleus({
+      anchorCr: '-1.0',
+      anchorCi: '0.0',
+      panOffsetX: FLOAT_EXP_ZERO,
+      panOffsetY: FLOAT_EXP_ZERO,
+      zoomExp: floatExpFromNumber(0.5),
+      aspect: 1.0,
+      maxIter: 500,
+    });
+    const p2 = orch.findNucleus({
+      anchorCr: '-1.75',
+      anchorCi: '0.0',
+      panOffsetX: FLOAT_EXP_ZERO,
+      panOffsetY: FLOAT_EXP_ZERO,
+      zoomExp: floatExpFromNumber(0.1),
+      aspect: 1.0,
+      maxIter: 500,
+    });
+
+    expect(await p1).toBeNull();
+    expect(posted.length).toBe(2);
+    expect(orch.busy).toBe(true);
+
+    // Late response for superseded request #1 must be ignored and keep busy=true
+    worker.onmessage!({
+      data: {
+        type: 'find-nucleus',
+        requestId: 1,
+        cr: '-1.0',
+        ci: '0.0',
+        period: 2,
+        converged: true,
+      },
+    } as MessageEvent);
+    expect(orch.busy).toBe(true);
+
+    // Response for active request #2 resolves p2
+    worker.onmessage!({
+      data: {
+        type: 'find-nucleus',
+        requestId: 2,
+        cr: '-1.75487766624669276',
+        ci: '0.0',
+        period: 3,
+        converged: true,
+      },
+    } as MessageEvent);
+
+    expect(await p2).toEqual({
+      cr: '-1.75487766624669276',
+      ci: '0.0',
+      period: 3,
+      converged: true,
+    });
+    expect(orch.busy).toBe(false);
+    orch.destroy();
+  });
+
+  it('cancels pending nucleus searches on navigation and discards late replies', async () => {
+    const { worker } = createMockWorker();
+    const busyTransitions: boolean[] = [];
+    const orch = new DeepZoomOrchestrator(
+      () => {},
+      () => null,
+      (busy) => busyTransitions.push(busy),
+      () => worker,
+    );
+
+    const p = orch.findNucleus({
+      anchorCr: '-1.75',
+      anchorCi: '0.0',
+      panOffsetX: FLOAT_EXP_ZERO,
+      panOffsetY: FLOAT_EXP_ZERO,
+      zoomExp: floatExpFromNumber(0.1),
+      aspect: 1.0,
+      maxIter: 500,
+    });
+    expect(orch.busy).toBe(true);
+
+    orch.cancelPendingNucleus();
+    expect(await p).toBeNull();
+    expect(orch.busy).toBe(false);
+    expect(busyTransitions).toEqual([true, false]);
+
+    // Late worker response after cancellation is safely ignored
+    worker.onmessage!({
+      data: {
+        type: 'find-nucleus',
+        requestId: 1,
+        cr: '-1.75487766624669276',
+        ci: '0.0',
+        period: 3,
+        converged: true,
+      },
+    } as MessageEvent);
+    expect(orch.busy).toBe(false);
+    orch.destroy();
+  });
+
+  it('rejects pending nucleus promise on worker error and resolves null on destroy', async () => {
+    const { worker } = createMockWorker();
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const orch = new DeepZoomOrchestrator(
+      () => {},
+      () => null,
+      undefined,
+      () => worker,
+    );
+
+    // 1) Payload error from worker
+    const pErr = orch.findNucleus({
+      anchorCr: 'bad',
+      anchorCi: '0.0',
+      panOffsetX: FLOAT_EXP_ZERO,
+      panOffsetY: FLOAT_EXP_ZERO,
+      zoomExp: floatExpFromNumber(0.1),
+      aspect: 1.0,
+      maxIter: 500,
+    });
+    worker.onmessage!({
+      data: {
+        type: 'find-nucleus',
+        requestId: 1,
+        cr: 'bad',
+        ci: '0.0',
+        period: 0,
+        converged: false,
+        error: 'invalid decimal',
+      },
+    } as MessageEvent);
+    await expect(pErr).rejects.toThrow('invalid decimal');
+    expect(orch.busy).toBe(false);
+
+    // 2) Fatal worker.onerror
+    const pFatal = orch.findNucleus({
+      anchorCr: '-1.0',
+      anchorCi: '0.0',
+      panOffsetX: FLOAT_EXP_ZERO,
+      panOffsetY: FLOAT_EXP_ZERO,
+      zoomExp: floatExpFromNumber(0.1),
+      aspect: 1.0,
+      maxIter: 500,
+    });
+    worker.onerror!({ message: 'wasm trap' } as ErrorEvent);
+    await expect(pFatal).rejects.toThrow('wasm trap');
+    expect(orch.busy).toBe(false);
+
+    // 3) destroy() cleans up pending promise cleanly
+    const pDestroy = orch.findNucleus({
+      anchorCr: '-1.0',
+      anchorCi: '0.0',
+      panOffsetX: FLOAT_EXP_ZERO,
+      panOffsetY: FLOAT_EXP_ZERO,
+      zoomExp: floatExpFromNumber(0.1),
+      aspect: 1.0,
+      maxIter: 500,
+    });
+    orch.destroy();
+    expect(await pDestroy).toBeNull();
+    expect(orch.busy).toBe(false);
+
+    errorSpy.mockRestore();
   });
 });
 
@@ -322,5 +603,44 @@ describe('viewportStore Deep Zoom & UX Locking', () => {
     expect(ctx.panOffsetX!.exp).toBe(refOffsetX.exp);
     expect(ctx.panOffsetY!.mantissa).toBeCloseTo(-refOffsetY.mantissa, 6);
     expect(ctx.panOffsetY!.exp).toBe(refOffsetY.exp);
+  });
+
+  it('snapToNucleus centers anchors, clears offsets, invalidates deep orbit, and clears status on navigation', () => {
+    const zoom = floatExpFromPowerOf10(-40);
+    viewportStore
+      .getState()
+      .setAnchorsAndDeltas('0.0', '0.0', '-1.75', '0.0', 0, 0, 0.01, -0.02, zoom, 0.0, 2.0);
+    viewportStore
+      .getState()
+      .applyDeepOrbitAnchor(
+        '-1.75',
+        '0.0',
+        '0.0',
+        '0.0',
+        FLOAT_EXP_ZERO,
+        FLOAT_EXP_ZERO,
+        floatExpFromPowerOf10(-40, 0.25),
+        floatExpFromPowerOf10(-40, -0.25),
+      );
+    viewportStore.getState().panAndZoom(0.1, -0.1, 1.0, 0.0);
+
+    viewportStore.getState().snapToNucleus('-1.75487766624669276', '0.0', 3);
+
+    const s = viewportStore.getState();
+    expect(s.anchorCr).toBe('-1.75487766624669276');
+    expect(s.anchorCi).toBe('0.0');
+    expect(s.deltaCr).toBe(0);
+    expect(s.deltaCi).toBe(0);
+    expect(s.panOffsetX.mantissa).toBe(0);
+    expect(s.panOffsetY.mantissa).toBe(0);
+    expect(s.refOffsetX.mantissa).toBe(0);
+    expect(s.refOffsetY.mantissa).toBe(0);
+    expect(s.hasDeepOrbit).toBe(false);
+    expect(s.zoomExp).toEqual(zoom);
+    expect(s.lastNucleusResult).toEqual({ period: 3, converged: true });
+
+    // Manual navigation clears transient nucleus status
+    viewportStore.getState().panAndZoom(0.05, 0, 1.0, 0);
+    expect(viewportStore.getState().lastNucleusResult).toBeNull();
   });
 });
