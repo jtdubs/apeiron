@@ -117,6 +117,55 @@ fn calculate_perturbation_exp(
       z_ref = primary_orbit[safe_ref_idx];
     }
 
+    // Fast-path: when |dz| << |z_ref| and we're not at the end of the orbit,
+    // z_full cannot escape or trigger rebasing — attempt linear BLA skip directly
+    // BEFORE paying for ce_add(z_ref, dz) and ce_norm_sq(z_full)!
+    let use_crit_bla = is_julia && on_critical;
+    let num_levels = bla_offsets[select(2u * MAX_BLA_LEVELS, 2u * MAX_BLA_LEVELS + 1u, use_crit_bla)];
+    if (ref_iter > 0u && num_levels > 0u && ref_iter + 1u < active_len && dz.exp < z_ref.exp - 3) {
+      let dz_norm_sq_fast = ce_norm_sq(dz);
+      let offsets_base = select(0u, MAX_BLA_LEVELS, use_crit_bla);
+      let tz = countTrailingZeros(ref_iter);
+      let max_level = min(tz, num_levels - 1u);
+      var skipped = false;
+
+      for (var l_i: i32 = i32(max_level); l_i >= 0; l_i -= 1) {
+        let level = u32(l_i);
+        let steps = 1u << level;
+        if (iter + steps > max_iter || ref_iter + steps >= active_len) {
+          continue;
+        }
+        let idx = bla_offsets[offsets_base + level] + (ref_iter >> level);
+        var node: DeepBLANode;
+        if (use_crit_bla) {
+          node = critical_bla[idx];
+        } else {
+          node = primary_bla[idx];
+        }
+        let r_sq = FloatExp(node.r_sq_m, node.r_sq_exp);
+        if (r_sq.m > 0.0 && fe_lt_nonneg(dz_norm_sq_fast, r_sq)) {
+          let a = ComplexExp(node.a_re, node.a_im, node.a_exp, 0u);
+          let b = ComplexExp(node.b_re, node.b_im, node.b_exp, 0u);
+          if (is_julia) {
+            dz = ce_mul(a, dz);
+            der = ce_mul(a, der);
+          } else {
+            dz = ce_add(ce_mul(a, dz), ce_mul(b, dc));
+            der = ce_add(ce_mul(a, der), b);
+          }
+          iter += steps;
+          ref_iter += steps;
+          work_steps += 1u;
+          skipped = true;
+          break;
+        }
+      }
+
+      if (skipped) {
+        continue;
+      }
+    }
+
     let z_full = ce_add(z_ref, dz);
     let z_norm_sq = ce_norm_sq(z_full);
 
@@ -157,52 +206,6 @@ fn calculate_perturbation_exp(
       let next_len = select(primary_len, critical_len, is_julia);
       ref_iter = min(1u, max(next_len, 1u) - 1u);
       continue;
-    }
-
-    // Try linear BLA skip when ref_iter > 0 and BLA levels are available.
-    let use_crit_bla = is_julia && on_critical;
-    let num_levels = bla_offsets[select(2u * MAX_BLA_LEVELS, 2u * MAX_BLA_LEVELS + 1u, use_crit_bla)];
-    if (ref_iter > 0u && num_levels > 0u) {
-      let offsets_base = select(0u, MAX_BLA_LEVELS, use_crit_bla);
-      let tz = countTrailingZeros(ref_iter);
-      let max_level = min(tz, num_levels - 1u);
-      var skipped = false;
-
-      for (var l_i: i32 = i32(max_level); l_i >= 0; l_i -= 1) {
-        let level = u32(l_i);
-        let steps = 1u << level;
-        if (iter + steps > max_iter || ref_iter + steps >= active_len) {
-          continue;
-        }
-        let idx = bla_offsets[offsets_base + level] + (ref_iter >> level);
-        var node: DeepBLANode;
-        if (use_crit_bla) {
-          node = critical_bla[idx];
-        } else {
-          node = primary_bla[idx];
-        }
-        let r_sq = FloatExp(node.r_sq_m, node.r_sq_exp);
-        if (r_sq.m > 0.0 && fe_lt_nonneg(dz_norm_sq, r_sq)) {
-          let a = ComplexExp(node.a_re, node.a_im, node.a_exp, 0u);
-          let b = ComplexExp(node.b_re, node.b_im, node.b_exp, 0u);
-          if (is_julia) {
-            dz = ce_mul(a, dz);
-            der = ce_mul(a, der);
-          } else {
-            dz = ce_add(ce_mul(a, dz), ce_mul(b, dc));
-            der = ce_add(ce_mul(a, der), b);
-          }
-          iter += steps;
-          ref_iter += steps;
-          work_steps += 1u;
-          skipped = true;
-          break;
-        }
-      }
-
-      if (skipped) {
-        continue;
-      }
     }
 
     // Running derivative update for single step: der_{n+1} = 2 * z_full * der_n (+ 1 for Mandelbrot).

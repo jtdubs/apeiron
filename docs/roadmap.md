@@ -141,3 +141,4 @@
 - [x] [Task 093: Phase C — WGSL `ComplexExp` Perturbation, Inline Zhuoran Rebasing & Deno Oracle Tests](tasks/completed/093-phase-c-wgsl-perturbation.md)
 - [x] [Task 094: Phase D — WebGPU Linear BLA Acceleration & Differential Verification](tasks/completed/094-phase-d-wgsl-bla.md)
 - [x] [Task 095: Phase E — Latest-Only WebWorker Orchestration & Deep-Zoom UX Boundaries](tasks/completed/095-phase-e-worker-and-ux.md)
+- [x] [Task 096: Phase F — Tier 2 Native `f32` Perturbation, `ComplexExp` Fast-Path & Zero-Stall Accumulation](tasks/completed/096-phase-f-performance.md)

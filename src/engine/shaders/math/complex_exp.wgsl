@@ -19,6 +19,10 @@ fn fe_one() -> FloatExp {
   return FloatExp(0.5, 1);
 }
 
+fn fe_ldexp_fast(x: f32, shift: i32) -> f32 {
+  return x * bitcast<f32>(u32(127 + shift) << 23u);
+}
+
 fn fe_ldexp(x: f32, shift: i32) -> f32 {
   if (x == 0.0 || shift < -149) {
     return 0.0;
@@ -31,8 +35,7 @@ fn fe_ldexp(x: f32, shift: i32) -> f32 {
     let p2 = bitcast<f32>(u32(127 + (shift + 126)) << 23u);
     return x * p1 * p2;
   }
-  let scale = bitcast<f32>(u32(127 + shift) << 23u);
-  return x * scale;
+  return fe_ldexp_fast(x, shift);
 }
 
 fn fe_normalize(m: f32, exp: i32) -> FloatExp {
@@ -145,6 +148,13 @@ fn ce_normalize(re: f32, im: f32, exp: i32) -> ComplexExp {
   if (max_c == 0.0) {
     return ce_zero();
   }
+  let bits = bitcast<u32>(max_c);
+  let raw_exp = i32((bits >> 23u) & 0xFFu);
+  if (raw_exp > 0 && raw_exp < 255) {
+    let delta_exp = raw_exp - 126;
+    let inv_scale = bitcast<f32>(u32(127 - delta_exp) << 23u);
+    return ComplexExp(re * inv_scale, im * inv_scale, exp + delta_exp, 0u);
+  }
   let fe = fe_normalize(max_c, 0);
   let shift = -fe.exp;
   return ComplexExp(fe_ldexp(re, shift), fe_ldexp(im, shift), exp + fe.exp, 0u);
@@ -193,13 +203,13 @@ fn ce_add(a: ComplexExp, b: ComplexExp) -> ComplexExp {
     if (diff > 25) {
       return a;
     }
-    let s = fe_ldexp(1.0, -diff);
+    let s = fe_ldexp_fast(1.0, -diff);
     return ce_normalize(a.re + b.re * s, a.im + b.im * s, a.exp);
   }
   if (-diff > 25) {
     return b;
   }
-  let s = fe_ldexp(1.0, diff);
+  let s = fe_ldexp_fast(1.0, diff);
   return ce_normalize(b.re + a.re * s, b.im + a.im * s, b.exp);
 }
 

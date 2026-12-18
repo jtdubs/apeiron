@@ -6,6 +6,7 @@
 // #import "../math/complex_exp.wgsl"
 // #import "./standard_iteration.wgsl"
 // #import "./perturbation_exp.wgsl"
+// #import "./perturbation_f32.wgsl"
 
 @id(0) override exponent_branch_mode: f32 = 0.0;
 @id(1) override math_compute_mode: u32 = 0u;
@@ -166,7 +167,16 @@ fn main_compute(@builtin(global_invocation_id) global_id: vec3<u32>) {
   let delta_c = vec2<f32>(camera.cr, camera.ci) + uv_mapped * cos_theta;
   
   var output_color: vec4<f32>;
-  if (math_compute_mode == 2u) {
+  if (math_compute_mode == 3u) {
+      let scale_f32 = fe_to_f32(fe_normalize(camera.scale_mantissa, camera.scale_exp));
+      let pan_x_f32 = fe_to_f32(fe_normalize(camera.pan_x_m, camera.pan_x_exp));
+      let pan_y_f32 = fe_to_f32(fe_normalize(camera.pan_y_m, camera.pan_y_exp));
+      let pixel_delta_f32 = vec2<f32>(
+          pan_x_f32 + (uv_x + camera.jitter_x) * camera.aspect * scale_f32,
+          pan_y_f32 + (uv_y + camera.jitter_y) * scale_f32,
+      );
+      output_color = calculate_perturbation_f32(pixel_delta_f32, camera.compute_max_iter, pixel_id);
+  } else if (math_compute_mode == 2u) {
       let scale_fe = fe_normalize(camera.scale_mantissa, camera.scale_exp);
       let pan_x = fe_normalize(camera.pan_x_m, camera.pan_x_exp);
       let pan_y = fe_normalize(camera.pan_y_m, camera.pan_y_exp);

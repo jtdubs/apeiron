@@ -93,11 +93,24 @@ async function assertGpuMatchesOracle(
     width: number;
     height: number;
     maxIter: number;
+    mathMode?: number;
     requireMixedEscape?: boolean;
   },
 ) {
   const { device, mathShader, resolveShader } = await getShared();
-  const { zr, zi, cr, ci, zoomExp10, isJulia, width, height, maxIter, requireMixedEscape } = opts;
+  const {
+    zr,
+    zi,
+    cr,
+    ci,
+    zoomExp10,
+    isJulia,
+    width,
+    height,
+    maxIter,
+    mathMode = 2,
+    requireMixedEscape,
+  } = opts;
 
   const zoomFe = floatExpFromPowerOf10(zoomExp10);
   const aspect = width / height;
@@ -162,7 +175,7 @@ async function assertGpuMatchesOracle(
       paletteMaxIter: maxIter,
       sliceAngle: isJulia ? Math.PI / 2 : 0,
       exponent: 2.0,
-      effectiveMathMode: 2,
+      effectiveMathMode: mathMode,
       skipIter: 0,
       debugViewMode: 0,
     },
@@ -201,7 +214,7 @@ async function assertGpuMatchesOracle(
   };
 
   device.pushErrorScope('validation');
-  await pm.ensurePipeline(1, 2, 0);
+  await pm.ensurePipeline(1, mathMode, 0);
 
   // Pass A: BLA OFF
   pm.setDeepZoomOrbits(primaryOrbit, primaryLen, criticalOrbit, criticalLen);
@@ -557,6 +570,51 @@ Deno.test({
       width: 8,
       height: 8,
       maxIter: 500,
+    });
+  },
+});
+
+Deno.test({
+  name: 'Layer 3 Tier 2 Native f32 Perturbation + BLA: Misiurewicz 1e-25, Mandelbrot Rebase & Julia Rebase',
+  sanitizeOps: false,
+  sanitizeResources: false,
+  async fn() {
+    await assertGpuMatchesOracle('Tier2 f32 Misiurewicz 1e-25', {
+      zr: '0',
+      zi: '0',
+      cr: '-2.0',
+      ci: '0.0',
+      zoomExp10: -25,
+      isJulia: false,
+      width: 7,
+      height: 7,
+      maxIter: 100,
+      mathMode: 3,
+      requireMixedEscape: true,
+    });
+    await assertGpuMatchesOracle('Tier2 f32 Mandelbrot Rebase', {
+      zr: '0',
+      zi: '0',
+      cr: '-1.72',
+      ci: '0.05',
+      zoomExp10: -1,
+      isJulia: false,
+      width: 12,
+      height: 12,
+      maxIter: 250,
+      mathMode: 3,
+    });
+    await assertGpuMatchesOracle('Tier2 f32 Julia Rebase', {
+      zr: '0.005',
+      zi: '0.005',
+      cr: '-0.74543',
+      ci: '0.11301',
+      zoomExp10: -1,
+      isJulia: true,
+      width: 12,
+      height: 12,
+      maxIter: 300,
+      mathMode: 3,
     });
   },
 });
