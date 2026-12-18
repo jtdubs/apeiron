@@ -6,4 +6,4 @@ Once 100% of a plan's batches are checked off (`- [x]`) and landed on `main`, th
 
 | Plan | Target Phase / Scope | Status |
 | :--- | :--- | :--- |
-| [open-source-readiness-plan.md](open-source-readiness-plan.md) | Open-Source Readiness (Wave 1: Hygiene/CI; Wave 2: Book/Launch) | Batches 1–5 landed; ready for Batch 6 (history purge, metadata, v0.1.0) |
+| *(none)* | — | All active plans landed |
