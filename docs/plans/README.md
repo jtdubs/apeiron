@@ -7,3 +7,4 @@ Once 100% of a plan's batches are checked off (`- [x]`) and landed on `main`, th
 | Plan | Target Phase / Scope | Status |
 | :--- | :--- | :--- |
 | [phase-22-plan.md](phase-22-plan.md) | Phase 22: Exploration Power-Tools & High-Res Export | In progress (4/5 batches) |
+| [phase-23-plan.md](phase-23-plan.md) | Phase 23: Ultra-Deep Engine Performance (`1e-100` → `1e-1000+`) | Planned (0/4 batches) |
