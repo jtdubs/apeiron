@@ -91,7 +91,15 @@ SA and BTA are replaced with a single linear BLA binary tree built in $O(N)$ tim
   - Julia: $d_{n+l} = A \cdot d_n$
 - **Zero Silent Overshoot:** A pixel only takes a BLA skip when $|\Delta z|^2 < R^2$ and $n + l \le N_{\text{ref}}$ and $\text{iter} + l \le \text{maxIter}$.
 
-## 7. Three-Layer Deterministic Verification Architecture
+## 7. Arbitrary-Precision Minibrot Nucleus Finder
+
+To snap dead-center onto a minibrot nucleus at arbitrary zoom depth (`rust-math/src/nucleus.rs`), Apeiron combines ball-arithmetic period detection with a hybrid `Fixed` + `FloatExp64` Newton solver:
+
+- **Ball-Arithmetic Period Detection:** Starting from $z_0 = 0$, $r_0 = 0$, and viewport search radius $R = \text{zoom} \cdot \max(\text{aspect}, 1)$, iterate $r_n = r_{n-1}(2|z_{n-1}| + r_{n-1}) + R$ in `FloatExp` alongside exact $z_n = z_{n-1}^2 + c$ in `Fixed`. Any iteration $n \le \text{maxIter}$ where $|z_n| < r_n$ (before $|z_n| > 4$ or $r_n > 4$) is recorded as a candidate period (capped to keep worst-case search bounded).
+- **Hybrid `Fixed` + `ComplexExp64` Newton Iteration:** Because $|dz_p/dc| \sim 1/\text{zoom}$ can reach $10^{+1000}$ and overflow both `f64` and `Fixed`'s 32-bit integer limb, the orbit $z_p(c)$ is evaluated in arbitrary-precision `Fixed` while the derivative $dz_{n+1}/dc = 2 z_n (dz_n/dc) + 1$ and Newton step $\Delta c = z_p / (dz_p/dc)$ are computed in 64-bit extended-exponent `ComplexExp64` (extracted from `Fixed::to_f64_exp` across up to 3 limbs for full 53-bit quadratic convergence).
+- **Guards & Primitive Period Verification:** Each converged root must remain within $2R$ of the starting viewport center and pass primitive-period verification (rejecting proper divisors $d \mid p$ where $|z_d(c) / (dz_d/dc)|$ already vanishes to fixed-point precision, so multiples such as $P = 4$ on a $P = 2$ nucleus are rejected without falsely rejecting deep period-doubling satellites).
+
+## 8. Three-Layer Deterministic Verification Architecture
 
 Because inline rebasing makes deep zoom a pure GPU function `(RefOrbit, BLATable, CameraParams) -> GBuffer`, correctness is verified deterministically without browser mocks:
 

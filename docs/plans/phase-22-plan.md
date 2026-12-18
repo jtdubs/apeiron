@@ -23,7 +23,7 @@ Operational batch plan for **Phase 22** of [docs/roadmap.md](../roadmap.md):
   - **Verification Tier**: Tier 3: Interactive Browser / Visual
   - **Suggested Worktree Name**: `.worktrees/phase22-box-zoom`
 
-- [ ] **Batch 2: Arbitrary-Precision Minibrot Nucleus Finder (`rust-math`)**
+- [x] **Batch 2: Arbitrary-Precision Minibrot Nucleus Finder (`rust-math`)**
   - **Scope & Primary Files**:
     - Create `rust-math/src/nucleus.rs` — arbitrary-precision Mandelbrot minibrot nucleus finder:
       - `FloatExp64` (`f64` mantissa + `i32` exponent) for tracking the derivative $dz_n/dc$ and computing the complex Newton step $\Delta c = z_p / (dz_p/dc)$ without overflowing `Fixed`'s 32-bit integer limb (since $|dz_p/dc| \sim 1/\text{zoom}$ can reach $10^{+1000}$), delivering 53-bit quadratic convergence per step.

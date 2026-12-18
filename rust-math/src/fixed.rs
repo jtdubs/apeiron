@@ -107,6 +107,48 @@ impl Fixed {
         FloatExp::normalize(signed_mant, exp)
     }
 
+    /// Exact conversion to `(mantissa, exp)` with full 53-bit `f64` mantissa precision:
+    /// `value ≈ mantissa * 2^exp`, normalized so `0.5 <= |mantissa| < 1.0` (or `(0.0, 0)` for zero).
+    ///
+    /// Extracts the top 64 bits across up to 3 limbs so values far below `f64` underflow
+    /// (e.g., `1e-1000`) retain full 53-bit accuracy without truncation.
+    pub fn to_f64_exp(&self) -> (f64, i32) {
+        let k = self.frac_limbs();
+        let mut top = self.limbs.len();
+        while top > 0 && self.limbs[top - 1] == 0 {
+            top -= 1;
+        }
+        if top == 0 {
+            return (0.0, 0);
+        }
+        let idx = top - 1;
+        let w0 = self.limbs[idx];
+        let lz = w0.leading_zeros();
+        let w1 = if idx > 0 { self.limbs[idx - 1] } else { 0 };
+        let w2 = if idx > 1 { self.limbs[idx - 2] } else { 0 };
+
+        let top64: u64 = if lz == 0 {
+            ((w0 as u64) << 32) | (w1 as u64)
+        } else {
+            ((w0 as u64) << (32 + lz)) | ((w1 as u64) << lz) | ((w2 as u64) >> (32 - lz))
+        };
+
+        // `top64` is in [2^63, 2^64). Multiplying by exact 2^-64 yields [0.5, 1.0] (rounding to
+        // 1.0 only when top64 rounds up to 2^64, which we re-normalize to 0.5 * 2^(exp + 1)).
+        const TWO_POW_NEG_64: f64 = 1.0 / 18_446_744_073_709_551_616.0;
+        let mut mant = (top64 as f64) * TWO_POW_NEG_64;
+        let mut exp = (idx as i32 - k as i32 + 1) * 32 - (lz as i32);
+        if mant >= 1.0 {
+            mant *= 0.5;
+            exp += 1;
+        }
+        if self.neg {
+            (-mant, exp)
+        } else {
+            (mant, exp)
+        }
+    }
+
     /// Construct a `Fixed` from a `FloatExp` (`m * 2^exp`).
     pub fn from_float_exp(fe: FloatExp, frac_limbs: usize) -> Self {
         let mut out = Self::zero(frac_limbs);
@@ -556,5 +598,90 @@ impl Fixed {
         let mut scratch = vec![0u32; 2 * self.limbs.len()];
         Self::mul_into(self, rhs, &mut out, &mut scratch);
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn to_f64_exp_zero_and_powers_of_two() {
+        let z = Fixed::zero(4);
+        assert_eq!(z.to_f64_exp(), (0.0, 0));
+
+        assert_eq!(Fixed::from_f64(1.0, 4).to_f64_exp(), (0.5, 1));
+        assert_eq!(Fixed::from_f64(-1.0, 4).to_f64_exp(), (-0.5, 1));
+        assert_eq!(Fixed::from_f64(0.5, 4).to_f64_exp(), (0.5, 0));
+        assert_eq!(Fixed::from_f64(-0.5, 4).to_f64_exp(), (-0.5, 0));
+        assert_eq!(Fixed::from_f64(0.75, 4).to_f64_exp(), (0.75, 0));
+        assert_eq!(Fixed::from_f64(1.5, 4).to_f64_exp(), (0.75, 1));
+        assert_eq!(Fixed::from_f64(-4.0, 4).to_f64_exp(), (-0.5, 3));
+    }
+
+    #[test]
+    fn to_f64_exp_retains_53_bits_across_three_limbs() {
+        let frac_limbs = 12;
+        let mantissas = [
+            0.618_033_988_749_894_9_f64,
+            -std::f64::consts::FRAC_1_SQRT_2,
+            0.999_999_999_999_999_9_f64,
+            -0.500_000_000_000_000_1_f64,
+        ];
+        // Test every bit alignment modulo 32 so values straddle 2 and 3 limbs.
+        for &m in &mantissas {
+            for shift in -128..=0 {
+                let fx = Fixed::from_f64_exp(m, shift, frac_limbs);
+                let (got_m, got_exp) = fx.to_f64_exp();
+                assert!(
+                    got_m.abs() >= 0.5 && got_m.abs() < 1.0,
+                    "mantissa out of [0.5, 1.0): {got_m}"
+                );
+                assert_eq!(got_exp, shift, "exponent mismatch for m={m}, shift={shift}");
+                let ulp_err = (got_m - m).abs();
+                assert!(
+                    ulp_err <= 2.0 * f64::EPSILON,
+                    "precision loss for m={m}, shift={shift}: got {got_m} (err={ulp_err:e})"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn to_f64_exp_deep_underflow_below_f64_min() {
+        // 1e-100 and 2^-1500 are far below f64 subnormal underflow (~5e-324 for 2^-1500).
+        let frac_limbs = 52; // 1664 fractional bits
+        let m = -0.841_470_984_807_896_5_f64;
+        let exp = -1500;
+        let fx = Fixed::from_f64_exp(m, exp, frac_limbs);
+        let (got_m, got_exp) = fx.to_f64_exp();
+        assert_eq!(got_exp, exp);
+        assert!(
+            (got_m - m).abs() <= 2.0 * f64::EPSILON,
+            "got {got_m}, expected {m}"
+        );
+
+        // Also verify decimal 1e-100
+        let dec = Fixed::from_decimal_str("1e-100", 16).unwrap();
+        let (dm, dexp) = dec.to_f64_exp();
+        assert!((0.5..1.0).contains(&dm));
+        // log2(1e-100) = -100 * log2(10) = -332.19280948873626
+        let log2_val = dm.log2() + (dexp as f64);
+        let expected_log2 = -100.0 * std::f64::consts::LOG2_10;
+        assert!(
+            (log2_val - expected_log2).abs() < 1e-12,
+            "log2 mismatch: got {log2_val}, expected {expected_log2}"
+        );
+    }
+
+    #[test]
+    fn to_f64_exp_handles_mantissa_rounding_to_one() {
+        // Top 64 bits all 1s -> rounds to 1.0 in f64 -> must re-normalize to (0.5, exp + 1).
+        let mut fx = Fixed::zero(3);
+        fx.limbs[2] = u32::MAX;
+        fx.limbs[1] = u32::MAX;
+        let (m, exp) = fx.to_f64_exp();
+        assert_eq!(m, 0.5);
+        assert_eq!(exp, 1);
     }
 }

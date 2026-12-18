@@ -3,6 +3,7 @@ use wasm_bindgen::prelude::*;
 pub mod bla;
 pub mod fixed;
 pub mod float_exp;
+pub mod nucleus;
 pub mod oracle;
 pub mod orbit;
 
@@ -12,6 +13,7 @@ pub mod layout;
 use crate::bla::build_bla_table;
 use crate::fixed::{frac_limbs_for_zoom, Fixed};
 use crate::float_exp::FloatExp;
+use crate::nucleus::find_minibrot_nucleus;
 use crate::oracle::evaluate_grid_oracle;
 use crate::orbit::{compute_max_dc_for_offset, select_smart_reference, ReferenceOrbit};
 
@@ -232,4 +234,78 @@ pub fn evaluate_grid_oracle_wasm(
         flat.push(r.smooth_iter);
     }
     Ok(js_sys::Float32Array::from(&flat[..]))
+}
+
+/// Result of a WASM minibrot nucleus search.
+#[wasm_bindgen]
+pub struct NucleusResult {
+    cr: String,
+    ci: String,
+    period: u32,
+    converged: bool,
+}
+
+#[wasm_bindgen]
+impl NucleusResult {
+    #[wasm_bindgen(getter)]
+    pub fn cr(&self) -> String {
+        self.cr.clone()
+    }
+    #[wasm_bindgen(getter)]
+    pub fn ci(&self) -> String {
+        self.ci.clone()
+    }
+    #[wasm_bindgen(getter)]
+    pub fn period(&self) -> u32 {
+        self.period
+    }
+    #[wasm_bindgen(getter)]
+    pub fn converged(&self) -> bool {
+        self.converged
+    }
+}
+
+/// Locate the nearest Mandelbrot minibrot nucleus inside the current viewport using
+/// ball-arithmetic period detection and arbitrary-precision `Fixed` + `ComplexExp64` Newton's method.
+#[wasm_bindgen]
+pub fn find_minibrot_nucleus_wasm(
+    cr_str: &str,
+    ci_str: &str,
+    zoom_m: f32,
+    zoom_exp: i32,
+    aspect: f32,
+    max_iter: u32,
+) -> Result<NucleusResult, JsValue> {
+    let zoom = FloatExp::new(zoom_m, zoom_exp);
+    // Add one extra guard limb beyond standard orbit precision so deep Newton residuals vanish cleanly.
+    let frac_limbs = frac_limbs_for_zoom(zoom) + 1;
+
+    let cr = Fixed::from_decimal_str(cr_str, frac_limbs).map_err(|e| JsValue::from_str(&e))?;
+    let ci = Fixed::from_decimal_str(ci_str, frac_limbs).map_err(|e| JsValue::from_str(&e))?;
+
+    let safe_aspect = if aspect.is_finite() && aspect > 0.0 {
+        aspect.max(1.0)
+    } else {
+        1.0
+    };
+    let search_radius = zoom.mul(FloatExp::from_f32(safe_aspect));
+
+    let res = find_minibrot_nucleus(&cr, &ci, search_radius, max_iter);
+    if !res.converged {
+        return Ok(NucleusResult {
+            cr: cr_str.to_string(),
+            ci: ci_str.to_string(),
+            period: 0,
+            converged: false,
+        });
+    }
+
+    let neg_bits = zoom.exp.min(0).unsigned_abs() as f64;
+    let dec_places = (((neg_bits * std::f64::consts::LOG10_2).ceil() as usize) + 16).max(20);
+    Ok(NucleusResult {
+        cr: res.cr.to_decimal_str(dec_places),
+        ci: res.ci.to_decimal_str(dec_places),
+        period: res.period,
+        converged: true,
+    })
 }
