@@ -79,8 +79,8 @@ fn calculate_perturbation_exp(
     dc = pixel_delta;
   }
 
-  if (camera.load_checkpoint > 0.5) {
-    let cp = checkpoint[pixel_idx];
+  let cp = checkpoint[pixel_idx];
+  if (camera.load_checkpoint > 0.5 && cp.iter != 0.0) {
     if (cp.iter < 0.0) {
       return vec4<f32>(cp.zx_hi, cp.zy_hi, cp.der_x, cp.der_y);
     }

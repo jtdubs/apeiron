@@ -45,6 +45,12 @@ export class AccumulationPass {
         }
       }
     }
+    // Precompile deep-zoom perturbation modes (2 = ComplexExp, 3 = Native F32) for quadratic (exp = 1).
+    for (const pert of [2.0, 3.0]) {
+      for (const col of [0.0, 1.0]) {
+        this.getPipeline(1.0, pert, col);
+      }
+    }
   }
 
   public getPipeline(
@@ -464,6 +470,7 @@ export class PassManager {
   private completionFlagBuffer: GPUBuffer | null = null;
   private completionStagingBuffer: GPUBuffer | null = null;
   private _isIterationTargetMet = false;
+  private completionEpoch = 0;
   private _isCompletionQueryPending = false;
   private completionReadbackPromise: Promise<void> | null = null;
   private isDestroyed = false;
@@ -728,6 +735,8 @@ export class PassManager {
     });
     this._isCompletionQueryPending = false;
     this.completionReadbackPromise = null;
+    this._isIterationTargetMet = false;
+    this.completionEpoch++;
 
     this.pingPongTargetIsB = false;
     this.histogramCdfDirty = true;
@@ -747,6 +756,8 @@ export class PassManager {
     this.isDestroyed = true;
     this._isCompletionQueryPending = false;
     this.completionReadbackPromise = null;
+    this._isIterationTargetMet = false;
+    this.completionEpoch++;
 
     this.gBufferTextureA?.destroy();
     this.gBufferTextureA = null;
@@ -1049,9 +1060,13 @@ export class PassManager {
     this._hasEverAccumulated = true;
     this._didLastFrameDispatch = true;
 
+    if (!desc.command.loadCheckpoint || desc.command.clearCheckpoint) {
+      this._isIterationTargetMet = false;
+      this.completionEpoch++;
+    }
+
     if (desc.command.clearCheckpoint && this.checkpointBuffer) {
       commandEncoder.clearBuffer(this.checkpointBuffer);
-      this._isIterationTargetMet = false;
     }
 
     // Deno WebGPU stub or some browsers might report the feature but lack the function
@@ -1168,6 +1183,7 @@ export class PassManager {
     if (!this._isCompletionQueryPending && this.completionStagingBuffer) {
       this._isCompletionQueryPending = true;
       const staging = this.completionStagingBuffer;
+      const readbackEpoch = this.completionEpoch;
       const readback = this.device.queue
         .onSubmittedWorkDone()
         .then(async () => {
@@ -1183,7 +1199,9 @@ export class PassManager {
                 return;
               }
               const arr = new Uint32Array(staging.getMappedRange());
-              this._isIterationTargetMet = arr[0] === 1;
+              if (readbackEpoch === this.completionEpoch) {
+                this._isIterationTargetMet = arr[0] === 1;
+              }
               staging.unmap();
             });
             this.latestMapPromise = mapPromise;

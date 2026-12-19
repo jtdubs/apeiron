@@ -29,12 +29,25 @@ export function contextsEqual(a: MathContext, b: MathContext): boolean {
   );
 }
 
+interface SchedulerSnapshot {
+  accumulationCount: number;
+  isDeepening: boolean;
+  isFirstSlice: boolean;
+  cycleJitterX: number;
+  cycleJitterY: number;
+  lastContext: MathContext | null;
+  lastCanvasSizeVersion: number;
+  lastThemeVersion: number;
+  lastRenderScale: number;
+}
+
 export class ProgressiveRenderScheduler {
   private accumulationCount = 0;
   private isDeepening = true;
   private isFirstSlice = true;
   private cycleJitterX = 0;
   private cycleJitterY = 0;
+  private pendingRollback: SchedulerSnapshot | null = null;
 
   private channels: {
     mode: TelemetryChannel;
@@ -218,7 +231,38 @@ export class ProgressiveRenderScheduler {
     canvasHeight: number,
     stepLimit: number,
     isTargetMet: boolean,
+    didLastFrameDispatch: boolean = true,
   ): ExecutionCommand | null {
+    // If the previous compute command was skipped by PassManager (e.g. cold async pipeline
+    // still compiling), roll back the uncommitted transition so the next frame replays the
+    // exact fresh slice (loadCheckpoint=false, advancePingPong=true) rather than resuming
+    // from a stale checkpointBuffer belonging to the previous math mode or bookmark.
+    if (!didLastFrameDispatch && this.pendingRollback) {
+      this.accumulationCount = this.pendingRollback.accumulationCount;
+      this.isDeepening = this.pendingRollback.isDeepening;
+      this.isFirstSlice = this.pendingRollback.isFirstSlice;
+      this.cycleJitterX = this.pendingRollback.cycleJitterX;
+      this.cycleJitterY = this.pendingRollback.cycleJitterY;
+      this.lastContext = this.pendingRollback.lastContext;
+      this.lastCanvasSizeVersion = this.pendingRollback.lastCanvasSizeVersion;
+      this.lastThemeVersion = this.pendingRollback.lastThemeVersion;
+      this.lastRenderScale = this.pendingRollback.lastRenderScale;
+    } else if (didLastFrameDispatch) {
+      this.pendingRollback = null;
+    }
+
+    const preState: SchedulerSnapshot = {
+      accumulationCount: this.accumulationCount,
+      isDeepening: this.isDeepening,
+      isFirstSlice: this.isFirstSlice,
+      cycleJitterX: this.cycleJitterX,
+      cycleJitterY: this.cycleJitterY,
+      lastContext: this.lastContext,
+      lastCanvasSizeVersion: this.lastCanvasSizeVersion,
+      lastThemeVersion: this.lastThemeVersion,
+      lastRenderScale: this.lastRenderScale,
+    };
+
     let invalidated = false;
 
     if (!this.lastContext) {
@@ -336,6 +380,7 @@ export class ProgressiveRenderScheduler {
     this.channels.jitterY.set(command.jitterY);
 
     this.isFirstSlice = false;
+    this.pendingRollback = preState;
 
     return command;
   }

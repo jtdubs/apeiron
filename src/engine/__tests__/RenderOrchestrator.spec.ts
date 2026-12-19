@@ -98,14 +98,61 @@ describe('RenderOrchestrator f32 Precision Transition', () => {
 
     // Frame 2: previous frame did NOT dispatch (didLastFrameDispatch = false).
     // Even though stepLimit (1000) >= computeMaxIter (150), we must NOT jump to ACCUMULATING
-    // (blendWeight = 0.5) against an uninitialized zeroed G-Buffer.
+    // (blendWeight = 0.5) against an uninitialized zeroed G-Buffer, AND must keep loadCheckpoint = false.
     const desc2 = orchestrator.tick(state, theme, makeTiming(0, -1), false, 800, 600, 1, false);
     expect(desc2?.command.blendWeight).toBe(0.0);
+    expect(desc2?.command.loadCheckpoint).toBe(false);
+    expect(desc2?.command.advancePingPong).toBe(true);
 
     // Frame 3: Frame 2 actually dispatched (didLastFrameDispatch = true), so now we can
     // transition to ACCUMULATING with blendWeight = 0.5.
     const desc3 = orchestrator.tick(state, theme, makeTiming(1, 12.0), false, 800, 600, 1, true);
     expect(desc3?.command.blendWeight).toBe(0.5);
+  });
+
+  it('replays fresh non-checkpointed slice on cold perturbation pipeline after bookmark jump even with stale isTargetMet', () => {
+    const orchestrator = new RenderOrchestrator();
+
+    // 1. Elephant Valley (f32, zoom 2e-3) finishes and sets isTargetMet = true
+    state.zoom = 2e-3;
+    state.paletteMaxIter = 960;
+    state.hasDeepOrbit = false;
+    state.orbitVersion = 0;
+    const elephant = orchestrator.tick(state, theme, makeTiming(1, 5.0), true, 800, 600, 1, true);
+    expect(elephant?.command.loadCheckpoint).toBe(false);
+
+    // 2. Jump to Seahorse Valley (5e-14): before orbit arrives, DS runs and completes
+    state.zoom = 5e-14;
+    state.paletteMaxIter = 4140;
+    state.hasDeepOrbit = false;
+    const dsFrame = orchestrator.tick(state, theme, makeTiming(2, 5.0), true, 800, 600, 1, true);
+    expect(dsFrame?.context.effectiveMathMode).toBe(1);
+    expect(dsFrame?.command.loadCheckpoint).toBe(false);
+
+    // 3. Orbit arrives -> switches to Perturb F32 (mode 3), pipeline is cold so PassManager skips dispatch
+    state.hasDeepOrbit = true;
+    state.orbitVersion = 1;
+    const coldFrame = orchestrator.tick(state, theme, makeTiming(2, 5.0), true, 800, 600, 1, true);
+    expect(coldFrame?.context.effectiveMathMode).toBe(3);
+    expect(coldFrame?.command.loadCheckpoint).toBe(false);
+    expect(coldFrame?.command.blendWeight).toBe(0.0);
+
+    // 4. Next RAF tick: PassManager reports didLastFrameDispatch = false (cold pipeline skipped)
+    // while stale isTargetMet = true from DS is still latched. Must NOT load DS checkpoint or blend!
+    const retryFrame = orchestrator.tick(
+      state,
+      theme,
+      makeTiming(2, 5.0),
+      true,
+      800,
+      600,
+      1,
+      false,
+    );
+    expect(retryFrame?.context.effectiveMathMode).toBe(3);
+    expect(retryFrame?.command.loadCheckpoint).toBe(false);
+    expect(retryFrame?.command.advancePingPong).toBe(true);
+    expect(retryFrame?.command.blendWeight).toBe(0.0);
   });
 
   it('ignores stale timestamp samples and restores calibrated budget on new accumulation samples', () => {

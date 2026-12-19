@@ -132,11 +132,12 @@ export class RenderOrchestrator {
 
     // When stepLimit >= computeMaxIter, every pixel finishes in a single pass—no need to stall
     // 1-2 frames waiting for async completionStagingBuffer.mapAsync() during accumulation!
-    // Gate on didLastFrameDispatch so we never transition to ACCUMULATING if the previous frame
-    // skipped compute dispatch (e.g. while an async pipeline was still compiling on initial load).
+    // Gate both isTargetMet and the single-pass shortcut on didLastFrameDispatch so we never
+    // transition to ACCUMULATING if the previous frame skipped compute dispatch (e.g. while an
+    // async pipeline was still compiling on initial load or a cold bookmark jump).
     const effectiveTargetMet =
-      isTargetMet ||
-      (!isInteracting && didLastFrameDispatch && stepLimit >= context.computeMaxIter);
+      didLastFrameDispatch &&
+      (isTargetMet || (!isInteracting && stepLimit >= context.computeMaxIter));
 
     // Feed FSM (never stall on worker busy — inline Zhuoran rebasing renders smoothly with panOffset)
     const command = this.scheduler.update(
@@ -150,6 +151,7 @@ export class RenderOrchestrator {
       canvasHeight,
       stepLimit,
       effectiveTargetMet,
+      didLastFrameDispatch,
     );
 
     if (!command) {

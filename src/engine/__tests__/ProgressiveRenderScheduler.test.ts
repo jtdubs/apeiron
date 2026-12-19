@@ -202,4 +202,73 @@ describe('ProgressiveRenderScheduler', () => {
     expect(scheduler.getAccumulationCount()).toBe(0);
     expect(scheduler.getIsDeepening()).toBe(true);
   });
+
+  it('replays a fresh non-checkpointed slice if the previous compute dispatch was skipped (cold pipeline)', () => {
+    const ctxDs = createMockContext({ effectiveMathMode: 1, computeMaxIter: 4140 });
+    const ctxPerturbF32 = createMockContext({
+      effectiveMathMode: 3,
+      computeMaxIter: 4140,
+      orbitVersion: 1,
+    });
+
+    // Frame 1: DS renders and dispatches cleanly
+    const dsCmd = scheduler.update(ctxDs, false, false, 0, 1, 1.0, 1920, 1080, 1000, false, true);
+    expect(dsCmd?.loadCheckpoint).toBe(false);
+
+    // Frame 2: Orbit arrives -> switches to Perturb F32 (cold pipeline).
+    // Scheduler emits a fresh slice (loadCheckpoint = false), but PassManager skips dispatch!
+    const coldCmd1 = scheduler.update(
+      ctxPerturbF32,
+      false,
+      false,
+      0,
+      1,
+      1.0,
+      1920,
+      1080,
+      1000,
+      false,
+      true,
+    );
+    expect(coldCmd1?.loadCheckpoint).toBe(false);
+    expect(coldCmd1?.advancePingPong).toBe(true);
+    expect(coldCmd1?.blendWeight).toBe(0.0);
+
+    // Frame 3: PassManager reports didLastFrameDispatch = false because pipeline was still compiling.
+    // Scheduler MUST replay loadCheckpoint = false so Perturb F32 never loads DS's stale checkpointBuffer!
+    const retryCmd = scheduler.update(
+      ctxPerturbF32,
+      false,
+      false,
+      0,
+      1,
+      1.0,
+      1920,
+      1080,
+      1000,
+      false,
+      false,
+    );
+    expect(retryCmd?.loadCheckpoint).toBe(false);
+    expect(retryCmd?.advancePingPong).toBe(true);
+    expect(retryCmd?.blendWeight).toBe(0.0);
+
+    // Frame 4: Pipeline finished compiling and Frame 3 dispatched (didLastFrameDispatch = true).
+    // Now slice 1 legitimately resumes from Perturb F32's own checkpoint.
+    const resumeCmd = scheduler.update(
+      ctxPerturbF32,
+      false,
+      false,
+      0,
+      1,
+      1.0,
+      1920,
+      1080,
+      1000,
+      false,
+      true,
+    );
+    expect(resumeCmd?.loadCheckpoint).toBe(true);
+    expect(resumeCmd?.advancePingPong).toBe(false);
+  });
 });
