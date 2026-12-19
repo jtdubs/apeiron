@@ -6,7 +6,7 @@ import { renderStore } from '../../stores/renderStore';
 import { engineBridge } from '../../../engine/engineBridge';
 import { DEEP_ZOOM_PRESETS, applyDeepZoomPreset } from '../../presets/deepZoomPresets';
 import { deserializeState } from '../../../util/urlSync';
-import { floatExpFromNumber, floatExpFromPowerOf10 } from '../../../util/floatExp';
+import { floatExpFromNumber, floatExpFromPowerOf10, floatExpLog10 } from '../../../util/floatExp';
 
 describe('ApeironHUD Deep-Zoom Controls & Bookmarks', () => {
   let writeTextMock: ReturnType<typeof vi.fn>;
@@ -84,10 +84,10 @@ describe('ApeironHUD Deep-Zoom Controls & Bookmarks', () => {
     expect(queryByTestId('hud-worker-busy')).toBeNull();
   });
 
-  it('guards 6-digit f64 scrubbers, shows full-precision readout, and displays lock notes below 1e-12', () => {
+  it('locks fixed focus coordinate and text entry below 1e-12 while keeping active focus and zoom scrubbable', () => {
     const { container, getByTestId, queryByTestId } = render(<ApeironHUD />);
 
-    // At shallow zoom: no lock notes, no full-precision toggle
+    // At shallow zoom: no lock notes, no full-precision toggle, double-click text edit enabled
     expect(queryByTestId('hud-full-precision-toggle')).toBeNull();
     expect(queryByTestId('hud-equation-lock-note')).toBeNull();
     expect(queryByTestId('hud-lens-lock-note')).toBeNull();
@@ -103,12 +103,21 @@ describe('ApeironHUD Deep-Zoom Controls & Bookmarks', () => {
     expect(getByTestId('hud-lens-lock-note').textContent).toContain('1e-12');
     expect(getByTestId('hud-lens-slider').getAttribute('aria-disabled')).toBe('true');
 
-    // HUDCoordinates no longer renders interactive ScrubbableNumber elements
+    // Deep Julia locks fixed Focus C, while keeping Focus Z and Zoom scrubbable without text edit
+    expect(getByTestId('hud-focus-c-locked')).not.toBeNull();
+    expect(queryByTestId('hud-focus-z-locked')).toBeNull();
     const coordsEl = container.querySelector('.hud-coordinates')!;
     expect(
       coordsEl.querySelectorAll('[title="Drag to adjust, scroll to adjust, double-click to edit"]')
         .length,
     ).toBe(0);
+    // Focus Z (Re + Im) and Zoom = 3 scrub-only controls
+    const deepScrubbers = coordsEl.querySelectorAll('[title="Drag to adjust, scroll to adjust"]');
+    expect(deepScrubbers.length).toBe(3);
+
+    // Double-clicking a deep-zoom scrubber does not open an f64 text input
+    fireEvent.doubleClick(deepScrubbers[0]);
+    expect(coordsEl.querySelector('input')).toBeNull();
 
     // Expand full-precision coordinates panel and verify exact 125-digit anchorZr & anchorZi
     fireEvent.click(getByTestId('hud-full-precision-toggle'));
@@ -124,6 +133,103 @@ describe('ApeironHUD Deep-Zoom Controls & Bookmarks', () => {
     const copiedCoords = writeTextMock.mock.calls[0][0] as string;
     expect(copiedCoords).toContain(julia100.anchorZr);
     expect(copiedCoords).toContain(julia100.anchorZi);
+  });
+
+  it('scales focus scrubbing proportionally to viewport zoom across shallow and deep zooms', () => {
+    const { getByTestId, queryByTestId } = render(<ApeironHUD />);
+
+    // 1) Shallow Mandelbrot (zoom = 1.5): 1 wheel tick up = +0.025 NDC => +0.0375 in C
+    const focusCRow = getByTestId('hud-focus-c');
+    const cReScrubber = focusCRow.querySelectorAll('[title*="Drag to adjust"]')[0];
+    fireEvent.wheel(cReScrubber, { deltaY: -100 });
+    expect(viewportStore.getState().deltaCr).toBeCloseTo(1.5 * 0.025, 10);
+
+    // 2) Intermediate Mandelbrot (zoom = 1e-6): same wheel tick = +0.025 NDC => +2.5e-8 in C
+    act(() => {
+      viewportStore
+        .getState()
+        .setAnchorsAndDeltas('0.0', '0.0', '-0.75', '0.1', 0, 0, 0, 0, 1e-6, 0, 2.0);
+    });
+    fireEvent.wheel(cReScrubber, { deltaY: -100 });
+    expect(viewportStore.getState().deltaCr).toBeCloseTo(1e-6 * 0.025, 14);
+
+    // 3) Shallow orthogonal coordinate (Focus Z in Mandelbrot at zoom = 1e-3) also scales with zoom
+    act(() => {
+      viewportStore
+        .getState()
+        .setAnchorsAndDeltas('0.0', '0.0', '-0.75', '0.1', 0, 0, 0, 0, 1e-3, 0, 2.0);
+    });
+    const focusZRow = getByTestId('hud-focus-z');
+    const zReScrubber = focusZRow.querySelectorAll('[title*="Drag to adjust"]')[0];
+    fireEvent.wheel(zReScrubber, { deltaY: -100 });
+    expect(viewportStore.getState().deltaZr).toBeCloseTo(1e-3 * 0.025, 12);
+    expect(viewportStore.getState().deltaCr).toBe(0);
+
+    // 4) Deep Mandelbrot (zoom = 1e-100): Focus Z is locked, Focus C scrubs in FloatExp
+    const longCr = '-0.7436438870371587047521915061147740000000000000000012345';
+    const longCi = '0.1318259042053119704931320563851390000000000000000067890';
+    act(() => {
+      viewportStore
+        .getState()
+        .setAnchorsAndDeltas(
+          '0.0',
+          '0.0',
+          longCr,
+          longCi,
+          0,
+          0,
+          0,
+          0,
+          floatExpFromPowerOf10(-100),
+          0,
+          2.0,
+        );
+    });
+
+    expect(getByTestId('hud-focus-z-locked')).not.toBeNull();
+    expect(queryByTestId('hud-focus-c-locked')).toBeNull();
+
+    const deepCRe = getByTestId('hud-focus-c').querySelectorAll(
+      '[title="Drag to adjust, scroll to adjust"]',
+    )[0];
+    fireEvent.wheel(deepCRe, { deltaY: -100 });
+
+    const s = viewportStore.getState();
+    // Arbitrary-precision anchor strings must remain untouched
+    expect(s.anchorCr).toBe(longCr);
+    expect(s.anchorCi).toBe(longCi);
+    // panOffsetX should be 1e-100 * 0.025 = 2.5e-102
+    expect(floatExpLog10(s.panOffsetX)).toBeCloseTo(Math.log10(2.5) - 102, 5);
+  });
+
+  it('scrubs zoom multiplicatively via FloatExp even below f64 underflow (1e-400)', () => {
+    const abyssal = DEEP_ZOOM_PRESETS.find((p) => p.id === 'misiurewicz-antenna-400')!;
+    applyDeepZoomPreset(abyssal);
+
+    const { getByTestId } = render(<ApeironHUD />);
+    const zoomScrubber = getByTestId('hud-zoom').querySelector(
+      '[title="Drag to adjust, scroll to adjust"]',
+    )!;
+    expect(zoomScrubber).not.toBeNull();
+
+    const initialLog10 = floatExpLog10(viewportStore.getState().zoomExp);
+
+    // Wheel up 1 tick => +0.1 in log10(zoom)
+    fireEvent.wheel(zoomScrubber, { deltaY: -100 });
+    expect(floatExpLog10(viewportStore.getState().zoomExp)).toBeCloseTo(initialLog10 + 0.1, 5);
+    expect(viewportStore.getState().anchorCr).toBe(abyssal.anchorCr);
+
+    // Pointer drag -50px => -0.5 in log10(zoom) from current
+    const beforeDragLog10 = floatExpLog10(viewportStore.getState().zoomExp);
+    (zoomScrubber as HTMLElement).setPointerCapture = vi.fn();
+    (zoomScrubber as HTMLElement).releasePointerCapture = vi.fn();
+    fireEvent.pointerDown(zoomScrubber, { clientX: 200, pointerId: 1 });
+    expect(viewportStore.getState().interactionState).toBe('INTERACT_SAFE');
+    fireEvent.pointerMove(window, { clientX: 150, pointerId: 1 });
+    fireEvent.pointerUp(window, { clientX: 150, pointerId: 1 });
+    expect(viewportStore.getState().interactionState).toBe('STATIC');
+    expect(floatExpLog10(viewportStore.getState().zoomExp)).toBeCloseTo(beforeDragLog10 - 0.5, 5);
+    expect(viewportStore.getState().anchorCr).toBe(abyssal.anchorCr);
   });
 
   it('synchronously serializes and copies share URL while updating history.replaceState', () => {

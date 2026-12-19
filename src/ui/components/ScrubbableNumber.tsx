@@ -2,12 +2,21 @@ import { useState, useRef, useEffect } from 'react';
 
 interface ScrubbableNumberProps {
   value: number;
-  onChange: (val: number) => void;
+  onChange?: (val: number) => void;
+  /**
+   * Incremental scrub callback invoked with the step-scaled delta on each pointer
+   * move (`dx * step`) or wheel tick (`dir * step * 10`). When provided, scrubbing
+   * bypasses `f64` absolute-value round-trips and quantization.
+   */
+  onDelta?: (delta: number) => void;
   step?: number;
   min?: number;
   max?: number;
   format?: (val: number) => string;
   isLogScale?: boolean;
+  /** Whether double-clicking opens an inline numeric text input (default: true). */
+  allowTextEdit?: boolean;
+  title?: string;
   onInteractionStart?: () => void;
   onInteractionEnd?: () => void;
 }
@@ -15,14 +24,18 @@ interface ScrubbableNumberProps {
 export const ScrubbableNumber: React.FC<ScrubbableNumberProps> = ({
   value,
   onChange,
+  onDelta,
   step = 0.01,
   min = -Infinity,
   max = Infinity,
   format = (v) => v.toFixed(3),
   isLogScale = false,
+  allowTextEdit = true,
+  title,
   onInteractionStart,
   onInteractionEnd,
 }) => {
+  const canTextEdit = allowTextEdit && Boolean(onChange);
   const [isEditing, setIsEditing] = useState(false);
   const [inputValue, setInputValue] = useState(value.toString());
   const inputRef = useRef<HTMLInputElement>(null);
@@ -38,6 +51,7 @@ export const ScrubbableNumber: React.FC<ScrubbableNumberProps> = ({
     min,
     max,
     onChange,
+    onDelta,
     onInteractionStart,
     onInteractionEnd,
   });
@@ -49,6 +63,7 @@ export const ScrubbableNumber: React.FC<ScrubbableNumberProps> = ({
     min,
     max,
     onChange,
+    onDelta,
     onInteractionStart,
     onInteractionEnd,
   };
@@ -59,6 +74,12 @@ export const ScrubbableNumber: React.FC<ScrubbableNumberProps> = ({
       inputRef.current.select();
     }
   }, [isEditing]);
+
+  useEffect(() => {
+    if (!canTextEdit && isEditing) {
+      setIsEditing(false);
+    }
+  }, [canTextEdit, isEditing]);
 
   useEffect(() => {
     const el = spanRef.current;
@@ -84,6 +105,12 @@ export const ScrubbableNumber: React.FC<ScrubbableNumberProps> = ({
 
       // Zoom amount roughly 10x the pointer drag step per wheel "tick"
       const dir = e.deltaY < 0 ? 1 : -1;
+      if (state.onDelta) {
+        state.onDelta(dir * state.step * 10);
+        return;
+      }
+      if (!state.onChange) return;
+
       let newValue;
       if (state.isLogScale) {
         newValue = state.value * Math.pow(10, dir * state.step * 10);
@@ -118,29 +145,41 @@ export const ScrubbableNumber: React.FC<ScrubbableNumberProps> = ({
     target.setPointerCapture(e.pointerId);
 
     const startX = e.clientX;
+    let lastX = e.clientX;
     const startValue = value;
 
     const handlePointerMove = (ev: PointerEvent) => {
+      const state = stateRef.current;
+      if (state.onDelta) {
+        const stepDx = ev.clientX - lastX;
+        lastX = ev.clientX;
+        if (stepDx !== 0) {
+          state.onDelta(stepDx * state.step);
+        }
+        return;
+      }
+      if (!state.onChange) return;
+
       const dx = ev.clientX - startX;
       let newValue;
-      if (isLogScale) {
+      if (state.isLogScale) {
         // e.g. step=0.01 means 100 pixels to 10x
-        newValue = startValue * Math.pow(10, dx * step);
+        newValue = startValue * Math.pow(10, dx * state.step);
       } else {
-        newValue = startValue + dx * step;
-        if (step > 0) {
-          let quantized = Math.round(newValue / step) * step;
+        newValue = startValue + dx * state.step;
+        if (state.step > 0) {
+          let quantized = Math.round(newValue / state.step) * state.step;
           const nearestInt = Math.round(quantized);
           // Magnetic stickiness to integers for performance optimizations
-          if (Math.abs(quantized - nearestInt) < step * 3) {
+          if (Math.abs(quantized - nearestInt) < state.step * 3) {
             quantized = nearestInt;
           }
-          const precision = Math.max(0, Math.ceil(-Math.log10(step)));
+          const precision = Math.max(0, Math.ceil(-Math.log10(state.step)));
           newValue = Number(quantized.toFixed(precision));
         }
       }
-      newValue = Math.max(min, Math.min(max, newValue));
-      onChange(newValue);
+      newValue = Math.max(state.min, Math.min(state.max, newValue));
+      state.onChange(newValue);
     };
 
     const handlePointerUp = (ev: PointerEvent) => {
@@ -161,6 +200,7 @@ export const ScrubbableNumber: React.FC<ScrubbableNumberProps> = ({
   };
 
   const handleDoubleClick = () => {
+    if (!canTextEdit) return;
     setInputValue(value.toString());
     setIsEditing(true);
   };
@@ -168,7 +208,7 @@ export const ScrubbableNumber: React.FC<ScrubbableNumberProps> = ({
   const handleBlur = () => {
     setIsEditing(false);
     const parsed = parseFloat(inputValue);
-    if (!isNaN(parsed)) {
+    if (!isNaN(parsed) && onChange) {
       onChange(Math.max(min, Math.min(max, parsed)));
     }
   };
@@ -206,6 +246,10 @@ export const ScrubbableNumber: React.FC<ScrubbableNumberProps> = ({
     );
   }
 
+  const defaultTitle = canTextEdit
+    ? 'Drag to adjust, scroll to adjust, double-click to edit'
+    : 'Drag to adjust, scroll to adjust';
+
   return (
     <span
       ref={spanRef}
@@ -224,7 +268,7 @@ export const ScrubbableNumber: React.FC<ScrubbableNumberProps> = ({
       }}
       onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = 'rgba(255,255,255,0.1)')}
       onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'transparent')}
-      title="Drag to adjust, scroll to adjust, double-click to edit"
+      title={title ?? defaultTitle}
     >
       {format(value)}
     </span>

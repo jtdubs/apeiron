@@ -13,6 +13,11 @@ import { ApeironSettingsPanel, type SettingsPanelTab } from './ApeironSettingsPa
 import { BookmarksNavigator } from './BookmarksNavigator';
 import './ApeironHUD.css';
 
+/** Normalized viewport units moved per pixel of focus scrubbing (400px = 1.0 NDC). */
+const FOCUS_NDC_STEP = 0.0025;
+/** Log10 zoom delta per pixel of zoom scrubbing (100px = 10x zoom change). */
+const ZOOM_LOG10_STEP = 0.01;
+
 const getAbs = (
   state: Pick<
     ViewportState,
@@ -217,6 +222,36 @@ const HUDCoordinates: React.FC<HUDCoordinatesProps> = ({
   );
 
   const deepLocked = isDeepZoomLocked(state.zoomExp);
+  const isPureJulia = Math.abs(state.sliceAngle - Math.PI / 2) < 1e-4;
+
+  const applyFocusDelta = (isC: boolean, axis: 're' | 'im', ndcDelta: number) => {
+    const s = viewportStore.getState();
+    const pureMandelbrot = Math.abs(s.sliceAngle) < 1e-4;
+    const pureJulia = Math.abs(s.sliceAngle - Math.PI / 2) < 1e-4;
+    const isActivePurePlane = (isC && pureMandelbrot) || (!isC && pureJulia);
+    if (isActivePurePlane) {
+      if (axis === 're') s.panAndZoom(ndcDelta, 0, 1.0, 0.0);
+      else s.panAndZoom(0, ndcDelta, 1.0, 0.0);
+      return;
+    }
+
+    // Shallow oblique slice or orthogonal coordinate: scale delta by current zoom
+    // while keeping anchor strings intact.
+    const mathDelta = ndcDelta * s.zoom;
+    s.setAnchorsAndDeltas(
+      s.anchorZr,
+      s.anchorZi,
+      s.anchorCr,
+      s.anchorCi,
+      !isC && axis === 're' ? s.deltaZr + mathDelta : s.deltaZr,
+      !isC && axis === 'im' ? s.deltaZi + mathDelta : s.deltaZi,
+      isC && axis === 're' ? s.deltaCr + mathDelta : s.deltaCr,
+      isC && axis === 'im' ? s.deltaCi + mathDelta : s.deltaCi,
+      s.zoomExp,
+      s.sliceAngle,
+      s.exponent,
+    );
+  };
 
   const renderCoordinate = (
     x: number,
@@ -226,13 +261,20 @@ const HUDCoordinates: React.FC<HUDCoordinatesProps> = ({
     prefix: string,
     isC: boolean,
   ) => {
-    if (deepLocked) {
+    // Below 1e-12, lock only the fixed orthogonal parameter (Focus Z in Mandelbrot,
+    // Focus C in Julia). The active viewport plane remains scrubbable via FloatExp panAndZoom.
+    const isFixedAtDeepZoom = deepLocked && (isC ? isPureJulia : !isPureJulia);
+    if (isFixedAtDeepZoom) {
       const sign = rawY.trim().startsWith('-') ? '-' : '+';
       const absIm = formatTruncatedAnchor(rawY.trim().replace(/^[+-]/, ''));
+      const lockTitle = isC
+        ? 'Focus C is fixed in deep Julia zoom (< 1e-12)'
+        : 'Focus Z is fixed in deep Mandelbrot zoom (< 1e-12)';
       return (
         <span
           style={{ display: 'flex', alignItems: 'center' }}
-          title="Scrubbing disabled below 1e-12 to preserve arbitrary-precision anchor digits"
+          title={lockTitle}
+          data-testid={isC ? 'hud-focus-c-locked' : 'hud-focus-z-locked'}
         >
           <span style={{ color: '#888', marginRight: '8px', width: '60px' }}>{prefix}</span>({' '}
           <span className="hud-coord-locked">{formatTruncatedAnchor(rawX)}</span>
@@ -254,23 +296,33 @@ const HUDCoordinates: React.FC<HUDCoordinatesProps> = ({
       else setAnchors(state, absZr, val, absCr, absCi, state.zoom);
     };
 
+    const imSign = deepLocked ? (rawY.trim().startsWith('-') ? '-' : '+') : y >= 0 ? '+' : '-';
+    const absImFormatted = formatTruncatedAnchor(rawY.trim().replace(/^[+-]/, ''));
+
     return (
-      <span style={{ display: 'flex', alignItems: 'center' }}>
+      <span
+        style={{ display: 'flex', alignItems: 'center' }}
+        data-testid={isC ? 'hud-focus-c' : 'hud-focus-z'}
+      >
         <span style={{ color: '#888', marginRight: '8px', width: '60px' }}>{prefix}</span>({' '}
         <ScrubbableNumber
           value={x}
-          onChange={onChangeRe}
-          step={0.005}
-          format={(v) => v.toFixed(6)}
+          onChange={deepLocked ? undefined : onChangeRe}
+          onDelta={(ndcDelta) => applyFocusDelta(isC, 're', ndcDelta)}
+          step={FOCUS_NDC_STEP}
+          allowTextEdit={!deepLocked}
+          format={deepLocked ? () => formatTruncatedAnchor(rawX) : (v) => v.toFixed(6)}
           onInteractionStart={() => viewportStore.getState().setInteractionState('INTERACT_SAFE')}
           onInteractionEnd={() => viewportStore.getState().setInteractionState('STATIC')}
         />
-        <span style={{ margin: '0 4px' }}>{y >= 0 ? '+' : '-'}</span>
+        <span style={{ margin: '0 4px' }}>{imSign}</span>
         <ScrubbableNumber
           value={y}
-          onChange={onChangeIm}
-          step={0.005}
-          format={(v) => Math.abs(v).toFixed(6)}
+          onChange={deepLocked ? undefined : onChangeIm}
+          onDelta={(ndcDelta) => applyFocusDelta(isC, 'im', ndcDelta)}
+          step={FOCUS_NDC_STEP}
+          allowTextEdit={!deepLocked}
+          format={deepLocked ? () => absImFormatted : (v) => Math.abs(v).toFixed(6)}
           onInteractionStart={() => viewportStore.getState().setInteractionState('INTERACT_SAFE')}
           onInteractionEnd={() => viewportStore.getState().setInteractionState('STATIC')}
         />
@@ -297,29 +349,42 @@ const HUDCoordinates: React.FC<HUDCoordinatesProps> = ({
         'Focus Z:',
         false,
       )}
-      <span style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+      <span style={{ display: 'flex', alignItems: 'center', gap: '8px' }} data-testid="hud-zoom">
         <span style={{ color: '#888', width: '60px' }}>Zoom:</span>
-        {deepLocked ? (
-          <span
-            className="hud-coord-locked"
-            title="Use canvas wheel/pinch to zoom at arbitrary precision"
-          >
-            {floatExpFormat(state.zoomExp, 2)}
-          </span>
-        ) : (
-          <ScrubbableNumber
-            value={state.zoom}
-            onChange={(val) => {
-              const [absZr, absZi, absCr, absCi] = getAbs(state);
-              setAnchors(state, absZr, absZi, absCr, absCi, val);
-            }}
-            step={0.01}
-            isLogScale={true}
-            format={() => floatExpFormat(state.zoomExp, 2)}
-            onInteractionStart={() => viewportStore.getState().setInteractionState('INTERACT_SAFE')}
-            onInteractionEnd={() => viewportStore.getState().setInteractionState('STATIC')}
-          />
-        )}
+        <ScrubbableNumber
+          value={state.zoom}
+          onChange={
+            deepLocked
+              ? undefined
+              : (val) => {
+                  const s = viewportStore.getState();
+                  s.setAnchorsAndDeltas(
+                    s.anchorZr,
+                    s.anchorZi,
+                    s.anchorCr,
+                    s.anchorCi,
+                    s.deltaZr,
+                    s.deltaZi,
+                    s.deltaCr,
+                    s.deltaCi,
+                    val,
+                    s.sliceAngle,
+                    s.exponent,
+                  );
+                }
+          }
+          onDelta={(log10Delta) => {
+            viewportStore.getState().panAndZoom(0, 0, Math.pow(10, log10Delta), 0);
+          }}
+          step={ZOOM_LOG10_STEP}
+          min={1e-300}
+          max={5.0}
+          isLogScale={true}
+          allowTextEdit={!deepLocked}
+          format={() => floatExpFormat(state.zoomExp, 2)}
+          onInteractionStart={() => viewportStore.getState().setInteractionState('INTERACT_SAFE')}
+          onInteractionEnd={() => viewportStore.getState().setInteractionState('STATIC')}
+        />
         {deepLocked && (
           <button
             type="button"
