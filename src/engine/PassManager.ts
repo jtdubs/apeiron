@@ -1261,6 +1261,10 @@ export class PassManager {
         critical_cycle_start: this.criticalCycleStart,
         critical_cycle_period: this.criticalCyclePeriod,
         pad: 0,
+        roll_cos: 1.0,
+        roll_sin: 0.0,
+        roll_angle: 0.0,
+        projection_mode: 0,
       });
       this.device.queue.writeBuffer(
         this.accumPass.uniformsBuffer,

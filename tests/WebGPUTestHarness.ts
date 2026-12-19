@@ -125,10 +125,18 @@ export class WebGPUTestHarness {
       step_limit: 100.0,
       canvas_width: 1.0,
       exponent: options.exponent ?? 2.0,
+      roll_cos: 1.0,
+      roll_sin: 0.0,
+      roll_angle: 0.0,
+      projection_mode: 0,
     };
 
     const cData = options.cameraData ?? cameraFallback;
     cData.exponent = cData.exponent ?? options.exponent ?? 2.0;
+    cData.roll_cos = cData.roll_cos ?? 1.0;
+    cData.roll_sin = cData.roll_sin ?? 0.0;
+    cData.roll_angle = cData.roll_angle ?? 0.0;
+    cData.projection_mode = cData.projection_mode ?? 0;
 
     const packedCamera = packCameraParams(cData);
     this.device.queue.writeBuffer(cameraTestBuffer, 0, packedCamera);

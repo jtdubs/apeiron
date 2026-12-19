@@ -2,6 +2,7 @@ import {
   FLOAT_EXP_ZERO,
   floatExpAdd,
   floatExpCompare,
+  floatExpMul,
   floatExpMulScalar,
   normalizeFloatExp,
   type FloatExp,
@@ -26,6 +27,7 @@ export interface OrbitCacheLookup {
   zoomExp: FloatExp;
   maxIter: number;
   isJulia: boolean;
+  isExpmap?: boolean;
   aspect: number;
 }
 
@@ -64,12 +66,14 @@ export interface OrbitCacheInsert extends CachedOrbitPayload {
   zoomExp: FloatExp;
   maxIter: number;
   isJulia: boolean;
+  isExpmap?: boolean;
   aspect: number;
 }
 
 interface StoredOrbitEntry {
   anchorKey: string;
   isJulia: boolean;
+  isExpmap: boolean;
   fracLimbs: number;
   maxIter: number;
   maxDc: FloatExp;
@@ -150,7 +154,8 @@ function floatExpHypotNonNeg(a: FloatExp, b: FloatExp): FloatExp {
 }
 
 /**
- * Compute the conservative maximum `|dc|` across the viewport relative to an offset reference.
+ * Compute the conservative, rotation-safe maximum `|dc|` across the viewport relative to an
+ * offset reference: `|ref_offset| + hypot(aspect * zoom, zoom)`.
  * Matches `rust-math/src/orbit.rs::compute_max_dc_for_offset` in extended-exponent `FloatExp`
  * arithmetic so ultra-deep zooms (`1e-1000+`) never underflow `f64`.
  */
@@ -164,20 +169,40 @@ export function computeMaxDcForOffset(
   const absZoom = floatExpAbs(zoom);
   const halfW = floatExpMulScalar(absZoom, safeAspect);
   const halfH = absZoom;
-  const maxDx = floatExpAdd(floatExpAbs(refOffsetX), halfW);
-  const maxDy = floatExpAdd(floatExpAbs(refOffsetY), halfH);
-  return floatExpHypotNonNeg(maxDx, maxDy);
+  const cornerRadius = floatExpHypotNonNeg(halfW, halfH);
+  const offsetDist = floatExpHypotNonNeg(floatExpAbs(refOffsetX), floatExpAbs(refOffsetY));
+  return floatExpAdd(offsetDist, cornerRadius);
+}
+
+/**
+ * Compute the maximum `|dc|` across an Exponential Map (log-polar) strip:
+ * `|zoom| * exp(PI * aspect)`.
+ * Matches `rust-math/src/orbit.rs::compute_max_dc_expmap` using `exp2` decomposition so
+ * ultra-deep zooms (`1e-1000+`) and wide aspects never overflow or underflow `f64`.
+ */
+export function computeMaxDcExpmap(zoom: FloatExp, aspect: number): FloatExp {
+  const absZoom = floatExpAbs(zoom);
+  if (absZoom.mantissa === 0) return FLOAT_EXP_ZERO;
+  const safeAspect = Number.isFinite(aspect) ? Math.max(aspect, MIN_ASPECT) : 1.0;
+  const uNat = Math.PI * safeAspect;
+  const log2Val = uNat * Math.LOG2E;
+  const intPart = Math.floor(log2Val);
+  const fracPart = log2Val - intPart;
+  const expU = normalizeFloatExp(Math.pow(2, fracPart), intPart);
+  return floatExpMul(absZoom, expU);
 }
 
 function buildAnchorKey(
   isJulia: boolean,
+  isExpmap: boolean,
   anchorCr: string,
   anchorCi: string,
   anchorZr: string,
   anchorZi: string,
 ): string {
   const mode = isJulia ? 'J' : 'M';
-  return `${mode}|${normalizeDecimalAnchor(anchorCr)}|${normalizeDecimalAnchor(anchorCi)}|${normalizeDecimalAnchor(anchorZr)}|${normalizeDecimalAnchor(anchorZi)}`;
+  const proj = isExpmap ? 'E' : 'P';
+  return `${mode}|${proj}|${normalizeDecimalAnchor(anchorCr)}|${normalizeDecimalAnchor(anchorCi)}|${normalizeDecimalAnchor(anchorZr)}|${normalizeDecimalAnchor(anchorZi)}`;
 }
 
 function clonePayload(payload: CachedOrbitPayload): CachedOrbitPayload {
@@ -249,8 +274,14 @@ function isEntryCompatible(
     return false;
   }
 
-  // 4. Smart refOffset must still lie within the requested viewport.
-  if (
+  const isExpmap = Boolean(req.isExpmap);
+
+  // 4. Smart refOffset must still lie within the requested viewport (or be pole-locked in Exp Map).
+  if (isExpmap) {
+    if (p.refOffsetX.mantissa !== 0 || p.refOffsetY.mantissa !== 0) {
+      return false;
+    }
+  } else if (
     floatExpCompare(floatExpAbs(p.refOffsetX), halfW) > 0 ||
     floatExpCompare(floatExpAbs(p.refOffsetY), halfH) > 0
   ) {
@@ -259,7 +290,9 @@ function isEntryCompatible(
 
   // 5. Mandelbrot conservative BLA radius check.
   if (!req.isJulia) {
-    const reqMaxDc = computeMaxDcForOffset(req.zoomExp, req.aspect, p.refOffsetX, p.refOffsetY);
+    const reqMaxDc = isExpmap
+      ? computeMaxDcExpmap(req.zoomExp, req.aspect)
+      : computeMaxDcForOffset(req.zoomExp, req.aspect, p.refOffsetX, p.refOffsetY);
     if (floatExpCompare(reqMaxDc, entry.maxDc) > 0) {
       return false;
     }
@@ -317,8 +350,10 @@ export class OrbitLruCache {
     }
 
     const reqFracLimbs = fracLimbsForZoom(req.zoomExp);
+    const isExpmap = Boolean(req.isExpmap);
     const anchorKey = buildAnchorKey(
       req.isJulia,
+      isExpmap,
       req.anchorCr,
       req.anchorCi,
       req.anchorZr,
@@ -366,8 +401,10 @@ export class OrbitLruCache {
     }
 
     const fracLimbs = fracLimbsForZoom(entry.zoomExp);
+    const isExpmap = Boolean(entry.isExpmap);
     const anchorKey = buildAnchorKey(
       entry.isJulia,
+      isExpmap,
       entry.anchorCr,
       entry.anchorCi,
       entry.anchorZr,
@@ -396,11 +433,14 @@ export class OrbitLruCache {
 
     const maxDc = entry.isJulia
       ? FLOAT_EXP_ZERO
-      : computeMaxDcForOffset(entry.zoomExp, entry.aspect, entry.refOffsetX, entry.refOffsetY);
+      : isExpmap
+        ? computeMaxDcExpmap(entry.zoomExp, entry.aspect)
+        : computeMaxDcForOffset(entry.zoomExp, entry.aspect, entry.refOffsetX, entry.refOffsetY);
 
     const stored: StoredOrbitEntry = {
       anchorKey,
       isJulia: entry.isJulia,
+      isExpmap,
       fracLimbs,
       maxIter: entry.maxIter,
       maxDc,

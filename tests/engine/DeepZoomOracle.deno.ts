@@ -157,6 +157,7 @@ async function assertGpuMatchesOracle(
     maxIter,
     isJulia,
     aspect,
+    false,
   );
 
   const primaryOrbit = payload.primary_orbit;
@@ -1002,6 +1003,7 @@ Deno.test({
       maxIterDeep,
       true,
       1.0,
+      false,
     );
     const pm = new PassManager(
       device,

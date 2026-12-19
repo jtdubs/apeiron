@@ -393,7 +393,9 @@ fn test_smart_reference_selection_mandelbrot_escaping_center() {
     let naive_bla = build_bla_table(&naive_orbit, naive_max_dc, false, max_iter);
 
     // Smart reference selection: should pick a non-escaping point inside the minibrot
-    let smart = select_smart_reference(&zero, &zero, &ccr, &cci, zoom, aspect, max_iter, false);
+    let smart = select_smart_reference(
+        &zero, &zero, &ccr, &cci, zoom, aspect, max_iter, false, false,
+    );
     assert!(
         !smart.primary.escaped,
         "Expected smart reference to find a non-escaping point inside the minibrot, got escaped at {}",
@@ -517,7 +519,7 @@ fn test_smart_reference_selection_julia_escaping_center() {
         "Expected Julia viewport center to escape"
     );
 
-    let smart = select_smart_reference(&czr, &czi, &ccr, &cci, zoom, aspect, max_iter, true);
+    let smart = select_smart_reference(&czr, &czi, &ccr, &cci, zoom, aspect, max_iter, true, false);
     assert!(
         smart.primary.escaped_iter > naive_primary.escaped_iter,
         "Expected smart Julia reference to last longer than center: smart={}, center={}",

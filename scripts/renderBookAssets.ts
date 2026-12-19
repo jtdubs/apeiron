@@ -352,6 +352,7 @@ async function main() {
         maxIter,
         isJulia,
         aspect,
+        false,
       );
       pm.setDeepZoomOrbits(
         payload.primary_orbit,

@@ -83,7 +83,11 @@
         { "name": "primary_trap_dc_sq_exp", "type": "i32" },
         { "name": "critical_cycle_start", "type": "u32" },
         { "name": "critical_cycle_period", "type": "u32" },
-        { "name": "pad", "type": "u32" }
+        { "name": "pad", "type": "u32" },
+        { "name": "roll_cos", "type": "f32" },
+        { "name": "roll_sin", "type": "f32" },
+        { "name": "roll_angle", "type": "f32" },
+        { "name": "projection_mode", "type": "u32" }
       ]
     },
     "ResolveUniforms": {

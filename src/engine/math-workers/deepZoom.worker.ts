@@ -20,6 +20,7 @@ export interface DeepZoomOrbitRequest {
   zoomExp: FloatExp;
   maxIter: number;
   isJulia: boolean;
+  isExpmap?: boolean;
   aspect: number;
 }
 
@@ -122,6 +123,7 @@ async function handleDeepZoomOrbit(req: DeepZoomOrbitRequest): Promise<void> {
     }
   }
 
+  const isExpmap = Boolean(req.isExpmap);
   const cached = orbitCache.get({
     anchorCr: newCr,
     anchorCi: newCi,
@@ -130,6 +132,7 @@ async function handleDeepZoomOrbit(req: DeepZoomOrbitRequest): Promise<void> {
     zoomExp: req.zoomExp,
     maxIter: req.maxIter,
     isJulia: req.isJulia,
+    isExpmap,
     aspect: req.aspect,
   });
 
@@ -194,6 +197,7 @@ async function handleDeepZoomOrbit(req: DeepZoomOrbitRequest): Promise<void> {
     req.maxIter,
     req.isJulia,
     req.aspect,
+    isExpmap,
   );
 
   const primaryOrbit = payload.primary_orbit;
@@ -239,6 +243,7 @@ async function handleDeepZoomOrbit(req: DeepZoomOrbitRequest): Promise<void> {
     zoomExp: req.zoomExp,
     maxIter: req.maxIter,
     isJulia: req.isJulia,
+    isExpmap,
     aspect: req.aspect,
     refOffsetX,
     refOffsetY,

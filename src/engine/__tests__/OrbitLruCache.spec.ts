@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   OrbitLruCache,
+  computeMaxDcExpmap,
   computeMaxDcForOffset,
   fracLimbsForZoom,
   normalizeDecimalAnchor,
@@ -105,18 +106,33 @@ describe('fracLimbsForZoom & computeMaxDcForOffset', () => {
     expect(fracLimbsForZoom(floatExpFromPowerOf10(-500))).toBe(54);
   });
 
-  it('computes computeMaxDcForOffset accurately at 1e-500 without f64 underflow', () => {
+  it('computes rotation-safe computeMaxDcForOffset accurately at 1e-500 without f64 underflow', () => {
     const zoom = floatExpFromPowerOf10(-500);
     const refOffsetX = floatExpFromPowerOf10(-500, 0.5);
     const refOffsetY = floatExpFromPowerOf10(-500, -0.25);
     const aspect = 1.5;
 
-    // Expected: sqrt((0.5 + 1.5)^2 + (0.25 + 1.0)^2) * 1e-500 = sqrt(4 + 1.5625) * 1e-500
-    const expectedCoeff = Math.hypot(2.0, 1.25);
+    // Rotation-safe bound: |ref_offset| + hypot(aspect * zoom, zoom)
+    const expectedCoeff = Math.hypot(0.5, 0.25) + Math.hypot(1.5, 1.0);
     const maxDc = computeMaxDcForOffset(zoom, aspect, refOffsetX, refOffsetY);
 
     expect(maxDc.mantissa).toBeGreaterThan(0);
     expect(floatExpLog10(maxDc)).toBeCloseTo(-500 + Math.log10(expectedCoeff), 10);
+  });
+
+  it('computes computeMaxDcExpmap accurately at 1e-15 and 1e-500 without f64 underflow', () => {
+    const aspect = 16 / 9;
+    const expFactorLog10 = (Math.PI * aspect) / Math.LN10;
+
+    const dc15 = computeMaxDcExpmap(floatExpFromPowerOf10(-15), aspect);
+    expect(dc15.mantissa).toBeGreaterThan(0);
+    expect(floatExpLog10(dc15)).toBeCloseTo(-15 + expFactorLog10, 10);
+
+    const dc500 = computeMaxDcExpmap(floatExpFromPowerOf10(-500), aspect);
+    expect(dc500.mantissa).toBeGreaterThan(0);
+    expect(floatExpLog10(dc500)).toBeCloseTo(-500 + expFactorLog10, 10);
+
+    expect(computeMaxDcExpmap(FLOAT_EXP_ZERO, aspect)).toEqual(FLOAT_EXP_ZERO);
   });
 });
 
@@ -431,5 +447,52 @@ describe('OrbitLruCache', () => {
     expect(hit2!.primaryBla.buffer).not.toBe(hit1!.primaryBla.buffer);
     expect(Array.from(hit2!.primaryOrbit)).toEqual([1, 2, 3, 4]);
     expect(hit2!.primaryBla[1]).toBe(6);
+  });
+
+  it('isolates planar vs expmap entries and rejects under-sized expmap BLA entries when aspect or zoomExp widens', () => {
+    const cache = new OrbitLruCache();
+    const zoom = floatExpFromPowerOf10(-20);
+
+    cache.put(
+      makeInsert({
+        zoomExp: zoom,
+        aspect: 1.5,
+        isExpmap: false,
+        primaryOrbit: new Uint32Array([1, 1, 1, 1]),
+      }),
+    );
+    cache.put(
+      makeInsert({
+        zoomExp: zoom,
+        aspect: 1.5,
+        isExpmap: true,
+        primaryOrbit: new Uint32Array([2, 2, 2, 2]),
+      }),
+    );
+
+    // Planar and Exp Map entries coexist without colliding
+    expect(cache.size).toBe(2);
+    const planarHit = cache.get(makeLookup({ zoomExp: zoom, aspect: 1.5, isExpmap: false }));
+    const expmapHit = cache.get(makeLookup({ zoomExp: zoom, aspect: 1.5, isExpmap: true }));
+    expect(planarHit).not.toBeNull();
+    expect(expmapHit).not.toBeNull();
+    expect(Array.from(planarHit!.primaryOrbit)).toEqual([1, 1, 1, 1]);
+    expect(Array.from(expmapHit!.primaryOrbit)).toEqual([2, 2, 2, 2]);
+
+    // Narrower aspect or tighter zoomExp (same fracLimbs) -> smaller expmap maxDc -> hit
+    expect(cache.get(makeLookup({ zoomExp: zoom, aspect: 1.2, isExpmap: true }))).not.toBeNull();
+    const tighterZoom = floatExpFromPowerOf10(-20, 0.5);
+    expect(fracLimbsForZoom(tighterZoom)).toBe(fracLimbsForZoom(zoom));
+    expect(
+      cache.get(makeLookup({ zoomExp: tighterZoom, aspect: 1.5, isExpmap: true })),
+    ).not.toBeNull();
+
+    // Wider aspect increases expmap maxDc above cached entry -> miss
+    expect(cache.get(makeLookup({ zoomExp: zoom, aspect: 1.8, isExpmap: true }))).toBeNull();
+
+    // Wider zoomExp (same fracLimbs) increases expmap maxDc above cached entry -> miss
+    const widerZoom = floatExpFromPowerOf10(-20, 2.0);
+    expect(fracLimbsForZoom(widerZoom)).toBe(fracLimbsForZoom(zoom));
+    expect(cache.get(makeLookup({ zoomExp: widerZoom, aspect: 1.5, isExpmap: true }))).toBeNull();
   });
 });

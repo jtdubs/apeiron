@@ -15,7 +15,9 @@ use crate::fixed::{frac_limbs_for_zoom, Fixed};
 use crate::float_exp::FloatExp;
 use crate::nucleus::find_minibrot_nucleus;
 use crate::oracle::evaluate_grid_oracle;
-use crate::orbit::{compute_max_dc_for_offset, select_smart_reference, ReferenceOrbit};
+use crate::orbit::{
+    compute_max_dc_expmap, compute_max_dc_for_offset, select_smart_reference, ReferenceOrbit,
+};
 
 /// Fold a `FloatExp` pan delta (`delta_m * 2^delta_exp`, full 53-bit `f64` mantissa)
 /// into an arbitrary-precision decimal anchor string, formatted with enough decimal digits
@@ -201,6 +203,7 @@ pub fn compute_deep_zoom_payload(
     max_iter: u32,
     is_julia: bool,
     aspect: f32,
+    is_expmap: bool,
 ) -> Result<DeepZoomPayload, JsValue> {
     let zoom = FloatExp::new(zoom_m, zoom_exp);
     let frac_limbs = frac_limbs_for_zoom(zoom);
@@ -216,10 +219,14 @@ pub fn compute_deep_zoom_payload(
         (Fixed::zero(frac_limbs), Fixed::zero(frac_limbs))
     };
 
-    let selected = select_smart_reference(&zr, &zi, &cr, &ci, zoom, aspect, max_iter, is_julia);
+    let selected = select_smart_reference(
+        &zr, &zi, &cr, &ci, zoom, aspect, max_iter, is_julia, is_expmap,
+    );
 
     let max_dc = if is_julia {
         FloatExp::ZERO
+    } else if is_expmap {
+        compute_max_dc_expmap(zoom, aspect)
     } else {
         compute_max_dc_for_offset(zoom, aspect, selected.ref_offset_x, selected.ref_offset_y)
     };

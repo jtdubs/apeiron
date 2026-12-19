@@ -337,6 +337,7 @@ Deno.test({
       maxIter,
       false,
       aspect,
+      false,
     );
 
     const orbits: DeepZoomOrbitPayload = {

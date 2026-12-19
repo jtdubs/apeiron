@@ -207,11 +207,14 @@ pub struct SelectedReference {
     pub ref_offset_y: FloatExp,
 }
 
-/// Compute the conservative maximum `|dc|` across the viewport relative to an offset reference.
+/// Compute the conservative, rotation-safe maximum `|dc|` across the viewport relative to an
+/// offset reference.
 ///
 /// The viewport spans `[-aspect * zoom, +aspect * zoom]` in X and `[-zoom, +zoom]` in Y
-/// around the viewport center. Relative to `(ref_offset_x, ref_offset_y)`, the furthest corner
-/// is at distance `sqrt((|ref_offset_x| + aspect * zoom)^2 + (|ref_offset_y| + zoom)^2)`.
+/// around the viewport center. Under arbitrary 2D viewport roll, every pixel lies within
+/// distance `hypot(aspect * zoom, zoom)` of the center, so by the triangle inequality its
+/// distance from `(ref_offset_x, ref_offset_y)` is bounded by
+/// `|ref_offset| + hypot(aspect * zoom, zoom)`.
 pub fn compute_max_dc_for_offset(
     zoom: FloatExp,
     aspect: f32,
@@ -219,11 +222,35 @@ pub fn compute_max_dc_for_offset(
     ref_offset_y: FloatExp,
 ) -> FloatExp {
     let safe_aspect = aspect.max(1.0 / 1024.0);
-    let half_w = zoom.mul(FloatExp::from_f32(safe_aspect));
-    let half_h = zoom;
-    let max_dx = ref_offset_x.abs().add(half_w);
-    let max_dy = ref_offset_y.abs().add(half_h);
-    ComplexExp::from_float_exps(max_dx, max_dy).abs()
+    let abs_zoom = zoom.abs();
+    let half_w = abs_zoom.mul(FloatExp::from_f32(safe_aspect));
+    let half_h = abs_zoom;
+    let corner_radius = ComplexExp::from_float_exps(half_w, half_h).abs();
+    let offset_dist = ComplexExp::from_float_exps(ref_offset_x, ref_offset_y).abs();
+    offset_dist.add(corner_radius)
+}
+
+/// Compute the maximum `|dc|` across an Exponential Map (log-polar) strip:
+/// `|zoom| * exp(PI * aspect)`.
+///
+/// Uses `exp2` decomposition (`u_nat / ln(2) = floor + frac`) so it never overflows or
+/// underflows even at ultra-deep zooms (`1e-1000+`) or extreme aspect ratios.
+pub fn compute_max_dc_expmap(zoom: FloatExp, aspect: f32) -> FloatExp {
+    let abs_zoom = zoom.abs();
+    if abs_zoom.is_zero() {
+        return FloatExp::ZERO;
+    }
+    let safe_aspect = if aspect.is_finite() {
+        aspect.max(1.0 / 1024.0)
+    } else {
+        1.0
+    };
+    let u_nat = std::f64::consts::PI * (safe_aspect as f64);
+    let log2_val = u_nat * std::f64::consts::LOG2_E;
+    let int_part = log2_val.floor();
+    let frac_part = log2_val - int_part;
+    let exp_u = FloatExp::new(frac_part.exp2() as f32, int_part as i32);
+    abs_zoom.mul(exp_u)
 }
 
 /// Ordered 5×5 dyadic NDC probe offsets (excluding center `(0, 0)`), inner ring first so
@@ -283,6 +310,7 @@ pub fn select_smart_reference(
     aspect: f32,
     max_iter: u32,
     is_julia: bool,
+    is_expmap: bool,
 ) -> SelectedReference {
     let (center_primary, critical) = if is_julia {
         let (p, c) = compute_julia_orbits(z0_r, z0_i, c_r, c_i, max_iter);
@@ -291,7 +319,7 @@ pub fn select_smart_reference(
         (compute_mandelbrot_orbit(c_r, c_i, max_iter), None)
     };
 
-    if !center_primary.escaped || zoom.is_zero() || zoom.exp > SMART_REF_MAX_ZOOM_EXP {
+    if is_expmap || !center_primary.escaped || zoom.is_zero() || zoom.exp > SMART_REF_MAX_ZOOM_EXP {
         return SelectedReference {
             primary: center_primary,
             critical,
@@ -369,5 +397,122 @@ pub fn select_smart_reference(
         critical,
         ref_offset_x: best_dx,
         ref_offset_y: best_dy,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fixed::frac_limbs_for_zoom;
+
+    #[test]
+    fn compute_max_dc_for_offset_is_rotation_invariant() {
+        let zoom = FloatExp::from_power_of_10(-500, 1.0);
+        let aspect = 16.0_f32 / 9.0_f32;
+        let ox = FloatExp::from_power_of_10(-500, 0.6);
+        let oy = FloatExp::from_power_of_10(-500, -0.45);
+
+        let max_dc = compute_max_dc_for_offset(zoom, aspect, ox, oy);
+        let expected_coeff = (0.6_f64).hypot(-0.45) + (aspect as f64).hypot(1.0);
+        let expected = FloatExp::from_power_of_10(-500, expected_coeff);
+        let rel_err = (max_dc.log2() - expected.log2()).abs();
+        assert!(
+            rel_err < 1e-5,
+            "Expected log2 match for rotation-safe max_dc at 1e-500, got rel_err={rel_err}"
+        );
+
+        // Verify bound dominates every rotated viewport corner across angles in [0, 2*PI).
+        let zoom_f64 = 1e-15_f64;
+        let zoom_fe = FloatExp::from_f64(zoom_f64);
+        let ox_f64 = 0.75 * zoom_f64;
+        let oy_f64 = -0.375 * zoom_f64;
+        let bound = compute_max_dc_for_offset(
+            zoom_fe,
+            aspect,
+            FloatExp::from_f64(ox_f64),
+            FloatExp::from_f64(oy_f64),
+        )
+        .to_f64();
+
+        for deg in (0..360).step_by(5) {
+            let theta = (deg as f64).to_radians();
+            let (s, c) = theta.sin_cos();
+            for &(sx, sy) in &[
+                (-(aspect as f64), -1.0),
+                (aspect as f64, -1.0),
+                (-(aspect as f64), 1.0),
+                (aspect as f64, 1.0),
+            ] {
+                let rx = (sx * c - sy * s) * zoom_f64;
+                let ry = (sx * s + sy * c) * zoom_f64;
+                let dist = (rx - ox_f64).hypot(ry - oy_f64);
+                assert!(
+                    bound >= dist * (1.0 - 1e-6),
+                    "Bound {bound} failed to cover rotated corner at deg={deg}: dist={dist}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn compute_max_dc_expmap_accurate_at_1e_15_and_1e_500() {
+        let aspect = 16.0_f32 / 9.0_f32;
+        let expected_factor = (std::f64::consts::PI * (aspect as f64)).exp();
+
+        // 1e-15 (within f64 range)
+        let zoom_15 = FloatExp::from_power_of_10(-15, 1.0);
+        let dc_15 = compute_max_dc_expmap(zoom_15, aspect);
+        let expected_15 = 1e-15_f64 * expected_factor;
+        let rel_err_15 = (dc_15.to_f64() - expected_15).abs() / expected_15;
+        assert!(
+            rel_err_15 < 1e-5,
+            "ExpMap max_dc at 1e-15 diverged: got={}, expected={expected_15}, rel_err={rel_err_15}",
+            dc_15.to_f64()
+        );
+
+        // 1e-500 (well beyond f64 underflow)
+        let zoom_500 = FloatExp::from_power_of_10(-500, 1.0);
+        let dc_500 = compute_max_dc_expmap(zoom_500, aspect);
+        assert!(
+            !dc_500.is_zero(),
+            "ExpMap max_dc at 1e-500 must not underflow"
+        );
+        let expected_log2_500 =
+            zoom_500.log2() + (std::f64::consts::PI * (aspect as f64)) * std::f64::consts::LOG2_E;
+        let log2_err_500 = (dc_500.log2() - expected_log2_500).abs();
+        assert!(
+            log2_err_500 < 1e-5,
+            "ExpMap max_dc at 1e-500 log2 mismatch: got={}, expected={expected_log2_500}",
+            dc_500.log2()
+        );
+
+        assert!(compute_max_dc_expmap(FloatExp::ZERO, aspect).is_zero());
+    }
+
+    #[test]
+    fn select_smart_reference_locks_pole_in_expmap_mode() {
+        // Escaping anchor near a period-doubling minibrot where planar smart-ref shifts off-center.
+        let zoom = FloatExp::from_f32(5e-11);
+        let frac_limbs = frac_limbs_for_zoom(zoom);
+        let zero = Fixed::zero(frac_limbs);
+        let ccr = Fixed::from_decimal_str("-1.99909568318546950", frac_limbs).unwrap();
+        let cci = Fixed::from_decimal_str("0.00000014158", frac_limbs).unwrap();
+
+        let planar =
+            select_smart_reference(&zero, &zero, &ccr, &cci, zoom, 1.0, 1500, false, false);
+        assert!(
+            !planar.ref_offset_x.is_zero() || !planar.ref_offset_y.is_zero(),
+            "Sanity check: planar smart-ref should shift off the escaping center"
+        );
+
+        let expmap = select_smart_reference(&zero, &zero, &ccr, &cci, zoom, 1.0, 1500, false, true);
+        assert!(
+            expmap.ref_offset_x.is_zero() && expmap.ref_offset_y.is_zero(),
+            "ExpMap mode must lock reference to exact pole (0, 0) even on an escaping anchor"
+        );
+        assert!(
+            expmap.primary.escaped,
+            "ExpMap reference should remain on the exact escaping center orbit"
+        );
     }
 }

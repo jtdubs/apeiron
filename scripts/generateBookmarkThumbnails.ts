@@ -229,6 +229,7 @@ function buildDeepZoomOrbits(
     maxIter,
     isJulia,
     aspect,
+    false,
   );
 
   const orbits: DeepZoomOrbitPayload = {

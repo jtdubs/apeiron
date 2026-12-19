@@ -14,7 +14,7 @@ Operational implementation plan for **Track C** of [docs/backlog/feature-analysi
 
 ## Implementation Batches
 
-- [ ] **Batch 1: SSOT Camera Layout & Rust Deep-Zoom Projection Bounds**
+- [x] **Batch 1: SSOT Camera Layout & Rust Deep-Zoom Projection Bounds**
   - **Scope & Primary Files:**
     - `schema/MemoryLayout.json`: Add 4 aligned fields to `CameraParams` (`roll_cos: f32`, `roll_sin: f32`, `roll_angle: f32`, `projection_mode: u32`) while retaining the existing `pad: u32` (48 → 52 words / 208 bytes, 16-byte aligned).
     - `rust-math/src/orbit.rs`: Make `compute_max_dc_for_offset` rotation-safe (`|ref_offset| + hypot(aspect * zoom, zoom)`); add `compute_max_dc_expmap(zoom, aspect)` using `exp2` decomposition (overflow/underflow-free to `1e-1000+`); skip smart-reference viewport probing when `is_expmap == true` so the reference orbit stays locked to the exact pole (`ref_offset = (0, 0)`).
