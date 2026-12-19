@@ -271,4 +271,119 @@ describe('ProgressiveRenderScheduler', () => {
     expect(resumeCmd?.loadCheckpoint).toBe(true);
     expect(resumeCmd?.advancePingPong).toBe(false);
   });
+
+  it('emits resolveOnly every tick in IDLE when isColorCycling is true without resetting accumulation, and returns to null when disabled', () => {
+    const ctx = createMockContext();
+
+    // Drive scheduler to IDLE / RESOLVED
+    let cmd = scheduler.update(ctx, false, false, 0, 1, 1.0, 1920, 1080, 200, true);
+    while (cmd !== null) {
+      cmd = scheduler.update(ctx, false, false, 0, 1, 1.0, 1920, 1080, 200, true);
+    }
+    expect(scheduler.getAccumulationCount()).toBe(16);
+
+    // Consecutive ticks with isColorCycling = true emit resolveOnly without resetting accumulation
+    for (let i = 0; i < 3; i++) {
+      const cycleCmd = scheduler.update(
+        ctx,
+        false,
+        false,
+        0,
+        1,
+        1.0,
+        1920,
+        1080,
+        200,
+        true,
+        true,
+        true,
+      );
+      expect(cycleCmd).not.toBeNull();
+      expect(cycleCmd?.resolveOnly).toBe(true);
+      expect(cycleCmd?.stepLimit).toBe(0);
+      expect(cycleCmd?.advancePingPong).toBe(false);
+      expect(cycleCmd?.clearCheckpoint).toBe(false);
+      expect(cycleCmd?.loadCheckpoint).toBe(true);
+      expect(scheduler.getAccumulationCount()).toBe(16);
+    }
+
+    // Turning isColorCycling back to false immediately returns to null (zero idle GPU work)
+    const idleCmd = scheduler.update(
+      ctx,
+      false,
+      false,
+      0,
+      1,
+      1.0,
+      1920,
+      1080,
+      200,
+      true,
+      true,
+      false,
+    );
+    expect(idleCmd).toBeNull();
+    expect(scheduler.getAccumulationCount()).toBe(16);
+  });
+
+  it('does not interrupt DEEPENING or ACCUMULATING convergence when isColorCycling is true', () => {
+    const ctx = createMockContext({ computeMaxIter: 500, paletteMaxIter: 500 });
+
+    // Start DEEPENING with color cycling enabled
+    const cmd1 = scheduler.update(ctx, false, false, 0, 1, 1.0, 1920, 1080, 100, false, true, true);
+    expect(cmd1?.resolveOnly).toBeFalsy();
+    expect(cmd1?.loadCheckpoint).toBe(false);
+    expect(scheduler.getIsDeepening()).toBe(true);
+    expect(scheduler.getAccumulationCount()).toBe(0);
+
+    // Deepening slice 2 continues uninterrupted
+    const cmd2 = scheduler.update(ctx, false, false, 0, 1, 1.0, 1920, 1080, 100, false, true, true);
+    expect(cmd2?.resolveOnly).toBeFalsy();
+    expect(cmd2?.loadCheckpoint).toBe(true);
+    expect(scheduler.getIsDeepening()).toBe(true);
+
+    // Finish deepening -> transitions into ACCUMULATING
+    const cmd3 = scheduler.update(ctx, false, false, 0, 1, 1.0, 1920, 1080, 500, true, true, true);
+    expect(cmd3?.resolveOnly).toBeFalsy();
+    expect(scheduler.getIsDeepening()).toBe(false);
+    expect(scheduler.getAccumulationCount()).toBe(1);
+
+    // Drive remaining accumulation frames (counts 2..15) to convergence while cycling stays true
+    for (let i = 1; i < 15; i++) {
+      const accumCmd = scheduler.update(
+        ctx,
+        false,
+        false,
+        0,
+        1,
+        1.0,
+        1920,
+        1080,
+        500,
+        true,
+        true,
+        true,
+      );
+      expect(accumCmd?.resolveOnly).toBeFalsy();
+    }
+    expect(scheduler.getAccumulationCount()).toBe(15);
+
+    // Once converged (count reaches 16), switches seamlessly to resolveOnly
+    const idleCycleCmd = scheduler.update(
+      ctx,
+      false,
+      false,
+      0,
+      1,
+      1.0,
+      1920,
+      1080,
+      500,
+      true,
+      true,
+      true,
+    );
+    expect(scheduler.getAccumulationCount()).toBe(16);
+    expect(idleCycleCmd?.resolveOnly).toBe(true);
+  });
 });

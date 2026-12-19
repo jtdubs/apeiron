@@ -71,6 +71,11 @@ export interface ExecutionCommand {
    * existing G-Buffer with updated ResolveUniforms (lighting, surface mode, palette, etc.).
    */
   resolveOnly?: boolean;
+  /**
+   * Optional transient color phase override in [0, 1) written directly to
+   * ResolveUniforms.color_phase via a 4-byte writeBuffer during zero-DOM 60fps color cycling.
+   */
+  colorPhaseOverride?: number;
 }
 
 /**

@@ -20,6 +20,13 @@ export class RenderOrchestrator {
   private wasInteracting = false;
   private lastTimingSampleId = 0;
   private lastDispatchedStepLimit = 0;
+  private cyclePhaseOffset = 0;
+  private wasColorCycling = false;
+  private pendingFrozenPhase: number | null = null;
+
+  private static normalizePhase(phase: number): number {
+    return ((phase % 1.0) + 1.0) % 1.0;
+  }
 
   private devChannels: {
     budget: TelemetryChannel;
@@ -69,6 +76,25 @@ export class RenderOrchestrator {
     };
   }
 
+  public getEffectiveColorPhase(
+    theme: Pick<RenderState, 'colorPhase' | 'colorCycleEnabled'>,
+  ): number {
+    if (this.pendingFrozenPhase !== null) {
+      return this.pendingFrozenPhase;
+    }
+    const basePhase = theme.colorPhase ?? 0;
+    if (theme.colorCycleEnabled) {
+      return RenderOrchestrator.normalizePhase(basePhase + this.cyclePhaseOffset);
+    }
+    return basePhase;
+  }
+
+  public consumePausedColorPhase(): number | null {
+    const phase = this.pendingFrozenPhase;
+    this.pendingFrozenPhase = null;
+    return phase;
+  }
+
   public tick(
     state: ViewportState,
     theme: RenderState,
@@ -78,6 +104,7 @@ export class RenderOrchestrator {
     canvasHeight: number,
     canvasSizeVersion: number,
     didLastFrameDispatch: boolean = true,
+    dtMs: number = 0,
   ): RenderFrameDescriptor | null {
     const isInteracting = state.interactionState !== 'STATIC';
     const renderDpr = window.devicePixelRatio || 1;
@@ -154,6 +181,27 @@ export class RenderOrchestrator {
       didLastFrameDispatch &&
       (isTargetMet || (!isInteracting && this.lastDispatchedStepLimit >= context.computeMaxIter));
 
+    const clampedDt = Math.max(0, Math.min(Number.isFinite(dtMs) ? dtMs : 0, 100));
+    const isCycling = Boolean(theme.colorCycleEnabled);
+    const basePhase = theme.colorPhase ?? 0;
+    const cycleSpeed = theme.colorCycleSpeed ?? 0;
+    let colorPhaseOverride: number | undefined;
+    let requestResolveForCycling = false;
+
+    if (isCycling) {
+      this.pendingFrozenPhase = null;
+      this.cyclePhaseOffset = (this.cyclePhaseOffset + (clampedDt / 1000) * cycleSpeed) % 1.0;
+      colorPhaseOverride = RenderOrchestrator.normalizePhase(basePhase + this.cyclePhaseOffset);
+      requestResolveForCycling = true;
+    } else if (this.wasColorCycling) {
+      const frozenPhase = RenderOrchestrator.normalizePhase(basePhase + this.cyclePhaseOffset);
+      this.pendingFrozenPhase = frozenPhase;
+      this.cyclePhaseOffset = 0;
+      colorPhaseOverride = frozenPhase;
+      requestResolveForCycling = true;
+    }
+    this.wasColorCycling = isCycling;
+
     // Feed FSM (never stall on worker busy — inline Zhuoran rebasing renders smoothly with panOffset)
     const command = this.scheduler.update(
       context,
@@ -167,11 +215,16 @@ export class RenderOrchestrator {
       stepLimit,
       effectiveTargetMet,
       didLastFrameDispatch,
+      requestResolveForCycling,
     );
 
     if (!command) {
       this.lastDispatchedStepLimit = 0;
       return null;
+    }
+
+    if (colorPhaseOverride !== undefined) {
+      command.colorPhaseOverride = colorPhaseOverride;
     }
 
     // Prevent tail-slice budget inflation (or a prior lightweight bookmark) from slamming

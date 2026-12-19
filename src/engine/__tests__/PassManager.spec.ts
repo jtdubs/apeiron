@@ -4,6 +4,7 @@ import {
   unpackCameraParams,
   unpackResolveUniforms,
   ResolveUniforms_SIZE,
+  ResolveUniforms_BYTE_OFFSET_COLOR_PHASE,
   type CameraParams,
   type ResolveUniforms,
 } from '../generated/MemoryLayout';
@@ -622,6 +623,77 @@ describe('PassManager ResolveUniforms Packing', () => {
     expect(renderWithTheme({ coloringMode: 'banded' }, 12).coloring_mode).toBe(2.0);
     expect(renderWithTheme({ coloringMode: 'stripe' }, 13).coloring_mode).toBe(1.0);
     expect(renderWithTheme({ coloringMode: 'iteration' }, 14).coloring_mode).toBe(0.0);
+
+    pm.destroy();
+  });
+
+  it('writes 4-byte colorPhaseOverride without repacking theme and restores base colorPhase when cleared', async () => {
+    const { pm, device, targetView, makeDesc } = createPassManagerTestEnv();
+    await Promise.resolve();
+
+    const writeBufferMock = device.queue.writeBuffer as ReturnType<typeof vi.fn>;
+    const baseTheme = {
+      themeVersion: 1,
+      paletteA: [0.5, 0.5, 0.5],
+      paletteB: [0.5, 0.5, 0.5],
+      paletteC: [1.0, 1.0, 1.0],
+      paletteD: [0.0, 0.33, 0.67],
+      coloringMode: 'iteration',
+      colorSpace: 'srgb',
+      surfaceMode: '3d-topography',
+      colorPhase: 0.15,
+    } as RenderState;
+
+    // 1. Initial frame packs full ResolveUniforms (themeVersion = 1)
+    const desc1 = makeDesc(false);
+    desc1.command.resolveOnly = true;
+    desc1.theme = baseTheme;
+    pm.render(targetView, 16, 16, desc1);
+
+    // 2. Frame with colorPhaseOverride = 0.62 and SAME themeVersion = 1
+    writeBufferMock.mockClear();
+    const desc2 = makeDesc(false);
+    desc2.command.resolveOnly = true;
+    desc2.command.colorPhaseOverride = 0.62;
+    desc2.theme = baseTheme;
+    pm.render(targetView, 16, 16, desc2);
+
+    const fullWrites2 = writeBufferMock.mock.calls.filter(
+      (call) =>
+        call[1] === 0 &&
+        call[2] instanceof ArrayBuffer &&
+        call[2].byteLength === ResolveUniforms_SIZE * 4,
+    );
+    expect(fullWrites2).toHaveLength(0);
+
+    const phaseWrites2 = writeBufferMock.mock.calls.filter(
+      (call) => call[1] === ResolveUniforms_BYTE_OFFSET_COLOR_PHASE,
+    );
+    expect(phaseWrites2).toHaveLength(1);
+    expect((phaseWrites2[0][2] as ArrayBuffer).byteLength).toBe(4);
+    expect(new Float32Array(phaseWrites2[0][2] as ArrayBuffer)[0]).toBeCloseTo(0.62, 6);
+
+    // 3. Frame with colorPhaseOverride cleared (undefined) and SAME themeVersion = 1
+    //    MUST restore base theme.colorPhase (0.15) via 4-byte write!
+    writeBufferMock.mockClear();
+    const desc3 = makeDesc(false);
+    desc3.command.resolveOnly = true;
+    desc3.theme = baseTheme;
+    pm.render(targetView, 16, 16, desc3);
+
+    const phaseWrites3 = writeBufferMock.mock.calls.filter(
+      (call) => call[1] === ResolveUniforms_BYTE_OFFSET_COLOR_PHASE,
+    );
+    expect(phaseWrites3).toHaveLength(1);
+    expect(new Float32Array(phaseWrites3[0][2] as ArrayBuffer)[0]).toBeCloseTo(0.15, 6);
+
+    // 4. Next frame with no override and SAME themeVersion = 1 does NOT redundantly write color_phase
+    writeBufferMock.mockClear();
+    pm.render(targetView, 16, 16, desc3);
+    const phaseWrites4 = writeBufferMock.mock.calls.filter(
+      (call) => call[1] === ResolveUniforms_BYTE_OFFSET_COLOR_PHASE,
+    );
+    expect(phaseWrites4).toHaveLength(0);
 
     pm.destroy();
   });

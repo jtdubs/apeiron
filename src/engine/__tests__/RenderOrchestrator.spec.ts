@@ -363,3 +363,175 @@ describe('RenderOrchestrator f32 Precision Transition', () => {
     expect(sample2?.command.stepLimit).toBe(30_150);
   });
 });
+
+describe('RenderOrchestrator Color Cycling', () => {
+  let state: ViewportState;
+  let theme: RenderState;
+
+  beforeEach(() => {
+    state = {
+      anchorZr: '0',
+      anchorZi: '0',
+      anchorCr: '0',
+      anchorCi: '0',
+      deltaZr: 0,
+      deltaZi: 0,
+      deltaCr: 0,
+      deltaCi: 0,
+      zoom: 1.5,
+      exponent: 2.0,
+      paletteMaxIter: 150,
+      sliceAngle: 0,
+      interactionState: 'STATIC',
+    } as ViewportState;
+
+    theme = {
+      renderMode: 'auto',
+      themeVersion: 1,
+      colorPhase: 0.25,
+      colorCycleEnabled: false,
+      colorCycleSpeed: 0.5,
+    } as RenderState;
+  });
+
+  const driveToIdle = (
+    orchestrator: RenderOrchestrator,
+    s: ViewportState,
+    t: RenderState,
+    dtMs = 16,
+  ) => {
+    let desc = orchestrator.tick(s, t, makeTiming(1, 5.0), true, 800, 600, 1, true, dtMs);
+    let safety = 0;
+    while (desc !== null && !desc.command.resolveOnly && safety < 32) {
+      desc = orchestrator.tick(s, t, makeTiming(1, 5.0), true, 800, 600, 1, true, dtMs);
+      safety++;
+    }
+    return desc;
+  };
+
+  it('advances colorPhaseOverride with dtMs and clamps dtMs > 100ms to 100ms', () => {
+    const orchestrator = new RenderOrchestrator();
+    theme = { ...theme, colorPhase: 0.2, colorCycleEnabled: true, colorCycleSpeed: 1.0 };
+
+    // 50ms at 1.0 cycles/sec -> +0.05 -> 0.25
+    const f1 = orchestrator.tick(state, theme, makeTiming(1, 5.0), false, 800, 600, 1, true, 50);
+    expect(f1?.command.colorPhaseOverride).toBeCloseTo(0.25, 6);
+    expect(orchestrator.getEffectiveColorPhase(theme)).toBeCloseTo(0.25, 6);
+
+    // 5000ms (tab backgrounded) must clamp to 100ms -> +0.10 -> 0.35
+    const f2 = orchestrator.tick(state, theme, makeTiming(1, 5.0), false, 800, 600, 1, true, 5000);
+    expect(f2?.command.colorPhaseOverride).toBeCloseTo(0.35, 6);
+    expect(orchestrator.getEffectiveColorPhase(theme)).toBeCloseTo(0.35, 6);
+
+    // Negative dtMs clamps to 0ms -> no backward jump
+    const f3 = orchestrator.tick(state, theme, makeTiming(1, 5.0), false, 800, 600, 1, true, -20);
+    expect(f3?.command.colorPhaseOverride).toBeCloseTo(0.35, 6);
+  });
+
+  it('wraps negative colorCycleSpeed cleanly within [0, 1)', () => {
+    const orchestrator = new RenderOrchestrator();
+    theme = { ...theme, colorPhase: 0.05, colorCycleEnabled: true, colorCycleSpeed: -1.0 };
+
+    // 100ms at -1.0 cycles/sec -> -0.10 -> 0.05 - 0.10 = -0.05 -> wraps to 0.95
+    const f1 = orchestrator.tick(state, theme, makeTiming(1, 5.0), false, 800, 600, 1, true, 100);
+    expect(f1?.command.colorPhaseOverride).toBeCloseTo(0.95, 6);
+    expect(f1!.command.colorPhaseOverride!).toBeGreaterThanOrEqual(0);
+    expect(f1!.command.colorPhaseOverride!).toBeLessThan(1);
+
+    // Another 100ms -> 0.85
+    const f2 = orchestrator.tick(state, theme, makeTiming(1, 5.0), false, 800, 600, 1, true, 100);
+    expect(f2?.command.colorPhaseOverride).toBeCloseTo(0.85, 6);
+  });
+
+  it('emits resolveOnly with advancing colorPhaseOverride once converged in IDLE', () => {
+    const orchestrator = new RenderOrchestrator();
+    theme = { ...theme, colorPhase: 0.0, colorCycleEnabled: true, colorCycleSpeed: 1.0 };
+
+    // Converge to IDLE while cycling (first resolveOnly frame arrives on convergence)
+    const firstResolve = driveToIdle(orchestrator, state, theme, 10);
+    expect(firstResolve).not.toBeNull();
+    expect(firstResolve?.command.resolveOnly).toBe(true);
+    expect(firstResolve?.command.stepLimit).toBe(0);
+    const phase1 = firstResolve!.command.colorPhaseOverride!;
+
+    // Next tick stays resolveOnly and advances phase by 50ms * 1.0 = 0.05
+    const secondResolve = orchestrator.tick(
+      state,
+      theme,
+      makeTiming(1, 5.0),
+      true,
+      800,
+      600,
+      1,
+      true,
+      50,
+    );
+    expect(secondResolve?.command.resolveOnly).toBe(true);
+    expect(secondResolve?.command.colorPhaseOverride).toBeCloseTo((phase1 + 0.05) % 1.0, 6);
+  });
+
+  it('latches frozenPhase on pause transition with zero flicker and consumes once', () => {
+    const orchestrator = new RenderOrchestrator();
+    // Converge first with cycling off
+    const idle = driveToIdle(orchestrator, state, theme);
+    expect(idle).toBeNull();
+    expect(orchestrator.getEffectiveColorPhase(theme)).toBeCloseTo(0.25, 6);
+    expect(orchestrator.consumePausedColorPhase()).toBeNull();
+
+    // Enable cycling and advance 100ms at 0.5 cycles/sec (+0.05 -> 0.30)
+    const cyclingTheme = { ...theme, colorCycleEnabled: true, colorCycleSpeed: 0.5 };
+    const cycleFrame = orchestrator.tick(
+      state,
+      cyclingTheme,
+      makeTiming(1, 5.0),
+      true,
+      800,
+      600,
+      1,
+      true,
+      100,
+    );
+    expect(cycleFrame?.command.resolveOnly).toBe(true);
+    expect(cycleFrame?.command.colorPhaseOverride).toBeCloseTo(0.3, 6);
+    expect(orchestrator.getEffectiveColorPhase(cyclingTheme)).toBeCloseTo(0.3, 6);
+
+    // Pause cycling: transition frame MUST emit resolveOnly with colorPhaseOverride = 0.30
+    // so there is zero 1-frame snap-back flicker before the caller commits 0.30 to renderStore.
+    const pausedTheme = { ...theme, colorCycleEnabled: false };
+    const pauseFrame = orchestrator.tick(
+      state,
+      pausedTheme,
+      makeTiming(1, 5.0),
+      true,
+      800,
+      600,
+      1,
+      true,
+      16,
+    );
+    expect(pauseFrame).not.toBeNull();
+    expect(pauseFrame?.command.resolveOnly).toBe(true);
+    expect(pauseFrame?.command.colorPhaseOverride).toBeCloseTo(0.3, 6);
+
+    // Before consuming, getEffectiveColorPhase still returns the latched frozen phase
+    expect(orchestrator.getEffectiveColorPhase(pausedTheme)).toBeCloseTo(0.3, 6);
+
+    // consumePausedColorPhase() returns 0.30 once, then null
+    expect(orchestrator.consumePausedColorPhase()).toBeCloseTo(0.3, 6);
+    expect(orchestrator.consumePausedColorPhase()).toBeNull();
+
+    // Subsequent idle tick with cycling off returns null (zero idle GPU work)
+    const afterPause = orchestrator.tick(
+      state,
+      pausedTheme,
+      makeTiming(1, 5.0),
+      true,
+      800,
+      600,
+      1,
+      true,
+      16,
+    );
+    expect(afterPause).toBeNull();
+  });
+});

@@ -232,6 +232,7 @@ export class ProgressiveRenderScheduler {
     stepLimit: number,
     isTargetMet: boolean,
     didLastFrameDispatch: boolean = true,
+    isColorCycling: boolean = false,
   ): ExecutionCommand | null {
     // If the previous compute command was skipped by PassManager (e.g. cold async pipeline
     // still compiling), roll back the uncommitted transition so the next frame replays the
@@ -300,8 +301,10 @@ export class ProgressiveRenderScheduler {
 
     if (!isInteracting && this.accumulationCount >= this.MAX_ACCUM_FRAMES) {
       this.channels.mode.set(3);
-      if (themeChanged) {
-        this.lastThemeVersion = themeVersion;
+      if (themeChanged || isColorCycling) {
+        if (themeChanged) {
+          this.lastThemeVersion = themeVersion;
+        }
         return {
           renderScale: this.lastRenderScale,
           stepLimit: 0,

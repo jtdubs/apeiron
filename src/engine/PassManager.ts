@@ -15,6 +15,7 @@ import {
   packHistogramParams,
   packResolveUniforms,
   ResolveUniforms_SIZE,
+  ResolveUniforms_BYTE_OFFSET_COLOR_PHASE,
   ResolveUniforms_BYTE_OFFSET_MAX_ITER,
   ResolveUniforms_BYTE_OFFSET_PALETTE_MAX_ITER,
 } from './generated/MemoryLayout';
@@ -461,6 +462,7 @@ export class PassManager {
   // Version counters replace string-based diffing.
   // Incremented externally via invalidate() when a genuine re-render is needed.
   private lastThemeVersion = -1;
+  private hadColorPhaseOverride = false;
 
   private querySet: GPUQuerySet | null = null;
   private resolveBuffer: GPUBuffer | null = null;
@@ -933,7 +935,8 @@ export class PassManager {
 
     // ── Palette/resolve uniforms (only on theme change) ──────────────────────
     const themeVersion = desc.theme?.themeVersion ?? -1;
-    if (themeVersion !== this.lastThemeVersion) {
+    const themeRepacked = themeVersion !== this.lastThemeVersion;
+    if (themeRepacked) {
       this.lastThemeVersion = themeVersion;
 
       let paletteData: Float32Array;
@@ -999,6 +1002,23 @@ export class PassManager {
         0,
         paletteData.buffer as ArrayBuffer,
       );
+    }
+    if (desc.command.colorPhaseOverride !== undefined) {
+      this.device.queue.writeBuffer(
+        this.presentPass.paletteUniformsBuffer,
+        ResolveUniforms_BYTE_OFFSET_COLOR_PHASE,
+        new Float32Array([desc.command.colorPhaseOverride]).buffer as ArrayBuffer,
+      );
+      this.hadColorPhaseOverride = true;
+    } else if (this.hadColorPhaseOverride) {
+      if (!themeRepacked) {
+        this.device.queue.writeBuffer(
+          this.presentPass.paletteUniformsBuffer,
+          ResolveUniforms_BYTE_OFFSET_COLOR_PHASE,
+          new Float32Array([desc.theme?.colorPhase ?? 0.0]).buffer as ArrayBuffer,
+        );
+      }
+      this.hadColorPhaseOverride = false;
     }
     // Keep paletteMaxIter in sync even when theme version hasn't changed
     // (e.g. refOrbits length changed but theme stayed the same).

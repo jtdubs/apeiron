@@ -48,7 +48,7 @@
   - **Verification Tier:** `Tier 2: Headless WebGPU / Deno` (`npm run presubmit`)
   - **Suggested Worktree Name:** `.worktrees/track-a-resolve-shaders`
 
-- [ ] **Batch 3: Zero-DOM 60fps Color Cycling Engine & Scheduler**
+- [x] **Batch 3: Zero-DOM 60fps Color Cycling Engine & Scheduler**
   - **Scope & Primary Files:**
     - `src/engine/RenderFrameDescriptor.ts` — Add optional `colorPhaseOverride?: number` to `ExecutionCommand`.
     - `src/engine/ProgressiveRenderScheduler.ts` & `src/engine/__tests__/ProgressiveRenderScheduler.test.ts` — Accept `isColorCycling = false` in `update()`; when `IDLE` (`accumulationCount >= MAX_ACCUM_FRAMES`) and `isColorCycling` is true, emit a `resolveOnly: true` command instead of returning `null`, without resetting accumulation or triggering compute.
