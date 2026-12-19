@@ -1,32 +1,26 @@
 .hud-container {
-  position: absolute;
-  top: 0;
-  left: 0;
+  position: relative;
+  flex: 0 0 auto;
   width: 100%;
   display: flex;
   flex-direction: column;
   align-items: center;
-  pointer-events: none;
   z-index: 2000;
 }
 
 .hud-panel {
   position: relative;
-  pointer-events: auto;
   user-select: none;
-  background-color: rgba(20, 20, 25, 0.85);
-  backdrop-filter: blur(12px);
+  background-color: #141419;
   padding: 12px 24px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.12);
   color: #fff;
   font-family:
     system-ui,
     -apple-system,
     sans-serif;
-  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.5);
   width: 100%;
   box-sizing: border-box;
-  border-radius: 0 0 8px 8px;
 
   /* Desktop Layout */
   display: flex;
@@ -35,6 +29,18 @@
   justify-content: center;
   gap: clamp(12px, 2vw, 24px);
   white-space: nowrap;
+}
+
+.hud-overlay-tray {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  right: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  pointer-events: none;
+  z-index: 24;
 }
 
 .hud-equation {
@@ -135,11 +141,27 @@
   transform: none;
 }
 
-.hud-mobile-only {
-  display: none;
+.hud-icon-btn.hud-zen-exit-btn {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  z-index: 2000;
+  background-color: rgba(20, 20, 25, 0.85);
+  border-color: rgba(255, 255, 255, 0.22);
+  opacity: 0.35;
+  transition:
+    opacity 0.2s,
+    background-color 0.2s,
+    transform 0.1s;
 }
 
-.hud-mobile-divider {
+.hud-icon-btn.hud-zen-exit-btn:hover,
+.hud-icon-btn.hud-zen-exit-btn:focus-visible {
+  opacity: 1;
+  background-color: #141419;
+}
+
+.hud-mobile-only {
   display: none;
 }
 
@@ -187,7 +209,7 @@
   color: #ccc;
 }
 
-/* Mobile overrides - Moving to explicit CSS Grid to reduce order hackiness */
+/* Mobile overrides - Keep the docked bar single-row and drop details down as an overlay */
 @container (max-width: 768px) {
   .hud-panel {
     display: grid;
@@ -200,11 +222,25 @@
     align-items: center;
   }
 
-  .is-expanded .hud-panel {
-    grid-template-areas:
-      'lens actions'
-      'divider divider'
-      'equation coords';
+  .hud-mobile-bottom-row {
+    display: none;
+    position: absolute;
+    top: 100%;
+    left: 0;
+    right: 0;
+    z-index: 15;
+    background-color: #141419;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+    padding: 10px 12px;
+    gap: 12px;
+    box-sizing: border-box;
+  }
+
+  .is-expanded .hud-mobile-bottom-row {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    align-items: center;
   }
 
   .hud-lens {
@@ -234,46 +270,24 @@
     display: flex;
   }
 
-  .hud-mobile-divider {
-    grid-area: divider;
-    width: 100%;
-    height: 1px;
-    background: rgba(255, 255, 255, 0.1);
-    margin: 0;
-    display: none;
-  }
-
   .hud-equation {
-    grid-area: equation;
     padding-left: 0;
     padding-right: 12px;
     padding-bottom: 0;
     border-left: none;
     border-right: 1px solid rgba(255, 255, 255, 0.1);
     margin: 0;
-    display: none;
+    display: flex;
     align-items: center;
     justify-content: center;
   }
 
   .hud-coordinates {
-    grid-area: coords;
-    display: none;
+    display: flex;
     border: none;
     padding-left: 12px;
     margin: 0;
     align-items: flex-start;
-  }
-
-  /* Expanded Mobile State Logic entirely in CSS */
-  .is-expanded .hud-mobile-divider,
-  .is-expanded .hud-equation,
-  .is-expanded .hud-coordinates {
-    display: flex; /* grid items will respect their areas */
-  }
-
-  .is-expanded .hud-mobile-divider {
-    display: block;
   }
 
   .hud-desktop-only {
@@ -287,13 +301,9 @@
 }
 
 @container (max-width: 480px) {
-  .is-expanded .hud-panel {
+  .is-expanded .hud-mobile-bottom-row {
     /* If viewport is really small, stack equation and coords */
-    grid-template-areas:
-      'lens actions'
-      'divider divider'
-      'equation equation'
-      'coords coords';
+    grid-template-columns: 1fr;
   }
 
   .hud-equation {

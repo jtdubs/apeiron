@@ -34,6 +34,7 @@ describe('ApeironHUD Deep-Zoom Controls & Bookmarks', () => {
       sliceAngle: 0,
       exponent: 2.0,
       hasDeepOrbit: false,
+      isHudHidden: false,
       isWorkerBusy: false,
       interactionTool: 'pan',
       lastNucleusResult: null,
@@ -390,5 +391,48 @@ describe('ApeironHUD Deep-Zoom Controls & Bookmarks', () => {
     const notFound = getByTestId('hud-nucleus-status');
     expect(notFound.textContent).toContain('No nucleus in view');
     expect(notFound.classList.contains('is-not-found')).toBe(true);
+  });
+
+  it('toggles clean fullscreen (Zen mode) via button, H key, and Escape while ignoring input focus', () => {
+    const { container, getByTestId, queryByTestId } = render(<ApeironHUD />);
+
+    // Default: docked top bar visible, Zen exit button absent
+    expect(container.querySelector('.hud-panel')).not.toBeNull();
+    expect(queryByTestId('hud-zen-exit-btn')).toBeNull();
+
+    // Open settings drawer, then enter Zen mode via top-bar button
+    fireEvent.click(getByTestId('hud-settings-btn'));
+    expect(container.querySelector('.hud-settings-panel')).not.toBeNull();
+
+    fireEvent.click(getByTestId('hud-zen-toggle-btn'));
+    expect(viewportStore.getState().isHudHidden).toBe(true);
+    expect(container.querySelector('.hud-panel')).toBeNull();
+    expect(container.querySelector('.hud-settings-panel')).toBeNull();
+    expect(getByTestId('hud-zen-exit-btn')).not.toBeNull();
+
+    // Clicking the floating Zen exit button restores the docked top bar
+    fireEvent.click(getByTestId('hud-zen-exit-btn'));
+    expect(viewportStore.getState().isHudHidden).toBe(false);
+    expect(container.querySelector('.hud-panel')).not.toBeNull();
+    expect(queryByTestId('hud-zen-exit-btn')).toBeNull();
+
+    // Pressing H toggles Zen mode on, Escape exits it
+    fireEvent.keyDown(window, { key: 'h' });
+    expect(viewportStore.getState().isHudHidden).toBe(true);
+    expect(getByTestId('hud-zen-exit-btn')).not.toBeNull();
+
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(viewportStore.getState().isHudHidden).toBe(false);
+    expect(container.querySelector('.hud-panel')).not.toBeNull();
+
+    // Pressing H while focused on an input does not hide the HUD
+    const input = document.createElement('input');
+    document.body.appendChild(input);
+    try {
+      fireEvent.keyDown(input, { key: 'h' });
+      expect(viewportStore.getState().isHudHidden).toBe(false);
+    } finally {
+      document.body.removeChild(input);
+    }
   });
 });

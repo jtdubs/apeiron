@@ -55,8 +55,9 @@ export const ApeironViewport: React.FC = () => {
     let lastCentroid = { x: 0, y: 0 };
     let lastDistance = 0;
     let wheelTimeoutId: number | null = null;
-    let cssWidth = window.innerWidth;
-    let cssHeight = window.innerHeight;
+    const initialRect = canvas.getBoundingClientRect();
+    let cssWidth = initialRect.width > 0 ? initialRect.width : window.innerWidth;
+    let cssHeight = initialRect.height > 0 ? initialRect.height : window.innerHeight;
     let canvasSizeVersion = 0;
 
     // Set canvas to full native resolution immediately on mount.
@@ -337,7 +338,7 @@ export const ApeironViewport: React.FC = () => {
     canvas.addEventListener('pointerup', onPointerUp);
     canvas.addEventListener('pointercancel', onPointerCancel);
     canvas.addEventListener('wheel', onWheel, { passive: false });
-    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keydown', onKeyDown, true);
 
     const initialize = async () => {
       try {
@@ -842,7 +843,7 @@ export const ApeironViewport: React.FC = () => {
       canvas.removeEventListener('pointerup', onPointerUp);
       canvas.removeEventListener('pointercancel', onPointerCancel);
       canvas.removeEventListener('wheel', onWheel);
-      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keydown', onKeyDown, true);
     };
   }, []);
 

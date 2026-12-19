@@ -652,20 +652,30 @@ export const ApeironHUD: React.FC = () => {
   const [shareCopied, setShareCopied] = useState(false);
   const shareTimerRef = useRef<number | null>(null);
 
-  const { zoomExp, interactionTool, exponent, sliceAngle, lastNucleusResult } = useStore(
-    viewportStore,
-    useShallow((s) => ({
-      zoomExp: s.zoomExp,
-      interactionTool: s.interactionTool,
-      exponent: s.exponent,
-      sliceAngle: s.sliceAngle,
-      lastNucleusResult: s.lastNucleusResult,
-    })),
-  );
+  const { zoomExp, interactionTool, exponent, sliceAngle, lastNucleusResult, isHudHidden } =
+    useStore(
+      viewportStore,
+      useShallow((s) => ({
+        zoomExp: s.zoomExp,
+        interactionTool: s.interactionTool,
+        exponent: s.exponent,
+        sliceAngle: s.sliceAngle,
+        lastNucleusResult: s.lastNucleusResult,
+        isHudHidden: s.isHudHidden,
+      })),
+    );
   const deepLocked = isDeepZoomLocked(zoomExp);
   const canFindNucleus = isPureMandelbrotPlane(exponent, sliceAngle);
 
   useEffect(() => {
+    const isEditableTarget = (target: EventTarget | null): boolean => {
+      const el = target as HTMLElement | null;
+      const tag = el?.tagName;
+      return (
+        tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || Boolean(el?.isContentEditable)
+      );
+    };
+
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'F10') {
         e.preventDefault();
@@ -673,20 +683,31 @@ export const ApeironHUD: React.FC = () => {
         state.setIsTelemetryOpen(!state.isTelemetryOpen);
         return;
       }
-      if ((e.key === 'b' || e.key === 'B') && !e.ctrlKey && !e.metaKey && !e.altKey) {
-        const target = e.target as HTMLElement | null;
-        const tag = target?.tagName;
-        if (
-          tag === 'INPUT' ||
-          tag === 'TEXTAREA' ||
-          tag === 'SELECT' ||
-          target?.isContentEditable
-        ) {
+      if (e.key === 'Escape' && !e.defaultPrevented) {
+        const state = viewportStore.getState();
+        if (state.isHudHidden) {
+          e.preventDefault();
+          state.setIsHudHidden(false);
           return;
         }
-        e.preventDefault();
-        const state = viewportStore.getState();
-        state.setInteractionTool(state.interactionTool === 'box-zoom' ? 'pan' : 'box-zoom');
+      }
+      if (!e.ctrlKey && !e.metaKey && !e.altKey && !isEditableTarget(e.target)) {
+        if (e.key === 'b' || e.key === 'B') {
+          e.preventDefault();
+          const state = viewportStore.getState();
+          state.setInteractionTool(state.interactionTool === 'box-zoom' ? 'pan' : 'box-zoom');
+          return;
+        }
+        if (e.key === 'h' || e.key === 'H') {
+          e.preventDefault();
+          const state = viewportStore.getState();
+          const nextHidden = !state.isHudHidden;
+          if (nextHidden) {
+            setDrawerTab(null);
+            setIsBookmarksOpen(false);
+          }
+          state.setIsHudHidden(nextHidden);
+        }
       }
     };
     window.addEventListener('keydown', handleKeyDown);
@@ -720,11 +741,40 @@ export const ApeironHUD: React.FC = () => {
     }, 1800);
   };
 
+  if (isHudHidden) {
+    return (
+      <button
+        type="button"
+        onClick={() => viewportStore.getState().setIsHudHidden(false)}
+        className="hud-icon-btn hud-zen-exit-btn"
+        aria-label="Show HUD (H)"
+        title="Show HUD (H or Esc)"
+        data-testid="hud-zen-exit-btn"
+      >
+        <svg
+          width="16"
+          height="16"
+          viewBox="0 0 16 16"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.5"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+        >
+          <polyline points="6 2 6 6 2 6" />
+          <polyline points="10 2 10 6 14 6" />
+          <polyline points="6 14 6 10 2 10" />
+          <polyline points="10 14 10 10 14 10" />
+        </svg>
+      </button>
+    );
+  }
+
   return (
     <>
       <div className={`hud-container ${isMobileExpanded ? 'is-expanded' : ''}`}>
         <div className="hud-panel">
-          <div className="hud-mobile-divider" />
           <HUDLens />
           <div className="hud-mobile-bottom-row">
             <HUDEquation />
@@ -844,6 +894,35 @@ export const ApeironHUD: React.FC = () => {
             <button
               type="button"
               onClick={() => {
+                setDrawerTab(null);
+                setIsBookmarksOpen(false);
+                viewportStore.getState().setIsHudHidden(true);
+              }}
+              className="hud-icon-btn"
+              aria-label="Clean Fullscreen / Hide HUD (H)"
+              title="Clean Fullscreen / Hide HUD (H)"
+              data-testid="hud-zen-toggle-btn"
+            >
+              <svg
+                width="16"
+                height="16"
+                viewBox="0 0 16 16"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.5"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <polyline points="2 6 2 2 6 2" />
+                <polyline points="14 6 14 2 10 2" />
+                <polyline points="2 10 2 14 6 14" />
+                <polyline points="14 10 14 14 10 14" />
+              </svg>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
                 const next = !isMobileExpanded;
                 setIsMobileExpanded(next);
                 if (typeof window !== 'undefined') {
@@ -859,31 +938,35 @@ export const ApeironHUD: React.FC = () => {
           </div>
         </div>
 
-        {lastNucleusResult && (
-          <div
-            className={`hud-nucleus-status ${lastNucleusResult.converged ? 'is-found' : 'is-not-found'}`}
-            data-testid="hud-nucleus-status"
-            role="status"
-          >
-            <span>
-              {lastNucleusResult.converged
-                ? `Nucleus P=${lastNucleusResult.period}`
-                : 'No nucleus in view'}
-            </span>
-            <button
-              type="button"
-              className="hud-nucleus-dismiss"
-              onClick={() => viewportStore.getState().setLastNucleusResult(null)}
-              aria-label="Dismiss nucleus status"
-              data-testid="hud-nucleus-status-dismiss"
-            >
-              ✕
-            </button>
-          </div>
-        )}
+        {(lastNucleusResult || (deepLocked && showFullPrecision)) && (
+          <div className="hud-overlay-tray">
+            {lastNucleusResult && (
+              <div
+                className={`hud-nucleus-status ${lastNucleusResult.converged ? 'is-found' : 'is-not-found'}`}
+                data-testid="hud-nucleus-status"
+                role="status"
+              >
+                <span>
+                  {lastNucleusResult.converged
+                    ? `Nucleus P=${lastNucleusResult.period}`
+                    : 'No nucleus in view'}
+                </span>
+                <button
+                  type="button"
+                  className="hud-nucleus-dismiss"
+                  onClick={() => viewportStore.getState().setLastNucleusResult(null)}
+                  aria-label="Dismiss nucleus status"
+                  data-testid="hud-nucleus-status-dismiss"
+                >
+                  ✕
+                </button>
+              </div>
+            )}
 
-        {deepLocked && showFullPrecision && (
-          <HUDFullPrecisionPanel onClose={() => setShowFullPrecision(false)} />
+            {deepLocked && showFullPrecision && (
+              <HUDFullPrecisionPanel onClose={() => setShowFullPrecision(false)} />
+            )}
+          </div>
         )}
 
         {drawerTab !== null && (

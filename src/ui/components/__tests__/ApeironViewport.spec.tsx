@@ -727,4 +727,55 @@ describe('ApeironViewport Orchestration', () => {
 
     consoleErrorSpy.mockRestore();
   });
+
+  it('cancels active box-zoom on Escape in Zen Mode without exiting Zen Mode until a second Escape', () => {
+    act(() => {
+      viewportStore.setState({ isHudHidden: false, engineError: null, isTelemetryOpen: false });
+    });
+
+    const { container, getByTestId } = render(<App />);
+    const canvas = container.querySelector('canvas')!;
+    const overlay = getByTestId('box-zoom-overlay');
+    vi.spyOn(canvas, 'getBoundingClientRect').mockReturnValue({
+      left: 0,
+      top: 0,
+      right: 1000,
+      bottom: 800,
+      width: 1000,
+      height: 800,
+      x: 0,
+      y: 0,
+      toJSON: () => {},
+    });
+
+    // Enter Zen Mode via top-bar button
+    fireEvent.click(getByTestId('hud-zen-toggle-btn'));
+    expect(viewportStore.getState().isHudHidden).toBe(true);
+
+    // Start a Shift+Drag box-zoom gesture
+    fireEvent.pointerDown(canvas, {
+      pointerId: 1,
+      pointerType: 'mouse',
+      button: 0,
+      shiftKey: true,
+      clientX: 200,
+      clientY: 200,
+    });
+    fireEvent.pointerMove(canvas, {
+      pointerId: 1,
+      pointerType: 'mouse',
+      clientX: 400,
+      clientY: 360,
+    });
+    expect(overlay.style.display).toBe('block');
+
+    // First Escape cancels box-zoom only and preserves Zen Mode
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(overlay.style.display).toBe('none');
+    expect(viewportStore.getState().isHudHidden).toBe(true);
+
+    // Second Escape exits Zen Mode
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(viewportStore.getState().isHudHidden).toBe(false);
+  });
 });

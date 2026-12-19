@@ -92,6 +92,7 @@ export interface ViewportState {
   debugViewMode: number;
   isTelemetryOpen: boolean;
   telemetryDock: 'bottom' | 'right' | 'left';
+  isHudHidden: boolean;
   isWorkerBusy: boolean;
   lastNucleusResult: NucleusStatus | null;
   engineError: WebGPUErrorInfo | null;
@@ -101,6 +102,7 @@ export interface ViewportState {
   setDebugViewMode: (mode: number) => void;
   setIsTelemetryOpen: (isOpen: boolean) => void;
   setTelemetryDock: (dock: 'bottom' | 'right' | 'left') => void;
+  setIsHudHidden: (hidden: boolean) => void;
   setIsWorkerBusy: (busy: boolean) => void;
   setLastNucleusResult: (result: NucleusStatus | null) => void;
   setEngineError: (error: WebGPUErrorInfo | null) => void;
@@ -167,6 +169,7 @@ export const viewportStore = createStore<ViewportState>((set) => ({
     (typeof window !== 'undefined' &&
       (localStorage.getItem('apeiron_telemetry_dock') as 'bottom' | 'right' | 'left')) ||
     'bottom',
+  isHudHidden: false,
   isWorkerBusy: false,
   lastNucleusResult: null,
   engineError: null,
@@ -186,6 +189,7 @@ export const viewportStore = createStore<ViewportState>((set) => ({
     }
     set({ telemetryDock });
   },
+  setIsHudHidden: (isHudHidden) => set({ isHudHidden }),
   setIsWorkerBusy: (isWorkerBusy) => set({ isWorkerBusy }),
   setLastNucleusResult: (lastNucleusResult) => set({ lastNucleusResult }),
   setEngineError: (engineError) => set({ engineError }),

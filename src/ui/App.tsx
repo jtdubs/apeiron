@@ -10,6 +10,7 @@ import './App.css';
 function App() {
   const isTelemetryOpen = useStore(viewportStore, (s) => s.isTelemetryOpen);
   const telemetryDock = useStore(viewportStore, (s) => s.telemetryDock);
+  const isHudHidden = useStore(viewportStore, (s) => s.isHudHidden);
   const engineError = useStore(viewportStore, (s) => s.engineError);
   const [retryCount, setRetryCount] = useState(0);
 
@@ -21,14 +22,13 @@ function App() {
   return (
     <div className={`app-container dock-${telemetryDock}`}>
       <div className="scene-container">
-        <ApeironViewport key={retryCount} />
-        {engineError ? (
-          <WebGPUFallback error={engineError} onRetry={handleRetry} />
-        ) : (
-          <ApeironHUD />
-        )}
+        {!engineError && <ApeironHUD />}
+        <div className="viewport-stage">
+          <ApeironViewport key={retryCount} />
+          {engineError && <WebGPUFallback error={engineError} onRetry={handleRetry} />}
+        </div>
       </div>
-      {!engineError && isTelemetryOpen && <TelemetryDashboard />}
+      {!engineError && isTelemetryOpen && !isHudHidden && <TelemetryDashboard />}
     </div>
   );
 }

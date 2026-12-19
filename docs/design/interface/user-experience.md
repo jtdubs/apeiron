@@ -6,10 +6,18 @@ traditional application dashboard.
 
 ## 1. Visual Hierarchy
 
-- **Full-Window Canvas:** The high-performance WebGPU canvas is the centerpiece, taking up 100% of
-  the browser window (`100vw`, `100vh`).
-- **Minimal Form Factor:** The surrounding UI elements must be compact and utilize subtle dark
-  themes or translucency (glassmorphism) to avoid distracting from the mathematical visuals beneath.
+- **Non-Overlapping Docked Top Bar & Viewport:** The primary Heads-Up Display (HUD) is a sleek,
+  opaque dark bar docked flush above the WebGPU canvas (`flex-direction: column`). The canvas fills
+  100% of the remaining viewport height, avoiding wasted fractal compute/fragment pixels behind the
+  bar, eliminating compositor `backdrop-filter` blur overhead over the live WebGPU swapchain, and
+  keeping the mathematical center aligned with the visual center of the unobstructed canvas.
+- **Clean Fullscreen (Zen Mode):** Pressing `H` or clicking the fullscreen toggle hides the docked
+  top bar (and any docked telemetry pane) so the WebGPU canvas expands to fill 100% of the window.
+  A minimal, low-opacity restore button in the top-right corner (or `H` / `Esc`) returns to the
+  docked layout.
+- **Overlay Popovers:** Secondary panels (Settings/Export drawer, Full-Precision coordinates,
+  Nucleus status pill, and expanded mobile details) float over the canvas from the bottom edge of
+  the docked bar so opening them never resizes the canvas or triggers G-buffer rebuilds.
 
 ## 2. Navigation & Interaction (Canvas)
 
@@ -24,8 +32,8 @@ Exploration must feel tactile, immediate, and firmly rooted in mouse/trackpad ev
 
 ## 3. Control Panel
 
-A slim, horizontal floating Heads-Up Display (HUD) anchored to the top center of the window will
-house the controls, preventing obstruction of the central action.
+A slim, horizontal docked opaque Heads-Up Display (HUD) anchored along the top edge of the window
+houses the controls without overlapping the fractal viewport.
 
 ### Initial Essential Controls
 
