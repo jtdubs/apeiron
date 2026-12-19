@@ -180,7 +180,7 @@ Deno.test({
 });
 
 Deno.test({
-  name: 'Validating Progressive Rendering Temporal Accumulation (Ping-Pong Buffer)',
+  name: 'Validating Dual G-Buffer Separation (g_buffer_0 + g_buffer_scratch)',
   sanitizeOps: false,
   async fn() {
     const state = await initSharedState();
@@ -192,50 +192,72 @@ Deno.test({
     const j1 = { jitterX: 0.1, jitterY: -0.1 };
     const j2 = { jitterX: -0.2, jitterY: 0.3 };
 
-    // Frame A: first render, blendWeight=0.0 (replace prev)
+    // Sample 0 renders into g_buffer_0; Sample 1 renders into g_buffer_scratch without clobbering g_buffer_0.
     const sessionA = harness.createSession(width, height);
+    await sessionA.ensurePipeline();
     sessionA.renderFrame({
       context: { cr: -1.748 },
-      command: { jitterX: j1.jitterX, jitterY: j1.jitterY },
+      command: { jitterX: j1.jitterX, jitterY: j1.jitterY, writeToScratch: false },
     });
     const frameA = await sessionA.readGBuffer();
     sessionA.destroy();
 
-    // Frame B: first render in a fresh session, blendWeight=0.0
     const sessionB = harness.createSession(width, height);
+    await sessionB.ensurePipeline();
     sessionB.renderFrame({
       context: { cr: -1.748 },
-      command: { jitterX: j2.jitterX, jitterY: j2.jitterY },
+      command: { jitterX: j2.jitterX, jitterY: j2.jitterY, writeToScratch: false },
     });
     const frameB = await sessionB.readGBuffer();
     sessionB.destroy();
 
-    // Accumulated session: first frame replaces, second blends at 0.5 → result = (frameA + frameB) / 2
-    const sessionAccum = harness.createSession(width, height);
-    sessionAccum.renderFrame({
+    // Dual-buffer session: Sample 0 writes g_buffer_0, commits Sample 0 and computes Sample 1 into g_buffer_scratch.
+    const sessionDual = harness.createSession(width, height);
+    await sessionDual.ensurePipeline();
+    sessionDual.renderFrame({
       context: { cr: -1.748 },
-      command: { blendWeight: 0.0, jitterX: j1.jitterX, jitterY: j1.jitterY },
+      command: {
+        jitterX: j1.jitterX,
+        jitterY: j1.jitterY,
+        writeToScratch: false,
+        commitAccumSample: false,
+        presentAccum: false,
+      },
     });
-    sessionAccum.renderFrame({
+    const sample0Buf = await sessionDual.readGBuffer();
+    sessionDual.renderFrame({
       context: { cr: -1.748 },
-      command: { blendWeight: 0.5, jitterX: j2.jitterX, jitterY: j2.jitterY },
+      command: {
+        jitterX: j2.jitterX,
+        jitterY: j2.jitterY,
+        writeToScratch: true,
+        commitAccumSample: true,
+        commitFromScratch: false,
+        clearAccum: true,
+        presentAccum: true,
+      },
     });
-    const accumAB = await sessionAccum.readGBuffer();
-    sessionAccum.destroy();
+    const sample1Buf = await sessionDual.readGBuffer();
+    sessionDual.destroy();
 
-    let accumPassed = true;
+    if (!(frameA[0] > 0 && frameB[0] > 0)) {
+      throw new Error(
+        `Expected non-zero escaped G-Buffer values, got frameA[0]=${frameA[0]}, frameB[0]=${frameB[0]}`,
+      );
+    }
+
     for (let i = 0; i < frameA.length; i++) {
-      const expectedMathMean = (frameA[i] + frameB[i]) / 2.0;
-      const diff = Math.abs(accumAB[i] - expectedMathMean);
-      if (diff > 1e-4) {
-        console.error(
-          `❌ FAIL: Temporal Accumulation mismatched at float array index ${i}. Expected: ${expectedMathMean}, Got: ${accumAB[i]}`,
+      if (Math.abs(sample0Buf[i] - frameA[i]) > 1e-5) {
+        throw new Error(
+          `Sample 0 G-Buffer mismatch at index ${i}: expected ${frameA[i]}, got ${sample0Buf[i]}`,
         );
-        accumPassed = false;
+      }
+      if (Math.abs(sample1Buf[i] - frameB[i]) > 1e-5) {
+        throw new Error(
+          `Sample 1 scratch G-Buffer mismatch at index ${i}: expected ${frameB[i]}, got ${sample1Buf[i]}`,
+        );
       }
     }
-    if (!accumPassed)
-      throw new Error('Temporal Accumulation failed exact mathematical mean evaluation.');
   },
 });
 
@@ -250,11 +272,30 @@ Deno.test({
     const width = 1;
     const height = 1;
     const session = harness.createSession(width, height);
-    // accumulationCount goes 1..64; blendWeight = 0.0 for first, 1/N for N-th
-    for (let i = 1; i <= 64; i++) {
-      const blendWeight = i === 1 ? 0.0 : 1.0 / i;
+    // Linear-RGB accumulation over 64 interior samples must remain pure black (0, 0, 0, 255)
+    for (let i = 0; i < 64; i++) {
       session.renderFrame({
-        command: { blendWeight, jitterX: 0.1, jitterY: -0.1 },
+        command: {
+          jitterX: 0.1,
+          jitterY: -0.1,
+          writeToScratch: i > 0,
+          commitAccumSample: false,
+          presentAccum: false,
+        },
+      });
+      session.renderFrame({
+        command: {
+          resolveOnly: true,
+          stepLimit: 0,
+          loadCheckpoint: false,
+          clearCheckpoint: false,
+          jitterX: 0,
+          jitterY: 0,
+          commitAccumSample: true,
+          commitFromScratch: i > 0,
+          clearAccum: i === 0,
+          presentAccum: i === 63,
+        },
       });
     }
     const blackHoleAccum = await session.readResolved();
@@ -437,12 +478,12 @@ Deno.test({
     const { harness } = state;
     const session = harness.createSession(1, 1);
 
-    // Simulate panning interactions where maxIter is high, but the execution budget is very low,
-    // and blendWeight is explicitly 0.0. We use a dense boundary point (-0.75, 0.1) and high zoom
-    // so the top-left uv(0,0) falls cleanly into the deep set and exhausts the 20 steps to YIELD.
+    // Simulate panning interactions where maxIter is high, but the execution budget is very low.
+    // We use a dense boundary point (-0.75, 0.1) and high zoom so the top-left uv(0,0) falls
+    // cleanly into the deep set and exhausts the 20 steps to YIELD.
     session.renderFrame({
       context: { cr: -0.75, ci: 0.1, computeMaxIter: 1000, zoom: 1e-10 },
-      command: { stepLimit: 20, blendWeight: 0.0, loadCheckpoint: false, clearCheckpoint: true },
+      command: { stepLimit: 20, loadCheckpoint: false, clearCheckpoint: true },
     });
 
     const yieldData = await session.readResolved();

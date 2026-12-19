@@ -36,22 +36,12 @@ export interface ExecutionCommand {
 
   /** Max step executions to compute in this frame slice (clamped by IterationBudgetController) */
   stepLimit: number;
-  /** 1.0 = load struct from checkpoint; 0.0 = clear & start fresh. (Always 1.0 after cycle 1 starts) */
+  /** True = load struct from checkpoint; false = clear & start fresh. */
   loadCheckpoint: boolean;
-  /** If true, flip the ping-pong buffer before running the math pass (only once per cycle). */
-  advancePingPong: boolean;
-  /** If true, clear the checkpoint buffer before running the math pass (only once per cycle start). */
+  /** If true, clear the checkpoint buffer before running the math pass (only once per sample start). */
   clearCheckpoint: boolean;
 
-  /**
-   * Blend weight for ping-pong temporal accumulation in the shader:
-   *   - 0.0  → replace prev buffer entirely (first cycle, or any INTERACT frame)
-   *   - 1/N  → blend: mix(prev, current, 1/N) for the Nth accumulated cycle
-   * Only applied if this pass finalizes the geometry accumulation frame.
-   */
-  blendWeight: number;
-
-  /** Sub-pixel jitter offsets in UV space. 0.0 when blendWeight == 0. */
+  /** Sub-pixel jitter offsets in NDC space. 0.0 for Sample 0 and INTERACT frames. */
   jitterX: number;
   jitterY: number;
 

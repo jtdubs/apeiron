@@ -216,6 +216,8 @@ export class RenderOrchestrator {
       effectiveTargetMet,
       didLastFrameDispatch,
       requestResolveForCycling,
+      theme.aaSamples ?? 16,
+      clampedDt,
     );
 
     if (!command) {

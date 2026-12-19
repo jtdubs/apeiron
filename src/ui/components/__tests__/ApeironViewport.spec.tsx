@@ -218,7 +218,7 @@ describe('ApeironViewport Orchestration', () => {
     expect(desc.context.cr).toBeCloseTo(-0.8);
   });
 
-  it('resets accumulationCount (blendWeight=0) strictly on geometry change', async () => {
+  it('resets accumulation (Sample 0 on g_buffer_0) strictly on geometry change', async () => {
     act(() => {
       viewportStore.setState({ zoom: 1.0, interactionState: 'STATIC', anchorCr: '-0.8' });
     });
@@ -234,19 +234,24 @@ describe('ApeironViewport Orchestration', () => {
       vi.advanceTimersByTime(16);
     });
 
-    // First frame: accumulationCount=0 → blendWeight=0.0 always (replace prev buffer).
+    // First frame: Sample 0 DEEPENING on g_buffer_0 (loadCheckpoint=false, writeToScratch=false).
     expect(renderFrameMock).toHaveBeenCalled();
     let desc: RenderFrameDescriptor = renderFrameMock.mock.calls[0][0];
-    expect(desc.command.blendWeight).toBe(0.0);
+    expect(desc.command.loadCheckpoint).toBe(false);
+    expect(desc.command.writeToScratch).toBe(false);
+    expect(desc.command.presentAccum).toBe(false);
 
     renderFrameMock.mockClear();
 
-    // Second frame: accumulationCount=1 → blendWeight = 1/2.
+    // Second frame: Sample 0 completed -> commits Sample 0 and starts Sample 1 on g_buffer_scratch.
     act(() => {
       vi.advanceTimersByTime(16);
     });
     desc = renderFrameMock.mock.calls[0][0];
-    expect(desc.command.blendWeight).toBeCloseTo(1.0 / 2);
+    expect(desc.command.writeToScratch).toBe(true);
+    expect(desc.command.commitAccumSample).toBe(true);
+    expect(desc.command.clearAccum).toBe(true);
+    expect(desc.command.presentAccum).toBe(true);
 
     renderFrameMock.mockClear();
 
@@ -260,9 +265,12 @@ describe('ApeironViewport Orchestration', () => {
       vi.advanceTimersByTime(16);
     });
 
-    // blendWeight must be 0.0 again — geometry change resets accumulationCount to 0
+    // Geometry change resets to fresh Sample 0 on g_buffer_0
     desc = renderFrameMock.mock.calls[0][0];
-    expect(desc.command.blendWeight).toBe(0.0);
+    expect(desc.command.loadCheckpoint).toBe(false);
+    expect(desc.command.writeToScratch).toBe(false);
+    expect(desc.command.commitAccumSample).toBe(false);
+    expect(desc.command.presentAccum).toBe(false);
   });
 
   it('commits aspect-locked Shift+drag box-zoom while keeping interactionState STATIC', () => {

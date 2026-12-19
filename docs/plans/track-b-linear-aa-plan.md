@@ -50,7 +50,7 @@ Operational batch plan for **Track B** of [feature-analysis.md](../backlog/featu
   - **Verification Tier:** Tier 2 (Headless WebGPU / Deno) — `npm run presubmit`.
   - **Suggested Worktree Name:** `.worktrees/track-b-linear-accum-core`
 
-- [ ] **Batch 2: Live Viewport Hybrid Dual-Path FSM, Configurable AA & Legacy Blend Cleanup**
+- [x] **Batch 2: Live Viewport Hybrid Dual-Path FSM, Configurable AA & Legacy Blend Cleanup**
   - **Scope & Primary Files:**
     - `src/ui/stores/renderStore.ts`, `src/ui/stores/__tests__/renderStore.spec.ts`, `src/ui/components/ApeironSettingsPanel.tsx`, & `src/ui/components/__tests__/ApeironSettingsPanel.spec.tsx`:
       - Add `aaSamples: 4 | 8 | 16 | 32` (default `16`, persisted in `apeiron-render-store`) with a compact selector inside `ApeironSettingsPanel.tsx` (zero top-bar HUD chrome).

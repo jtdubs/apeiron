@@ -400,37 +400,60 @@ async function main() {
 
     for (let s = 0; s < samples; s++) {
       const [jx, jy] = JITTER_4X[s % JITTER_4X.length];
+      const context = {
+        zr: isDeep ? 0 : parseFloat(preset.anchorZr),
+        zi: isDeep ? 0 : parseFloat(preset.anchorZi),
+        cr: isDeep ? 0 : parseFloat(preset.anchorCr),
+        ci: isDeep ? 0 : parseFloat(preset.anchorCi),
+        zoom: floatExpToNumber(preset.zoomExp),
+        zoomExp: preset.zoomExp,
+        panOffsetX,
+        panOffsetY,
+        computeMaxIter: maxIter,
+        paletteMaxIter: maxIter,
+        sliceAngle: preset.sliceAngle,
+        exponent: preset.exponent,
+        effectiveMathMode: mathMode,
+        skipIter: 0,
+        debugViewMode: 0,
+      };
       pm.render(targetView, shot.width, shot.height, {
-        context: {
-          zr: isDeep ? 0 : parseFloat(preset.anchorZr),
-          zi: isDeep ? 0 : parseFloat(preset.anchorZi),
-          cr: isDeep ? 0 : parseFloat(preset.anchorCr),
-          ci: isDeep ? 0 : parseFloat(preset.anchorCi),
-          zoom: floatExpToNumber(preset.zoomExp),
-          zoomExp: preset.zoomExp,
-          panOffsetX,
-          panOffsetY,
-          computeMaxIter: maxIter,
-          paletteMaxIter: maxIter,
-          sliceAngle: preset.sliceAngle,
-          exponent: preset.exponent,
-          effectiveMathMode: mathMode,
-          skipIter: 0,
-          debugViewMode: 0,
-        },
+        context,
         command: {
           renderScale: 1.0,
           stepLimit: maxIter,
           loadCheckpoint: false,
-          advancePingPong: true,
           clearCheckpoint: true,
-          blendWeight: s === 0 ? 0.0 : s / (s + 1),
           jitterX: (jx * 2.0) / shot.width,
           jitterY: (jy * 2.0) / shot.height,
+          writeToScratch: samples > 1 && s > 0,
+          commitAccumSample: false,
+          presentAccum: false,
         },
         theme: theme as never,
       });
       await device.queue.onSubmittedWorkDone();
+
+      if (samples > 1) {
+        pm.render(targetView, shot.width, shot.height, {
+          context,
+          command: {
+            renderScale: 1.0,
+            stepLimit: 0,
+            loadCheckpoint: false,
+            clearCheckpoint: false,
+            jitterX: 0.0,
+            jitterY: 0.0,
+            resolveOnly: true,
+            commitAccumSample: true,
+            commitFromScratch: s > 0,
+            clearAccum: s === 0,
+            presentAccum: s === samples - 1,
+          },
+          theme: theme as never,
+        });
+        await device.queue.onSubmittedWorkDone();
+      }
     }
 
     const rgba = await readRgbaTexture(device, targetTexture, shot.width, shot.height);

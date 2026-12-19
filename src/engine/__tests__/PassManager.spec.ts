@@ -282,9 +282,7 @@ const createPassManagerTestEnv = (options?: {
       renderScale: 1.0,
       stepLimit: 500,
       loadCheckpoint,
-      advancePingPong: !loadCheckpoint,
       clearCheckpoint: false,
-      blendWeight: 0.0,
       jitterX: 0,
       jitterY: 0,
     },
@@ -803,6 +801,88 @@ describe('PassManager Linear Accumulation Pipeline', () => {
 
     expect(callOrder).toEqual(['render:load', 'render:clear']);
 
+    pm.destroy();
+  });
+
+  it('bypasses presentAccum when debugViewMode > 0.5 and skips commitAccumSample when pipeline is cold', async () => {
+    const { pm, device, mockEncoder, targetView, makeDesc } = createPassManagerTestEnv();
+    await Promise.resolve();
+
+    const createRenderPipelineMock = device.createRenderPipeline as ReturnType<typeof vi.fn>;
+    const fsMainPipeline = createRenderPipelineMock.mock.results[0].value;
+    const fsAccumLinearPipeline = createRenderPipelineMock.mock.results[1].value;
+    const fsPresentAccumPipeline = createRenderPipelineMock.mock.results[2].value;
+
+    // Give each render pipeline a distinct mock identity
+    const resolvePipe = { id: 'fs_main' };
+    const accumPipe = { id: 'fs_accum_linear' };
+    const presentPipe = { id: 'fs_present_accum' };
+    expect(fsMainPipeline).toBeDefined();
+    expect(fsAccumLinearPipeline).toBeDefined();
+    expect(fsPresentAccumPipeline).toBeDefined();
+    // Recreate a PassManager with distinct pipeline objects so setPipeline calls can be asserted directly
+    createRenderPipelineMock.mockReset();
+    createRenderPipelineMock
+      .mockReturnValueOnce(resolvePipe)
+      .mockReturnValueOnce(accumPipe)
+      .mockReturnValueOnce(presentPipe);
+
+    const pmDistinct = new PassManager(device, 16, 16, 'bgra8unorm', 'math', 'resolve', 'hist', {
+      disableTimestampQueries: true,
+    });
+    await Promise.resolve();
+
+    // Prime _hasEverAccumulated with Sample 0
+    const s0 = makeDesc(false);
+    s0.command.writeToScratch = false;
+    pmDistinct.render(targetView, 16, 16, s0);
+    const gBuffer0 = pmDistinct.getActiveGBuffer();
+
+    // Write to scratch updates getActiveGBuffer deterministically
+    const s1 = makeDesc(false);
+    s1.command.writeToScratch = true;
+    pmDistinct.render(targetView, 16, 16, s1);
+    const gBufferScratch = pmDistinct.getActiveGBuffer();
+    expect(gBufferScratch).not.toBe(gBuffer0);
+
+    // 1. debugViewMode > 0.5 MUST bypass presentAccum (uses fs_main, never fs_present_accum)
+    const usedPipelines: unknown[] = [];
+    mockEncoder.beginRenderPass.mockImplementation(() => ({
+      setPipeline: vi.fn((p: unknown) => usedPipelines.push(p)),
+      setBindGroup: vi.fn(),
+      draw: vi.fn(),
+      end: vi.fn(),
+    }));
+
+    const debugDesc = makeDesc(false);
+    debugDesc.context.debugViewMode = 1;
+    debugDesc.command.resolveOnly = true;
+    debugDesc.command.presentAccum = true;
+    pmDistinct.render(targetView, 16, 16, debugDesc);
+    expect(usedPipelines).toEqual([resolvePipe]);
+
+    // 2. Cold compute pipeline (!accumPipeline) MUST skip commitAccumSample and set didLastFrameDispatch=false
+    usedPipelines.length = 0;
+    const coldDeferred = createDeferred<GPUComputePipeline>();
+    (device.createComputePipelineAsync as ReturnType<typeof vi.fn>).mockReturnValueOnce(
+      coldDeferred.promise,
+    );
+
+    const coldDesc = makeDesc(false);
+    // Request a non-precompiled combination (exponent 2.5 -> branchMode 0, mathMode 2)
+    coldDesc.context.exponent = 2.5;
+    coldDesc.context.effectiveMathMode = 2;
+    coldDesc.command.writeToScratch = true;
+    coldDesc.command.commitAccumSample = true;
+    coldDesc.command.clearAccum = true;
+    coldDesc.command.presentAccum = true;
+    pmDistinct.render(targetView, 16, 16, coldDesc);
+
+    expect(pmDistinct.didLastFrameDispatch).toBe(false);
+    expect(usedPipelines).not.toContain(accumPipe);
+    expect(usedPipelines).toEqual([presentPipe]);
+
+    pmDistinct.destroy();
     pm.destroy();
   });
 });

@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { useStore } from 'zustand';
-import { renderStore, THEMES, type ColoringMode } from '../stores/renderStore';
+import { renderStore, THEMES, type AaSampleCount, type ColoringMode } from '../stores/renderStore';
 import { viewportStore } from '../stores/viewportStore';
 import { generateRandomPalette } from '../../util/paletteRandomizer';
 import { ScrubbableNumber } from './ScrubbableNumber';
@@ -59,6 +59,21 @@ export const ApeironSettingsPanel: React.FC<{
               <option value="ds">Double-Single (Medium-Deep)</option>
               <option value="perturbation">Perturbation + BLA (Ultra-Deep)</option>
             </select>
+
+            <div className="hud-settings-label">Anti-Aliasing</div>
+            <div className="hud-settings-segmented" role="group" aria-label="Anti-Aliasing">
+              {([4, 8, 16, 32] as const).map((samples: AaSampleCount) => (
+                <button
+                  key={samples}
+                  type="button"
+                  aria-pressed={state.aaSamples === samples}
+                  className={`hud-settings-seg-btn ${state.aaSamples === samples ? 'is-active' : ''}`}
+                  onClick={() => state.setAaSamples(samples)}
+                >
+                  {samples}×
+                </button>
+              ))}
+            </div>
           </div>
 
           {/* Theme Pipeline */}

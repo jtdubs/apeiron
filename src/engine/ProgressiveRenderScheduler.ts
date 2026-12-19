@@ -2,6 +2,8 @@ import type { MathContext, ExecutionCommand } from './RenderFrameDescriptor';
 import { TelemetryRegistry, type TelemetryChannel } from './debug/TelemetryRegistry';
 import { FLOAT_EXP_ZERO, floatExpEquals, floatExpFromNumber } from '../util/floatExp';
 
+export const THEME_SETTLE_DEBOUNCE_MS = 180;
+
 export function contextsEqual(a: MathContext, b: MathContext): boolean {
   const aZoomExp = a.zoomExp ?? floatExpFromNumber(a.zoom);
   const bZoomExp = b.zoomExp ?? floatExpFromNumber(b.zoom);
@@ -25,7 +27,8 @@ export function contextsEqual(a: MathContext, b: MathContext): boolean {
     a.paletteMaxIter === b.paletteMaxIter &&
     a.exponent === b.exponent &&
     a.sliceAngle === b.sliceAngle &&
-    a.skipIter === b.skipIter
+    a.skipIter === b.skipIter &&
+    a.debugViewMode === b.debugViewMode
   );
 }
 
@@ -33,6 +36,10 @@ interface SchedulerSnapshot {
   accumulationCount: number;
   isDeepening: boolean;
   isFirstSlice: boolean;
+  isSettled: boolean;
+  isThemePreview: boolean;
+  themeSettleMs: number;
+  wasColorCycling: boolean;
   cycleJitterX: number;
   cycleJitterY: number;
   lastContext: MathContext | null;
@@ -45,6 +52,10 @@ export class ProgressiveRenderScheduler {
   private accumulationCount = 0;
   private isDeepening = true;
   private isFirstSlice = true;
+  private isSettled = false;
+  private isThemePreview = false;
+  private themeSettleMs = 0;
+  private wasColorCycling = false;
   private cycleJitterX = 0;
   private cycleJitterY = 0;
   private pendingRollback: SchedulerSnapshot | null = null;
@@ -63,9 +74,7 @@ export class ProgressiveRenderScheduler {
     ci: TelemetryChannel;
     stepLimit: TelemetryChannel;
     loadCheckpoint: TelemetryChannel;
-    advancePingPong: TelemetryChannel;
     clearCheckpoint: TelemetryChannel;
-    blendWeight: TelemetryChannel;
     jitterX: TelemetryChannel;
     jitterY: TelemetryChannel;
   };
@@ -74,8 +83,6 @@ export class ProgressiveRenderScheduler {
   private lastCanvasSizeVersion = -1;
   private lastThemeVersion = -1;
   private lastRenderScale = 1.0;
-
-  private readonly MAX_ACCUM_FRAMES = 16;
 
   constructor() {
     const reg = TelemetryRegistry.getInstance();
@@ -174,25 +181,11 @@ export class ProgressiveRenderScheduler {
         type: 'digital',
         retention: 'lapse',
       }),
-      advancePingPong: reg.register({
-        id: 'cmd.advancePingPong',
-        label: 'Advance Ping-Pong',
-        group: 'Execution',
-        type: 'digital',
-        retention: 'lapse',
-      }),
       clearCheckpoint: reg.register({
         id: 'cmd.clearCheckpoint',
         label: 'Clear Checkpoint',
         group: 'Execution',
         type: 'digital',
-        retention: 'lapse',
-      }),
-      blendWeight: reg.register({
-        id: 'cmd.blendWeight',
-        label: 'Blend Weight',
-        group: 'Execution',
-        type: 'analog',
         retention: 'lapse',
       }),
       jitterX: reg.register({
@@ -220,145 +213,29 @@ export class ProgressiveRenderScheduler {
     return this.isDeepening;
   }
 
-  public update(
+  private computeR2Jitter(sampleIndex: number, canvasWidth: number, canvasHeight: number): void {
+    // R2 low-discrepancy quasi-random sub-pixel sequence (faster, cleaner convergence than Math.random)
+    const rx = ((sampleIndex * 0.7548776662466927) % 1.0) - 0.5;
+    const ry = ((sampleIndex * 0.5698402909980532) % 1.0) - 0.5;
+    this.cycleJitterX = rx * (2.0 / canvasWidth);
+    this.cycleJitterY = ry * (2.0 / canvasHeight);
+  }
+
+  private emitComputeCommand(
     context: MathContext,
     isInteracting: boolean,
-    isWorkerBusy: boolean,
     canvasSizeVersion: number,
     themeVersion: number,
     snapshotRenderScale: number,
-    canvasWidth: number,
-    canvasHeight: number,
-    stepLimit: number,
-    isTargetMet: boolean,
-    didLastFrameDispatch: boolean = true,
-    isColorCycling: boolean = false,
-  ): ExecutionCommand | null {
-    // If the previous compute command was skipped by PassManager (e.g. cold async pipeline
-    // still compiling), roll back the uncommitted transition so the next frame replays the
-    // exact fresh slice (loadCheckpoint=false, advancePingPong=true) rather than resuming
-    // from a stale checkpointBuffer belonging to the previous math mode or bookmark.
-    if (!didLastFrameDispatch && this.pendingRollback) {
-      this.accumulationCount = this.pendingRollback.accumulationCount;
-      this.isDeepening = this.pendingRollback.isDeepening;
-      this.isFirstSlice = this.pendingRollback.isFirstSlice;
-      this.cycleJitterX = this.pendingRollback.cycleJitterX;
-      this.cycleJitterY = this.pendingRollback.cycleJitterY;
-      this.lastContext = this.pendingRollback.lastContext;
-      this.lastCanvasSizeVersion = this.pendingRollback.lastCanvasSizeVersion;
-      this.lastThemeVersion = this.pendingRollback.lastThemeVersion;
-      this.lastRenderScale = this.pendingRollback.lastRenderScale;
-    } else if (didLastFrameDispatch) {
-      this.pendingRollback = null;
-    }
-
-    const preState: SchedulerSnapshot = {
-      accumulationCount: this.accumulationCount,
-      isDeepening: this.isDeepening,
-      isFirstSlice: this.isFirstSlice,
-      cycleJitterX: this.cycleJitterX,
-      cycleJitterY: this.cycleJitterY,
-      lastContext: this.lastContext,
-      lastCanvasSizeVersion: this.lastCanvasSizeVersion,
-      lastThemeVersion: this.lastThemeVersion,
-      lastRenderScale: this.lastRenderScale,
-    };
-
-    let invalidated = false;
-
-    if (!this.lastContext) {
-      invalidated = true;
-    } else if (!contextsEqual(this.lastContext, context)) {
-      invalidated = true;
-    } else if (this.lastCanvasSizeVersion !== canvasSizeVersion) {
-      invalidated = true;
-    } else if (this.lastRenderScale !== snapshotRenderScale) {
-      invalidated = true;
-    }
-
-    const themeChanged = this.lastThemeVersion !== themeVersion;
-
-    if (invalidated || isInteracting) {
-      this.accumulationCount = 0;
-      this.isDeepening = true;
-      this.isFirstSlice = true;
-      this.cycleJitterX = 0;
-      this.cycleJitterY = 0;
-    } else if (isTargetMet && this.isDeepening) {
-      this.isDeepening = false;
-      this.accumulationCount++;
-      this.isFirstSlice = true;
-    } else if (!this.isDeepening) {
-      if (isTargetMet && this.accumulationCount < this.MAX_ACCUM_FRAMES) {
-        this.accumulationCount++;
-        this.isFirstSlice = true;
-      } else {
-        this.isFirstSlice = false;
-      }
-    } else {
-      this.isFirstSlice = false;
-    }
-
-    if (!isInteracting && this.accumulationCount >= this.MAX_ACCUM_FRAMES) {
-      this.channels.mode.set(3);
-      if (themeChanged || isColorCycling) {
-        if (themeChanged) {
-          this.lastThemeVersion = themeVersion;
-        }
-        return {
-          renderScale: this.lastRenderScale,
-          stepLimit: 0,
-          loadCheckpoint: true,
-          advancePingPong: false,
-          clearCheckpoint: false,
-          blendWeight: 0.0,
-          jitterX: 0.0,
-          jitterY: 0.0,
-          resolveOnly: true,
-        };
-      }
-      return null; // RESOLVED state
-    }
-
-    const mode = this.getPipelineMode(isInteracting, isWorkerBusy);
-    if (mode === 'REBASING_WAIT') {
-      this.channels.mode.set(4);
-      return null; // Suspend execution while Rust calculates multi-reference offsets
-    }
-
-    const isFirstSliceVal = this.isFirstSlice;
-
-    const advancePingPong = isFirstSliceVal;
-    const clearCheckpoint = isFirstSliceVal && this.accumulationCount > 0;
-
-    const blendWeight = this.accumulationCount > 0 ? 1.0 / (this.accumulationCount + 1) : 0.0;
-    const loadCheckpoint = this.accumulationCount > 0 || !isFirstSliceVal;
-
-    if (advancePingPong && !isInteracting && this.accumulationCount > 0) {
-      // R2 low-discrepancy quasi-random sub-pixel sequence (faster, cleaner convergence than Math.random)
-      const n = this.accumulationCount;
-      const rx = ((n * 0.7548776662466927) % 1.0) - 0.5;
-      const ry = ((n * 0.5698402909980532) % 1.0) - 0.5;
-      this.cycleJitterX = rx * (2.0 / canvasWidth);
-      this.cycleJitterY = ry * (2.0 / canvasHeight);
-    }
-
+    command: ExecutionCommand,
+    preState: SchedulerSnapshot,
+  ): ExecutionCommand {
     this.lastContext = context;
     this.lastCanvasSizeVersion = canvasSizeVersion;
     this.lastThemeVersion = themeVersion;
     this.lastRenderScale = snapshotRenderScale;
 
-    const command: ExecutionCommand = {
-      renderScale: snapshotRenderScale,
-      stepLimit,
-      loadCheckpoint,
-      advancePingPong,
-      clearCheckpoint,
-      blendWeight,
-      jitterX: this.cycleJitterX,
-      jitterY: this.cycleJitterY,
-    };
-
+    const mode = this.getPipelineMode(isInteracting, false);
     const modeVal = mode === 'INTERACT' ? 0 : mode === 'DEEPENING' ? 1 : 2;
 
     this.channels.mode.set(modeVal);
@@ -376,9 +253,7 @@ export class ProgressiveRenderScheduler {
 
     this.channels.stepLimit.set(command.stepLimit);
     this.channels.loadCheckpoint.set(command.loadCheckpoint ? 1 : 0);
-    this.channels.advancePingPong.set(command.advancePingPong ? 1 : 0);
     this.channels.clearCheckpoint.set(command.clearCheckpoint ? 1 : 0);
-    this.channels.blendWeight.set(command.blendWeight);
     this.channels.jitterX.set(command.jitterX);
     this.channels.jitterY.set(command.jitterY);
 
@@ -386,6 +261,505 @@ export class ProgressiveRenderScheduler {
     this.pendingRollback = preState;
 
     return command;
+  }
+
+  public update(
+    context: MathContext,
+    isInteracting: boolean,
+    isWorkerBusy: boolean,
+    canvasSizeVersion: number,
+    themeVersion: number,
+    snapshotRenderScale: number,
+    canvasWidth: number,
+    canvasHeight: number,
+    stepLimit: number,
+    isTargetMet: boolean,
+    didLastFrameDispatch: boolean = true,
+    isColorCycling: boolean = false,
+    aaSamples: number = 16,
+    dtMs: number = 0,
+  ): ExecutionCommand | null {
+    // If the previous compute command was skipped by PassManager (e.g. cold async pipeline
+    // still compiling), roll back the uncommitted transition so the next frame replays the
+    // exact fresh slice (loadCheckpoint=false) rather than resuming from a stale checkpointBuffer
+    // belonging to the previous math mode or bookmark.
+    if (!didLastFrameDispatch && this.pendingRollback) {
+      this.accumulationCount = this.pendingRollback.accumulationCount;
+      this.isDeepening = this.pendingRollback.isDeepening;
+      this.isFirstSlice = this.pendingRollback.isFirstSlice;
+      this.isSettled = this.pendingRollback.isSettled;
+      this.isThemePreview = this.pendingRollback.isThemePreview;
+      this.themeSettleMs = this.pendingRollback.themeSettleMs;
+      this.wasColorCycling = this.pendingRollback.wasColorCycling;
+      this.cycleJitterX = this.pendingRollback.cycleJitterX;
+      this.cycleJitterY = this.pendingRollback.cycleJitterY;
+      this.lastContext = this.pendingRollback.lastContext;
+      this.lastCanvasSizeVersion = this.pendingRollback.lastCanvasSizeVersion;
+      this.lastThemeVersion = this.pendingRollback.lastThemeVersion;
+      this.lastRenderScale = this.pendingRollback.lastRenderScale;
+    } else if (didLastFrameDispatch) {
+      this.pendingRollback = null;
+    }
+
+    const preState: SchedulerSnapshot = {
+      accumulationCount: this.accumulationCount,
+      isDeepening: this.isDeepening,
+      isFirstSlice: this.isFirstSlice,
+      isSettled: this.isSettled,
+      isThemePreview: this.isThemePreview,
+      themeSettleMs: this.themeSettleMs,
+      wasColorCycling: this.wasColorCycling,
+      cycleJitterX: this.cycleJitterX,
+      cycleJitterY: this.cycleJitterY,
+      lastContext: this.lastContext,
+      lastCanvasSizeVersion: this.lastCanvasSizeVersion,
+      lastThemeVersion: this.lastThemeVersion,
+      lastRenderScale: this.lastRenderScale,
+    };
+
+    const effectiveAaSamples = Math.max(1, Math.floor(aaSamples));
+    const isDebugView = context.debugViewMode > 0.5;
+    const safeDtMs = Math.max(0, Number.isFinite(dtMs) ? dtMs : 0);
+
+    let invalidated = false;
+    if (!this.lastContext) {
+      invalidated = true;
+    } else if (!contextsEqual(this.lastContext, context)) {
+      invalidated = true;
+    } else if (this.lastCanvasSizeVersion !== canvasSizeVersion) {
+      invalidated = true;
+    } else if (this.lastRenderScale !== snapshotRenderScale) {
+      invalidated = true;
+    }
+
+    const themeChanged = this.lastThemeVersion !== themeVersion;
+
+    // ── 1. Invalidated or Interactive (Sample 0 / Direct g_buffer_0) ─────────
+    if (invalidated || isInteracting) {
+      this.accumulationCount = 0;
+      this.isDeepening = true;
+      this.isFirstSlice = true;
+      this.isSettled = false;
+      this.isThemePreview = false;
+      this.themeSettleMs = 0;
+      this.wasColorCycling = isColorCycling;
+      this.cycleJitterX = 0;
+      this.cycleJitterY = 0;
+
+      if (this.getPipelineMode(isInteracting, isWorkerBusy) === 'REBASING_WAIT') {
+        this.channels.mode.set(4);
+        return null;
+      }
+
+      return this.emitComputeCommand(
+        context,
+        isInteracting,
+        canvasSizeVersion,
+        themeVersion,
+        snapshotRenderScale,
+        {
+          renderScale: snapshotRenderScale,
+          stepLimit,
+          loadCheckpoint: false,
+          clearCheckpoint: false,
+          jitterX: 0,
+          jitterY: 0,
+          writeToScratch: false,
+          commitAccumSample: false,
+          commitFromScratch: false,
+          clearAccum: false,
+          presentAccum: false,
+          skipHistogramDispatch: false,
+        },
+        preState,
+      );
+    }
+
+    // ── 2. DEEPENING (Sample 0 in g_buffer_0) ────────────────────────────────
+    if (this.isDeepening) {
+      if (!isTargetMet) {
+        if (this.getPipelineMode(false, isWorkerBusy) === 'REBASING_WAIT') {
+          this.channels.mode.set(4);
+          return null;
+        }
+        this.wasColorCycling = isColorCycling;
+        return this.emitComputeCommand(
+          context,
+          false,
+          canvasSizeVersion,
+          themeVersion,
+          snapshotRenderScale,
+          {
+            renderScale: snapshotRenderScale,
+            stepLimit,
+            loadCheckpoint: true,
+            clearCheckpoint: false,
+            jitterX: 0,
+            jitterY: 0,
+            writeToScratch: false,
+            commitAccumSample: false,
+            commitFromScratch: false,
+            clearAccum: false,
+            presentAccum: false,
+            skipHistogramDispatch: false,
+          },
+          preState,
+        );
+      }
+
+      // Sample 0 just completed in g_buffer_0.
+      this.isDeepening = false;
+      this.lastContext = context;
+      this.lastCanvasSizeVersion = canvasSizeVersion;
+      this.lastThemeVersion = themeVersion;
+      this.lastRenderScale = snapshotRenderScale;
+
+      if (isDebugView) {
+        this.accumulationCount = effectiveAaSamples;
+        this.isSettled = true;
+        this.isThemePreview = false;
+        this.themeSettleMs = 0;
+        this.wasColorCycling = isColorCycling;
+        this.channels.mode.set(3);
+        return null;
+      }
+
+      if (isColorCycling) {
+        this.accumulationCount = 0;
+        this.isSettled = false;
+        this.isThemePreview = true;
+        this.themeSettleMs = THEME_SETTLE_DEBOUNCE_MS;
+        this.wasColorCycling = true;
+        this.channels.mode.set(3);
+        return {
+          renderScale: this.lastRenderScale,
+          stepLimit: 0,
+          loadCheckpoint: true,
+          clearCheckpoint: false,
+          jitterX: 0,
+          jitterY: 0,
+          resolveOnly: true,
+          writeToScratch: false,
+          commitAccumSample: false,
+          commitFromScratch: false,
+          clearAccum: false,
+          presentAccum: false,
+          skipHistogramDispatch: false,
+        };
+      }
+
+      if (effectiveAaSamples <= 1) {
+        this.accumulationCount = 1;
+        this.isSettled = true;
+        this.isThemePreview = false;
+        this.themeSettleMs = 0;
+        this.wasColorCycling = false;
+        this.channels.mode.set(3);
+        return {
+          renderScale: this.lastRenderScale,
+          stepLimit: 0,
+          loadCheckpoint: true,
+          clearCheckpoint: false,
+          jitterX: 0,
+          jitterY: 0,
+          resolveOnly: true,
+          writeToScratch: false,
+          commitAccumSample: true,
+          commitFromScratch: false,
+          clearAccum: true,
+          presentAccum: true,
+          skipHistogramDispatch: false,
+        };
+      }
+
+      if (this.getPipelineMode(false, isWorkerBusy) === 'REBASING_WAIT') {
+        this.isDeepening = true;
+        this.channels.mode.set(4);
+        return null;
+      }
+
+      // Commit Sample 0 from g_buffer_0 into accum_color and start Sample 1 in g_buffer_scratch.
+      this.accumulationCount = 1;
+      this.isSettled = false;
+      this.isThemePreview = false;
+      this.themeSettleMs = 0;
+      this.isFirstSlice = true;
+      this.wasColorCycling = false;
+      this.computeR2Jitter(1, canvasWidth, canvasHeight);
+
+      return this.emitComputeCommand(
+        context,
+        false,
+        canvasSizeVersion,
+        themeVersion,
+        snapshotRenderScale,
+        {
+          renderScale: snapshotRenderScale,
+          stepLimit,
+          loadCheckpoint: true,
+          clearCheckpoint: true,
+          jitterX: this.cycleJitterX,
+          jitterY: this.cycleJitterY,
+          writeToScratch: true,
+          commitAccumSample: true,
+          commitFromScratch: false,
+          clearAccum: true,
+          presentAccum: true,
+          skipHistogramDispatch: false,
+        },
+        preState,
+      );
+    }
+
+    // ── 3. Sample 0 is complete: Debug View bypass ───────────────────────────
+    if (isDebugView) {
+      this.channels.mode.set(3);
+      if (themeChanged || isColorCycling) {
+        this.lastThemeVersion = themeVersion;
+        return {
+          renderScale: this.lastRenderScale,
+          stepLimit: 0,
+          loadCheckpoint: true,
+          clearCheckpoint: false,
+          jitterX: 0,
+          jitterY: 0,
+          resolveOnly: true,
+          writeToScratch: false,
+          commitAccumSample: false,
+          commitFromScratch: false,
+          clearAccum: false,
+          presentAccum: false,
+          skipHistogramDispatch: false,
+        };
+      }
+      return null;
+    }
+
+    // ── 4. Instant 60fps Theme Scrubbing & Color Cycling (g_buffer_0 preview) ─
+    if (themeChanged || isColorCycling) {
+      this.lastThemeVersion = themeVersion;
+      this.isThemePreview = true;
+      this.themeSettleMs = THEME_SETTLE_DEBOUNCE_MS;
+      this.wasColorCycling = isColorCycling;
+      this.channels.mode.set(3);
+      return {
+        renderScale: this.lastRenderScale,
+        stepLimit: 0,
+        loadCheckpoint: true,
+        clearCheckpoint: false,
+        jitterX: 0,
+        jitterY: 0,
+        resolveOnly: true,
+        writeToScratch: false,
+        commitAccumSample: false,
+        commitFromScratch: false,
+        clearAccum: false,
+        presentAccum: false,
+        skipHistogramDispatch: false,
+      };
+    }
+
+    if (this.wasColorCycling) {
+      this.wasColorCycling = false;
+      this.isThemePreview = true;
+      this.themeSettleMs = THEME_SETTLE_DEBOUNCE_MS;
+    }
+
+    if (this.isThemePreview) {
+      this.themeSettleMs = Math.max(0, this.themeSettleMs - safeDtMs);
+      if (this.themeSettleMs > 0) {
+        this.channels.mode.set(3);
+        return null;
+      }
+
+      // Settle debounce expired: re-commit Sample 0 from g_buffer_0 without recomputing Sample 0.
+      if (effectiveAaSamples <= 1) {
+        this.isThemePreview = false;
+        this.isSettled = true;
+        this.accumulationCount = 1;
+        this.channels.mode.set(3);
+        return {
+          renderScale: this.lastRenderScale,
+          stepLimit: 0,
+          loadCheckpoint: true,
+          clearCheckpoint: false,
+          jitterX: 0,
+          jitterY: 0,
+          resolveOnly: true,
+          writeToScratch: false,
+          commitAccumSample: true,
+          commitFromScratch: false,
+          clearAccum: true,
+          presentAccum: true,
+          skipHistogramDispatch: false,
+        };
+      }
+
+      if (this.getPipelineMode(false, isWorkerBusy) === 'REBASING_WAIT') {
+        this.channels.mode.set(4);
+        return null;
+      }
+
+      this.isThemePreview = false;
+      this.isSettled = false;
+      this.accumulationCount = 1;
+      this.isFirstSlice = true;
+      this.computeR2Jitter(1, canvasWidth, canvasHeight);
+
+      return this.emitComputeCommand(
+        context,
+        false,
+        canvasSizeVersion,
+        themeVersion,
+        snapshotRenderScale,
+        {
+          renderScale: snapshotRenderScale,
+          stepLimit,
+          loadCheckpoint: true,
+          clearCheckpoint: true,
+          jitterX: this.cycleJitterX,
+          jitterY: this.cycleJitterY,
+          writeToScratch: true,
+          commitAccumSample: true,
+          commitFromScratch: false,
+          clearAccum: true,
+          presentAccum: true,
+          skipHistogramDispatch: false,
+        },
+        preState,
+      );
+    }
+
+    // ── 5. Settled / AA Cap Reached (IDLE) ───────────────────────────────────
+    if (this.accumulationCount >= effectiveAaSamples) {
+      this.isSettled = true;
+      this.channels.mode.set(3);
+      return null;
+    }
+
+    // ── 6. Resuming from IDLE after aaSamples was increased ──────────────────
+    if (this.isSettled) {
+      if (this.getPipelineMode(false, isWorkerBusy) === 'REBASING_WAIT') {
+        this.channels.mode.set(4);
+        return null;
+      }
+      this.isSettled = false;
+      this.isFirstSlice = true;
+      this.computeR2Jitter(this.accumulationCount, canvasWidth, canvasHeight);
+
+      return this.emitComputeCommand(
+        context,
+        false,
+        canvasSizeVersion,
+        themeVersion,
+        snapshotRenderScale,
+        {
+          renderScale: snapshotRenderScale,
+          stepLimit,
+          loadCheckpoint: true,
+          clearCheckpoint: true,
+          jitterX: this.cycleJitterX,
+          jitterY: this.cycleJitterY,
+          writeToScratch: true,
+          commitAccumSample: false,
+          commitFromScratch: false,
+          clearAccum: false,
+          presentAccum: true,
+          skipHistogramDispatch: true,
+        },
+        preState,
+      );
+    }
+
+    // ── 7. ACCUMULATING (Samples 1..aaSamples-1 in g_buffer_scratch) ─────────
+    if (isTargetMet) {
+      const nextCount = this.accumulationCount + 1;
+      if (nextCount >= effectiveAaSamples) {
+        // Final sample completed in g_buffer_scratch: emit final resolveOnly commit and settle.
+        this.accumulationCount = nextCount;
+        this.isSettled = true;
+        this.isFirstSlice = false;
+        this.channels.mode.set(3);
+        return {
+          renderScale: this.lastRenderScale,
+          stepLimit: 0,
+          loadCheckpoint: true,
+          clearCheckpoint: false,
+          jitterX: 0,
+          jitterY: 0,
+          resolveOnly: true,
+          writeToScratch: false,
+          commitAccumSample: true,
+          commitFromScratch: true,
+          clearAccum: false,
+          presentAccum: true,
+          skipHistogramDispatch: true,
+        };
+      }
+
+      if (this.getPipelineMode(false, isWorkerBusy) === 'REBASING_WAIT') {
+        this.channels.mode.set(4);
+        return null;
+      }
+
+      // Commit completed sample from g_buffer_scratch and start computing next sample.
+      this.accumulationCount = nextCount;
+      this.isFirstSlice = true;
+      this.computeR2Jitter(this.accumulationCount, canvasWidth, canvasHeight);
+
+      return this.emitComputeCommand(
+        context,
+        false,
+        canvasSizeVersion,
+        themeVersion,
+        snapshotRenderScale,
+        {
+          renderScale: snapshotRenderScale,
+          stepLimit,
+          loadCheckpoint: true,
+          clearCheckpoint: true,
+          jitterX: this.cycleJitterX,
+          jitterY: this.cycleJitterY,
+          writeToScratch: true,
+          commitAccumSample: true,
+          commitFromScratch: true,
+          clearAccum: false,
+          presentAccum: true,
+          skipHistogramDispatch: true,
+        },
+        preState,
+      );
+    }
+
+    // Mid-deepening continuation slice of current sample in g_buffer_scratch:
+    // keep presenting accum_color for zero flicker.
+    if (this.getPipelineMode(false, isWorkerBusy) === 'REBASING_WAIT') {
+      this.channels.mode.set(4);
+      return null;
+    }
+
+    return this.emitComputeCommand(
+      context,
+      false,
+      canvasSizeVersion,
+      themeVersion,
+      snapshotRenderScale,
+      {
+        renderScale: snapshotRenderScale,
+        stepLimit,
+        loadCheckpoint: true,
+        clearCheckpoint: false,
+        jitterX: this.cycleJitterX,
+        jitterY: this.cycleJitterY,
+        writeToScratch: true,
+        commitAccumSample: false,
+        commitFromScratch: false,
+        clearAccum: false,
+        presentAccum: true,
+        skipHistogramDispatch: true,
+      },
+      preState,
+    );
   }
 
   public getPipelineMode(

@@ -272,6 +272,14 @@ export class TestRenderSession {
     this.targetView = this.targetTexture.createView();
   }
 
+  public ensurePipeline(
+    exponentBranchMode = 1.0,
+    mathComputeMode = 0.0,
+    coloringMode = 0.0,
+  ): Promise<GPUComputePipeline> {
+    return this.pm.ensurePipeline(exponentBranchMode, mathComputeMode, coloringMode);
+  }
+
   public renderFrame(options: {
     context?: Partial<MathContext>;
     command?: Partial<ExecutionCommand>;
@@ -296,12 +304,10 @@ export class TestRenderSession {
       },
       command: {
         renderScale: 1.0,
-        blendWeight: 0.0,
         jitterX: 0.0,
         jitterY: 0.0,
         stepLimit: 100,
         loadCheckpoint: false,
-        advancePingPong: true,
         clearCheckpoint: true,
         ...options.command,
       },

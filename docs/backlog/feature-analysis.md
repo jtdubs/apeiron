@@ -53,28 +53,13 @@ flowchart LR
 
 ---
 
-## Track B — Hybrid Post-Coloring Linear Supersampling *(Deep-Dive Evaluation Track)*
+## Track B — Hybrid Post-Coloring Linear Supersampling *(Shipped — Option 1: Hybrid Dual-Path)*
 
-**Problem Statement:**
-Currently, [`core_compute.wgsl`](../../src/engine/shaders/escape/core_compute.wgsl) blends jittered subpixel samples directly in raw G-Buffer space (`mix(prev, out_val, blend_weight)`). Two visual artifacts result:
-1. **Boundary Haloing:** Averaging an interior sample (`iter == max_iter`) with an escaped neighbor (`iter = 500`) yields a synthetic mid-range iteration, creating bright ghost halos around minibrots and thin filaments.
-2. **Frequency Aliasing:** Averaging two escaped samples at `iter = 500` and `iter = 505` under high `colorDensity` resolves the palette at `502.5`—producing a false hue instead of the optical average of both colors.
-
-**Core Tension:**
-Apeiron's Deferred Resolve pipeline enables **instant 60fps tuning** of palette, lighting, and surface modes without recomputing fractal orbits. Naive post-coloring accumulation discards the G-Buffer and breaks that superpower.
-
-### Candidate Architectures to Evaluate
-
-| Approach | How It Works | Instant 60fps Tuning? | VRAM Cost | Quality |
-| :--- | :--- | :--- | :--- | :--- |
-| **Option 1: Hybrid Dual-Path** | Keep Sample 0 in `g_buffer_0` (`rgba32float`). Samples `1..N` compute to a scratch G-Buffer, resolve immediately to linear RGB, and accumulate in `accum_color` (`rgba16float`) with ACES/AgX tone mapping on present. | **Yes** (drops to `g_buffer_0` while scrubbing sliders; re-accumulates AA on release) | +1 `rgba16float` (8 B/px) | True linear-RGB AA at arbitrary `16×+` |
-| **Option 2: Export-Only Linear AA First** | Keep live viewport as-is; implement post-coloring linear RGB accumulation strictly inside [`OffscreenExporter.ts`](../../src/engine/OffscreenExporter.ts) (1080p/4K/8K stills). | **Unchanged** (theme is fixed during export) | +1 tile-sized `rgba16float` (~8 MB) | Print-grade stills; live viewport unchanged |
-| **Option 3: Fixed 4× G-Buffer Array** | Store 4 separate `rgba32float` sample layers and resolve all 4 per pixel in `core_render.wgsl`. | **Yes** (with full 4× AA live) | 4× G-Buffer (64 B/px; ~530 MB @ 4K) | Capped at 4×; risky on mobile/Safari WebGPU |
-
-**Evaluation Criteria Before Committing:**
-- How does `ProgressiveRenderScheduler` FSM handle `themeVersion` changes under Option 1 (instant switch to `g_buffer_0`, debounce before re-accumulating)?
-- How does `Histogram` mode interact with per-sample resolve? (Likely freeze the CDF from Sample 0—just like `OffscreenExporter` already freezes a global CDF—so samples `1..N` don't shift tone mid-accumulation.)
-- Is **Option 2** (Export-Only) the right low-risk first milestone to validate visual improvement on deep-zoom filaments before touching the live `PassManager` FSM?
+**Shipped Architecture:**
+Replaced raw G-Buffer subpixel mixing (`mix(prev, out_val, blend_weight)`) with **Option 1 (Hybrid Dual-Path Linear-RGB Supersampling)** across both the live viewport (`ProgressiveRenderScheduler` + `PassManager`) and tiled offscreen exports (`OffscreenExporter`):
+- Sample 0 persists in `g_buffer_0` (`rgba32float`), while Samples `1..N` compute in `g_buffer_scratch` (`rgba32float`), resolve immediately via `fs_accum_linear` into a single hardware-blended `rgba16float` accumulator (`accum_color`), and present via `fs_present_accum` (`tonemap_and_encode(accum.rgb / max(accum.a, 1.0))`).
+- Eliminates boundary haloing and high-frequency palette aliasing while preserving instant 60fps theme scrubbing and color cycling on `g_buffer_0` with a zero-DOM `180ms` `dtMs` settle debounce before re-accumulating from `g_buffer_0` without recomputing Sample 0.
+- Freezes Sample 0's histogram CDF across Samples `1..N`, exposes a configurable `4× / 8× / 16× / 32×` live AA selector in `ApeironSettingsPanel` (zero top-bar HUD chrome), and removes the legacy `blend_weight` schema field and G-Buffer `mix()` shader path.
 
 ---
 

@@ -110,7 +110,6 @@ export class AccumulationPass {
 
   public getBindGroup(
     pipeline: GPUComputePipeline,
-    prevFrameView: GPUTextureView,
     checkpointBuffer: GPUBuffer,
     completionFlagBuffer: GPUBuffer,
     targetView: GPUTextureView,
@@ -124,7 +123,6 @@ export class AccumulationPass {
       layout: pipeline.getBindGroupLayout(0),
       entries: [
         { binding: 0, resource: { buffer: this.uniformsBuffer } },
-        { binding: 4, resource: prevFrameView },
         { binding: 5, resource: { buffer: checkpointBuffer } },
         { binding: 6, resource: { buffer: completionFlagBuffer } },
         { binding: 7, resource: targetView },
@@ -616,7 +614,7 @@ export class PassManager {
   private primaryTrapDcSqExp = 0;
   private criticalCycleStart = 0;
   private criticalCyclePeriod = 0;
-  private pingPongTargetIsB = false;
+  private lastWriteWasScratch = false;
 
   // Version counters replace string-based diffing.
   // Incremented externally via invalidate() when a genuine re-render is needed.
@@ -920,7 +918,7 @@ export class PassManager {
     this.completionEpoch++;
     this.lastAppliedCompletionSeq = this.completionDispatchSeq;
 
-    this.pingPongTargetIsB = false;
+    this.lastWriteWasScratch = false;
     this.histogramCdfDirty = true;
   }
 
@@ -989,7 +987,7 @@ export class PassManager {
   }
 
   public getActiveGBuffer(): GPUTexture | null {
-    return this.pingPongTargetIsB ? this.gBufferTextureB : this.gBufferTextureA;
+    return this.lastWriteWasScratch ? this.gBufferTextureB : this.gBufferTextureA;
   }
 
   public getAccumColorTexture(): GPUTexture | null {
@@ -1008,7 +1006,7 @@ export class PassManager {
    * state beyond the GPU buffers themselves.
    *
    * Callers (i.e. the RAF loop in ApeironViewport) are responsible for:
-   *   - Computing blendWeight (0.0 = replace, 1/N for Nth accumulated frame)
+   *   - Scheduling Sample 0 (`g_buffer_0`) vs Samples 1..N (`g_buffer_scratch`) and linear commits
    *   - Deciding whether to call render() at all (skip if nothing changed)
    *   - Resetting their accumulation counter on geometry/mode transitions
    */
@@ -1085,7 +1083,6 @@ export class PassManager {
         ref_max_iter: actualRefMaxIter,
         jitter_x: desc.command.jitterX,
         jitter_y: desc.command.jitterY,
-        blend_weight: desc.command.blendWeight,
         render_scale: desc.command.renderScale,
         step_limit: desc.command.stepLimit,
         load_checkpoint: desc.command.loadCheckpoint ? 1.0 : 0.0,
@@ -1106,6 +1103,7 @@ export class PassManager {
         primary_trap_dc_sq_exp: this.primaryTrapDcSqExp,
         critical_cycle_start: this.criticalCycleStart,
         critical_cycle_period: this.criticalCyclePeriod,
+        pad: 0,
       });
       this.device.queue.writeBuffer(
         this.accumPass.uniformsBuffer,
@@ -1227,14 +1225,9 @@ export class PassManager {
     const commandEncoder = this.device.createCommandEncoder();
 
     if (desc.command.resolveOnly) {
-      const commitTex =
-        desc.command.commitFromScratch !== undefined
-          ? desc.command.commitFromScratch
-            ? this.gBufferTextureB
-            : this.gBufferTextureA
-          : this.pingPongTargetIsB
-            ? this.gBufferTextureB
-            : this.gBufferTextureA;
+      const commitTex = desc.command.commitFromScratch
+        ? this.gBufferTextureB
+        : this.gBufferTextureA;
       if (
         desc.theme?.coloringMode === 'histogram' &&
         !desc.command.skipHistogramDispatch &&
@@ -1270,7 +1263,9 @@ export class PassManager {
         );
       } else {
         const displayTex =
-          desc.command.commitFromScratch !== undefined ? this.gBufferTextureA : commitTex;
+          desc.command.commitFromScratch && desc.context.debugViewMode <= 0.5
+            ? this.gBufferTextureB
+            : this.gBufferTextureA;
         const resolveBindGroup0 = this.presentPass.getBindGroup0(displayTex.createView());
         this.presentPass.execute(
           commandEncoder,
@@ -1309,8 +1304,7 @@ export class PassManager {
         );
         this.presentPass.executePresentAccum(commandEncoder, targetView, presentAccumBg0);
       } else {
-        const latestTex = this.pingPongTargetIsB ? this.gBufferTextureB : this.gBufferTextureA;
-        const resolveBindGroup0 = this.presentPass.getBindGroup0(latestTex.createView());
+        const resolveBindGroup0 = this.presentPass.getBindGroup0(this.gBufferTextureA.createView());
         this.presentPass.execute(
           commandEncoder,
           targetView,
@@ -1370,17 +1364,12 @@ export class PassManager {
       this.isQueryReady &&
       this.stagingBuffer.mapState === 'unmapped';
 
-    if (desc.command.writeToScratch !== undefined) {
-      this.pingPongTargetIsB = desc.command.writeToScratch;
-    } else if (desc.command.advancePingPong) {
-      this.pingPongTargetIsB = !this.pingPongTargetIsB;
-    }
-    const writeTex = this.pingPongTargetIsB ? this.gBufferTextureB : this.gBufferTextureA;
-    const readTex = this.pingPongTargetIsB ? this.gBufferTextureA : this.gBufferTextureB;
+    const writeToScratch = Boolean(desc.command.writeToScratch);
+    this.lastWriteWasScratch = writeToScratch;
+    const writeTex = writeToScratch ? this.gBufferTextureB : this.gBufferTextureA;
 
     const accumBindGroup = this.accumPass.getBindGroup(
       accumPipeline,
-      readTex.createView(),
       this.checkpointBuffer!,
       this.completionFlagBuffer!,
       writeTex.createView(),
@@ -1442,9 +1431,7 @@ export class PassManager {
       );
       this.presentPass.executePresentAccum(commandEncoder, targetView, presentAccumBg0);
     } else {
-      const displayTex =
-        desc.command.writeToScratch !== undefined ? this.gBufferTextureA : writeTex;
-      const resolveBindGroup0 = this.presentPass.getBindGroup0(displayTex.createView());
+      const resolveBindGroup0 = this.presentPass.getBindGroup0(this.gBufferTextureA.createView());
       this.presentPass.execute(commandEncoder, targetView, resolveBindGroup0);
     }
 
@@ -1453,7 +1440,9 @@ export class PassManager {
     if (queryActive && this.stagingBuffer) {
       const staging = this.stagingBuffer;
       const measuredStepLimit = desc.command.stepLimit;
-      const measuredIsFirstSlice = desc.command.advancePingPong && desc.command.renderScale >= 1.0;
+      const measuredIsFirstSlice =
+        (!desc.command.loadCheckpoint || desc.command.clearCheckpoint) &&
+        desc.command.renderScale >= 1.0;
       staging
         .mapAsync(GPUMapMode.READ)
         .then(() => {

@@ -52,7 +52,6 @@
         { "name": "ref_max_iter", "type": "f32" },
         { "name": "jitter_x", "type": "f32" },
         { "name": "jitter_y", "type": "f32" },
-        { "name": "blend_weight", "type": "f32" },
         { "name": "render_scale", "type": "f32" },
         { "name": "step_limit", "type": "f32" },
         { "name": "load_checkpoint", "type": "f32" },
@@ -83,7 +82,8 @@
         { "name": "primary_trap_dc_sq_m", "type": "f32" },
         { "name": "primary_trap_dc_sq_exp", "type": "i32" },
         { "name": "critical_cycle_start", "type": "u32" },
-        { "name": "critical_cycle_period", "type": "u32" }
+        { "name": "critical_cycle_period", "type": "u32" },
+        { "name": "pad", "type": "u32" }
       ]
     },
     "ResolveUniforms": {

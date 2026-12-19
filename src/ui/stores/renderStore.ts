@@ -42,6 +42,7 @@ export const THEMES = {
 
 export type ColoringMode = 'iteration' | 'stripe' | 'banded' | 'histogram' | 'log-de';
 export type ColorSpace = 'srgb' | 'oklch';
+export type AaSampleCount = 4 | 8 | 16 | 32;
 
 export interface RenderState {
   // palettes: a, b, c, d
@@ -67,9 +68,11 @@ export interface RenderState {
 
   // modes
   renderMode: 'auto' | 'f32' | 'ds' | 'perturbation';
+  aaSamples: AaSampleCount;
   coloringMode: ColoringMode;
   surfaceMode: 'off' | '3d-topography' | 'soft-glow' | 'contours';
   setRenderMode: (mode: 'auto' | 'f32' | 'ds' | 'perturbation') => void;
+  setAaSamples: (samples: AaSampleCount) => void;
   setColoringMode: (mode: ColoringMode) => void;
   setSurfaceMode: (mode: 'off' | '3d-topography' | 'soft-glow' | 'contours') => void;
 
@@ -142,6 +145,7 @@ export const renderStore = createStore<RenderState>()(
         set((state) => ({ rimIntensity: val, themeVersion: state.themeVersion + 1 })),
 
       renderMode: 'auto',
+      aaSamples: 16,
       coloringMode: 'iteration',
       surfaceMode: '3d-topography',
       glowFalloff: 20.0,
@@ -154,6 +158,7 @@ export const renderStore = createStore<RenderState>()(
       colorCycleSpeed: 0.15,
       setColorCycleEnabled: (enabled) => set({ colorCycleEnabled: enabled }),
       setColorCycleSpeed: (speed) => set({ colorCycleSpeed: speed }),
+      setAaSamples: (samples) => set({ aaSamples: samples }),
       setRenderMode: (mode) =>
         set((state) => ({ renderMode: mode, themeVersion: state.themeVersion + 1 })),
       setColoringMode: (mode) =>
@@ -213,6 +218,7 @@ export const renderStore = createStore<RenderState>()(
         aoStrength: state.aoStrength,
         rimIntensity: state.rimIntensity,
         renderMode: state.renderMode,
+        aaSamples: state.aaSamples,
         coloringMode: state.coloringMode,
         surfaceMode: state.surfaceMode,
         glowFalloff: state.glowFalloff,

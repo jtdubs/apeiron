@@ -27,16 +27,16 @@ A new epoch is generated on any structural transformation (camera translation, p
 The isolated `requestAnimationFrame` loop must be stripped of its internal temporal counters. Instead, an explicit, testable class (acting as the FSM) tracks execution progress through the following discrete stages:
 
 - **`INVALIDATED`**: Triggers when `currentViewEpoch !== lastViewEpoch` (or when user interaction starts). Outputs explicit signals to the GPU to clear the multi-frame accumulation history and wipe the execution checkpoint buffers. Transitions to `DEEPENING`.
-- **`DEEPENING`**: Emits chunked iteration limits (`yieldIterLimit`) against the `CheckpointState` buffer. The UI never freezes because the chunking guarantees a 16.6ms slice. Loops until the mathematical boundary (`maxIter`) limit is fully accumulated into the G-Buffer.
-- **`ACCUMULATING`**: Initiates sub-pixel jitter arrays. Accumulation frames are recursively sent to the GPU to blend aliased borders. Runs until the temporal multisampling cap is reached.
-- **`RESOLVED`**: Terminal state. All iteration limits have been resolved and spatial multisampling is finished. Safely suspends WebGPU commands to drop power consumption to zero. Purely post-process theme updates (3D topography lighting, surface mode parameters, palettes, color density/phase, and switching between `iteration`/`banded`/`histogram` coloring) do **not** invalidate the G-Buffer or reset accumulation: while `DEEPENING`/`ACCUMULATING` they upload updated `ResolveUniforms` in place, and while `RESOLVED` the FSM emits a single `resolveOnly: true` `ExecutionCommand` that skips the compute pass and re-runs only the resolve pass (plus `HistogramPass` if switching into `histogram` mode with a stale CDF). Only compute-affecting state changes (e.g., toggling `stripe` TIA coloring via `MathContext.computeColoringMode`, or changing `renderMode` / `effectiveMathMode`) trigger full `INVALIDATED` recomputation.
+- **`DEEPENING`**: Computes Sample 0 into `g_buffer_0` (`writeToScratch: false`, `presentAccum: false`) using chunked iteration limits (`stepLimit`) against `CheckpointState`. Loops until `isTargetMet` signals Sample 0 is complete.
+- **`ACCUMULATING`**: On Sample 0 completion, commits Sample 0 from `g_buffer_0` into the `rgba16float` `accum_color` texture (`commitAccumSample: true, commitFromScratch: false, clearAccum: true, presentAccum: true`) and begins computing R2-jittered Samples `1..aaSamples-1` (configurable `4× / 8× / 16× / 32×`, default `16×`) in `g_buffer_scratch` (`writeToScratch: true, skipHistogramDispatch: true`). Mid-sample continuation slices keep presenting `accum_color` for zero flicker; on each sample completion, `PassManager` commits the completed scratch sample into `accum_color` *before* dispatching the next sample's compute pass. When the final sample finishes, the FSM emits a final `resolveOnly: true` commit (`commitAccumSample: true, commitFromScratch: true, clearAccum: false, presentAccum: true`) and settles into `RESOLVED`.
+- **`RESOLVED` / Instant 60fps Theme Scrubbing & Color Cycling**: Terminal state (`null` command, zero GPU power draw). Purely post-process theme updates (`themeVersion` changes) or active color cycling (`isColorCycling`) immediately emit `resolveOnly: true` presenting `g_buffer_0` directly (`presentAccum: false`) at 60fps and arm a zero-DOM frame-delta (`dtMs`, `180ms`) settle debounce. Once scrubbing or color cycling settles, the FSM re-commits Sample 0 from `g_buffer_0` into `accum_color` and re-accumulates Samples `1..aaSamples-1` without recomputing Sample 0. Changing `aaSamples` does not bump `themeVersion`: increasing it continues accumulating cleanly from `accum_color`, and decreasing it settles immediately to `RESOLVED`. Debug views (`debugViewMode > 0.5`) bypass linear accumulation and present `g_buffer_0` directly. Only compute-affecting changes (e.g., toggling `stripe` TIA coloring via `MathContext.computeColoringMode`, or changing `renderMode` / `effectiveMathMode`) trigger full `INVALIDATED` recomputation.
 
 ### 3. Context vs Command Boundary
 
 The monolithic `RenderFrameDescriptor` is bifurcated into two distinct structural interfaces that define the barrier between the DOM logic and the WebGPU context:
 
 - **`MathContext` (The World):** The declarative state. It defines the exact viewable parameters (the 4D topological slice, zoom offsets, and Rust `refOrbit` bounds).
-- **`ExecutionCommand` (The Engine):** The imperative instruction set calculated by the Temporal FSM for the active frame. This acts as raw GPU orchestration instructions (e.g., `clearCheckpoint: true`, `blendWeight: 0.125`, `advancePingPong: false`).
+- **`ExecutionCommand` (The Engine):** The imperative instruction set calculated by the Temporal FSM for the active frame. This acts as raw GPU orchestration instructions (e.g., `clearCheckpoint: true`, `writeToScratch: true`, `commitAccumSample: true`, `presentAccum: true`).
 
 ### 4. Synergy with the Interaction Machine
 
@@ -94,8 +94,8 @@ Apeiron combines DRS, Accumulation, and **Asynchronous Orchestration** into a ho
 
 ### State: `ACCUMULATING` (The Temporal Supersampling Pivot)
 
-- **Trigger:** The fractal has fully finished calculating its depth geometry (signaled via GPU), but the user is stationary.
-- **Execution:** WebGPU mathematically jitters the coordinate inputs incrementally. It compounds these into a ping-pong buffer. Once the accumulation limit ($~64$ frames) is reached, standard rendering halts to eliminate GPU/battery drain, leaving a pristine anti-aliased image.
+- **Trigger:** Sample 0 has fully finished calculating its depth geometry in `g_buffer_0` (signaled via GPU), and the user is stationary.
+- **Execution:** WebGPU mathematically jitters the coordinate inputs incrementally using an R2 low-discrepancy sequence, computing Samples `1..aaSamples-1` into `g_buffer_scratch` and additively committing each resolved linear-RGB sample into `accum_color` (`rgba16float`). Once the configurable `aaSamples` limit (`4× / 8× / 16× / 32×`) is reached, rendering halts to eliminate GPU/battery drain, leaving a pristine linear-RGB anti-aliased image.
 
 ### State: `INTERACT` (The Extrapolation Pivot)
 
@@ -158,5 +158,5 @@ Executing this requires clear, isolated boundaries across our three top-level co
 
 ### C. Rendering Engine (WebGPU)
 
-- **Role:** Ping-pong accumulation and buffer management.
-- **Impact:** Must maintain at least two separate texture/buffer bindings: `Buffer A` (Previous Frame) and `Buffer B` (Current Render). In the `STATIC` state, the shader logic must execute: `Buffer B = mix(Buffer A, new_math_sample, 1.0 / frame_count)`. It must seamlessly swap these bind groups without blocking the main thread.
+- **Role:** Dual G-Buffer (`g_buffer_0` + `g_buffer_scratch`) and additive linear-RGB accumulation (`accum_color`).
+- **Impact:** Maintains `g_buffer_0` (persistent Sample 0 `rgba32float`), `g_buffer_scratch` (scratch `rgba32float` for Samples `1..N`), and `accum_color` (`rgba16float` hardware-blended additive linear RGB sum with sample count in alpha). Resolves each completed sample via `fs_accum_linear` into `accum_color` before the next compute pass overwrites `g_buffer_scratch`, and presents `accum_color` via `fs_present_accum` (`tonemap_and_encode(accum.rgb / max(accum.a, 1.0))`) without blocking the main thread.

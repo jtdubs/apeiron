@@ -15,7 +15,6 @@
 @group(0) @binding(0) var<uniform> camera: CameraParams;
 @group(0) @binding(1) var<storage, read> data_in: array<f32>;
 @group(0) @binding(2) var<storage, read_write> data_out: array<f32>;
-@group(0) @binding(4) var readTex: texture_2d<f32>;
 @group(0) @binding(5) var<storage, read_write> checkpoint: array<CheckpointState>;
 @group(0) @binding(6) var<storage, read_write> completion_flag: array<u32>;
 @group(0) @binding(7) var g_buffer_out: texture_storage_2d<rgba32float, write>;
@@ -79,10 +78,6 @@ fn main_compute(@builtin(global_invocation_id) global_id: vec3<u32>) {
           out_val = get_debug_color(stored_result, camera.debug_view_mode, camera.compute_max_iter, camera.scale, camera.skip_iter, cp.iter);
       }
       
-      if (camera.blend_weight > 0.0) {
-          let prev = textureLoad(readTex, coord, 0);
-          out_val = mix(prev, out_val, camera.blend_weight);
-      }
       textureStore(g_buffer_out, coord, out_val);
       return;
   }
@@ -146,27 +141,14 @@ fn main_compute(@builtin(global_invocation_id) global_id: vec3<u32>) {
       
       // Still allow yielding to not flash black holes
       if (ret.x < -1.0 && camera.debug_view_mode != 6.0 && camera.debug_view_mode != 5.0) {
-          if (camera.blend_weight > 0.0) {
-              textureStore(g_buffer_out, coord, textureLoad(readTex, coord, 0));
-          } else {
-              textureStore(g_buffer_out, coord, vec4<f32>(camera.compute_max_iter, 0.0, 0.0, 0.0));
-          }
+          textureStore(g_buffer_out, coord, vec4<f32>(camera.compute_max_iter, 0.0, 0.0, 0.0));
           return;
       }
   } else {
-      // Progressive Frame Accumulation
+      // Progressive Frame Deepening: yielded pixels render as interior until they escape
       if (ret.x == -1.0 || ret.x == -2.0) {
-          if (camera.blend_weight > 0.0) {
-              textureStore(g_buffer_out, coord, textureLoad(readTex, coord, 0));
-          } else {
-              textureStore(g_buffer_out, coord, vec4<f32>(camera.compute_max_iter, 0.0, 0.0, 0.0));
-          }
+          textureStore(g_buffer_out, coord, vec4<f32>(camera.compute_max_iter, 0.0, 0.0, 0.0));
           return;
-      }
-      
-      if (camera.blend_weight > 0.0) {
-          let prev = textureLoad(readTex, coord, 0);
-          output_color = mix(prev, output_color, camera.blend_weight);
       }
   }
   

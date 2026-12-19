@@ -19,6 +19,7 @@ describe('ApeironSettingsPanel Visual Craft Controls', () => {
       colorCycleEnabled: false,
       colorCycleSpeed: 0.15,
       colorPhase: 0.0,
+      aaSamples: 16,
     });
   });
 
@@ -144,5 +145,30 @@ describe('ApeironSettingsPanel Visual Craft Controls', () => {
     fireEvent.change(speedInput2, { target: { value: '5.0' } });
     fireEvent.keyDown(speedInput2, { key: 'Enter' });
     expect(renderStore.getState().colorCycleSpeed).toBeCloseTo(2.0, 5);
+  });
+
+  it('selects live Anti-Aliasing sample count (4x / 8x / 16x / 32x) without bumping themeVersion', () => {
+    const { getByRole } = render(<ApeironSettingsPanel />);
+    const btn4 = getByRole('button', { name: '4×' });
+    const btn8 = getByRole('button', { name: '8×' });
+    const btn16 = getByRole('button', { name: '16×' });
+    const btn32 = getByRole('button', { name: '32×' });
+
+    expect(btn16.getAttribute('aria-pressed')).toBe('true');
+    expect(btn32.getAttribute('aria-pressed')).toBe('false');
+
+    const startThemeVersion = renderStore.getState().themeVersion;
+
+    fireEvent.click(btn32);
+    expect(renderStore.getState().aaSamples).toBe(32);
+    expect(btn32.getAttribute('aria-pressed')).toBe('true');
+    expect(btn16.getAttribute('aria-pressed')).toBe('false');
+    expect(renderStore.getState().themeVersion).toBe(startThemeVersion);
+
+    fireEvent.click(btn4);
+    expect(renderStore.getState().aaSamples).toBe(4);
+    expect(btn4.getAttribute('aria-pressed')).toBe('true');
+    expect(btn8.getAttribute('aria-pressed')).toBe('false');
+    expect(renderStore.getState().themeVersion).toBe(startThemeVersion);
   });
 });

@@ -94,20 +94,24 @@ describe('RenderOrchestrator f32 Precision Transition', () => {
 
     // Frame 1: initial DEEPENING frame, but PassManager skips dispatch (async pipeline compiling)
     const desc1 = orchestrator.tick(state, theme, makeTiming(0, -1), false, 800, 600, 1, false);
-    expect(desc1?.command.blendWeight).toBe(0.0);
+    expect(desc1?.command.writeToScratch).toBe(false);
+    expect(desc1?.command.commitAccumSample).toBe(false);
 
     // Frame 2: previous frame did NOT dispatch (didLastFrameDispatch = false).
     // Even though stepLimit (1000) >= computeMaxIter (150), we must NOT jump to ACCUMULATING
-    // (blendWeight = 0.5) against an uninitialized zeroed G-Buffer, AND must keep loadCheckpoint = false.
+    // against an uninitialized zeroed G-Buffer, AND must keep loadCheckpoint = false.
     const desc2 = orchestrator.tick(state, theme, makeTiming(0, -1), false, 800, 600, 1, false);
-    expect(desc2?.command.blendWeight).toBe(0.0);
+    expect(desc2?.command.writeToScratch).toBe(false);
+    expect(desc2?.command.commitAccumSample).toBe(false);
     expect(desc2?.command.loadCheckpoint).toBe(false);
-    expect(desc2?.command.advancePingPong).toBe(true);
 
     // Frame 3: Frame 2 actually dispatched (didLastFrameDispatch = true), so now we can
-    // transition to ACCUMULATING with blendWeight = 0.5.
+    // transition to ACCUMULATING (commits Sample 0 from g_buffer_0 and starts Sample 1 in scratch).
     const desc3 = orchestrator.tick(state, theme, makeTiming(1, 12.0), false, 800, 600, 1, true);
-    expect(desc3?.command.blendWeight).toBe(0.5);
+    expect(desc3?.command.writeToScratch).toBe(true);
+    expect(desc3?.command.commitAccumSample).toBe(true);
+    expect(desc3?.command.clearAccum).toBe(true);
+    expect(desc3?.command.presentAccum).toBe(true);
   });
 
   it('replays fresh non-checkpointed slice on cold perturbation pipeline after bookmark jump even with stale isTargetMet', () => {
@@ -135,10 +139,11 @@ describe('RenderOrchestrator f32 Precision Transition', () => {
     const coldFrame = orchestrator.tick(state, theme, makeTiming(2, 5.0), true, 800, 600, 1, true);
     expect(coldFrame?.context.effectiveMathMode).toBe(3);
     expect(coldFrame?.command.loadCheckpoint).toBe(false);
-    expect(coldFrame?.command.blendWeight).toBe(0.0);
+    expect(coldFrame?.command.writeToScratch).toBe(false);
+    expect(coldFrame?.command.commitAccumSample).toBe(false);
 
     // 4. Next RAF tick: PassManager reports didLastFrameDispatch = false (cold pipeline skipped)
-    // while stale isTargetMet = true from DS is still latched. Must NOT load DS checkpoint or blend!
+    // while stale isTargetMet = true from DS is still latched. Must NOT load DS checkpoint or commit!
     const retryFrame = orchestrator.tick(
       state,
       theme,
@@ -151,8 +156,8 @@ describe('RenderOrchestrator f32 Precision Transition', () => {
     );
     expect(retryFrame?.context.effectiveMathMode).toBe(3);
     expect(retryFrame?.command.loadCheckpoint).toBe(false);
-    expect(retryFrame?.command.advancePingPong).toBe(true);
-    expect(retryFrame?.command.blendWeight).toBe(0.0);
+    expect(retryFrame?.command.writeToScratch).toBe(false);
+    expect(retryFrame?.command.commitAccumSample).toBe(false);
   });
 
   it('ignores stale timestamp samples and restores calibrated budget on new accumulation samples', () => {
@@ -258,7 +263,7 @@ describe('RenderOrchestrator f32 Precision Transition', () => {
     const f1 = orchestrator.tick(state, theme, makeTiming(0, -1), false, 800, 600, 1, true);
     expect(f1?.command.loadCheckpoint).toBe(false);
     expect(f1?.command.stepLimit).toBe(1000);
-    expect(f1?.command.blendWeight).toBe(0.0);
+    expect(f1?.command.writeToScratch).toBe(false);
 
     // Frame 2: fast timing arrives (0.5ms for 1000 steps) so next-frame stepLimit ramps up to
     // 1675 (>= computeMaxIter 1500). Because Frame 1 only dispatched 1000 (< 1500) and
@@ -274,12 +279,12 @@ describe('RenderOrchestrator f32 Precision Transition', () => {
       true,
     );
     expect(f2?.command.stepLimit).toBeGreaterThanOrEqual(1500);
-    expect(f2?.command.blendWeight).toBe(0.0);
+    expect(f2?.command.writeToScratch).toBe(false);
     expect(f2?.command.clearCheckpoint).toBe(false);
     expect(f2?.command.loadCheckpoint).toBe(true);
 
     // Frame 3: Frame 2 actually dispatched stepLimit >= 1500, so single-pass shortcut now
-    // legitimately advances to ACCUMULATING (blendWeight = 0.5, clearCheckpoint = true).
+    // legitimately advances to ACCUMULATING (commits Sample 0 and starts Sample 1 in scratch).
     const f3 = orchestrator.tick(
       state,
       theme,
@@ -290,7 +295,8 @@ describe('RenderOrchestrator f32 Precision Transition', () => {
       1,
       true,
     );
-    expect(f3?.command.blendWeight).toBe(0.5);
+    expect(f3?.command.writeToScratch).toBe(true);
+    expect(f3?.command.commitAccumSample).toBe(true);
     expect(f3?.command.clearCheckpoint).toBe(true);
   });
 
@@ -402,7 +408,11 @@ describe('RenderOrchestrator Color Cycling', () => {
   ) => {
     let desc = orchestrator.tick(s, t, makeTiming(1, 5.0), true, 800, 600, 1, true, dtMs);
     let safety = 0;
-    while (desc !== null && !desc.command.resolveOnly && safety < 32) {
+    while (
+      desc !== null &&
+      (!desc.command.resolveOnly || desc.command.commitAccumSample) &&
+      safety < 32
+    ) {
       desc = orchestrator.tick(s, t, makeTiming(1, 5.0), true, 800, 600, 1, true, dtMs);
       safety++;
     }
@@ -520,7 +530,7 @@ describe('RenderOrchestrator Color Cycling', () => {
     expect(orchestrator.consumePausedColorPhase()).toBeCloseTo(0.3, 6);
     expect(orchestrator.consumePausedColorPhase()).toBeNull();
 
-    // Subsequent idle tick with cycling off returns null (zero idle GPU work)
+    // Subsequent tick inside settle debounce returns null (crisp g_buffer_0 preview)
     const afterPause = orchestrator.tick(
       state,
       pausedTheme,
@@ -533,5 +543,25 @@ describe('RenderOrchestrator Color Cycling', () => {
       16,
     );
     expect(afterPause).toBeNull();
+
+    // Advancing dtMs past the 180ms settle debounce re-accumulates from g_buffer_0
+    orchestrator.tick(state, pausedTheme, makeTiming(1, 5.0), true, 800, 600, 1, true, 100);
+    const settleFrame = orchestrator.tick(
+      state,
+      pausedTheme,
+      makeTiming(1, 5.0),
+      true,
+      800,
+      600,
+      1,
+      true,
+      100,
+    );
+    expect(settleFrame).not.toBeNull();
+    expect(settleFrame?.command.resolveOnly).toBeFalsy();
+    expect(settleFrame?.command.commitAccumSample).toBe(true);
+    expect(settleFrame?.command.commitFromScratch).toBe(false);
+    expect(settleFrame?.command.clearAccum).toBe(true);
+    expect(settleFrame?.command.writeToScratch).toBe(true);
   });
 });
