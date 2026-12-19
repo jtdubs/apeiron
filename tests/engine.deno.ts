@@ -633,3 +633,90 @@ Deno.test({
     }
   },
 });
+
+Deno.test({
+  name: 'DS Brent cycle detection does not false-trigger near Misiurewicz repelling cycles',
+  sanitizeOps: false,
+  async fn() {
+    const state = await initSharedState();
+    if (!state) return;
+
+    const { harness } = state;
+
+    // Exact coordinates from the reported visual glitch near M_{3,1} Misiurewicz point
+    // (-0.2281554936539618... + 1.1151425080399373...i) in Double-Single (DS) mode.
+    const cr = -0.2281554936082529;
+    const ci = 1.1151425070384264;
+    const zoom = 7.179451384839503e-9;
+    const maxIter = 2600;
+    const width = 32;
+    const height = 32;
+
+    const session = harness.createSession(width, height);
+    await session.ensurePipeline(1.0, 1.0, 0.0);
+    session.renderFrame({
+      context: {
+        zr: 0,
+        zi: 0,
+        cr,
+        ci,
+        zoom,
+        computeMaxIter: maxIter,
+        paletteMaxIter: maxIter,
+        sliceAngle: 0,
+        exponent: 2,
+        effectiveMathMode: 1,
+      },
+      command: {
+        stepLimit: maxIter,
+        loadCheckpoint: false,
+        clearCheckpoint: true,
+      },
+    });
+
+    const gBuffer = await session.readGBuffer();
+    session.destroy();
+
+    // Verify against exact f64 reference iteration for every pixel in the grid.
+    // Near a Misiurewicz point, orbits approach a repelling cycle within ~1e-8 (smaller than
+    // f32 ULP ~1e-7) before escaping. If DS Brent cycle detection compares only high f32 limbs,
+    // entire polygonal quantization cells falsely terminate as interior (iter == maxIter).
+    let falseInteriors = 0;
+    let totalEscapedRef = 0;
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        const uvX = ((x + 0.5) / width) * 2.0 - 1.0;
+        const uvY = 1.0 - ((y + 0.5) / height) * 2.0;
+        const cRe = cr + uvX * zoom;
+        const cIm = ci + uvY * zoom;
+
+        let zx = 0.0;
+        let zy = 0.0;
+        let refIter = 0;
+        while (refIter < maxIter && zx * zx + zy * zy <= 4.0) {
+          const nx = zx * zx - zy * zy + cRe;
+          zy = 2.0 * zx * zy + cIm;
+          zx = nx;
+          refIter++;
+        }
+
+        const gpuIter = gBuffer[(y * width + x) * 4];
+        if (refIter < maxIter - 10) {
+          totalEscapedRef++;
+          if (gpuIter >= maxIter) {
+            falseInteriors++;
+          }
+        }
+      }
+    }
+
+    if (totalEscapedRef === 0) {
+      throw new Error('Test setup error: expected escaping pixels in Misiurewicz viewport');
+    }
+    if (falseInteriors > 0) {
+      throw new Error(
+        `DS Brent cycle detection falsely marked ${falseInteriors}/${totalEscapedRef} escaping pixels as interior (solid black polygons)`,
+      );
+    }
+  },
+});

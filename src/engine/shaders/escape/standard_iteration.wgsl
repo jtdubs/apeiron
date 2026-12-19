@@ -171,11 +171,18 @@ fn continue_mandelbrot_iterations_ds(start_z: DSComplex, start_c: DSComplex, sta
     iter += 1.0;
     steps += 1.0;
     
-    let dz = vec2<f32>(z.x - check_z.x, z.z - check_z.z);
-    if (dot(dz, dz) < 1e-20) {
-      let ret = vec4<f32>(max_iterations, 0.0, 0.0, 0.0);
-      checkpoint[pixel_idx] = CheckpointState(ret.x, 0.0, ret.y, 0.0, ret.z, ret.w, -1.0, 0.0, 0, 0, 0u, 0u);
-      return ret;
+    // Full Double-Single cycle check (cheap f32 pre-filter before 48-bit complex_sub_ds).
+    // Comparing only high f32 limbs (z.x, z.z) ignores the low limbs (z.y, z.w), which causes
+    // escaping orbits near repelling cycles (e.g. Misiurewicz points) to falsely terminate
+    // whenever z and check_z fall in the same f32 quantization cell (~1e-7).
+    if (abs(z.x - check_z.x) < 1e-6 && abs(z.z - check_z.z) < 1e-6) {
+      let diff = complex_sub_ds(z, check_z);
+      let dz = vec2<f32>(diff.x, diff.z);
+      if (dot(dz, dz) < 1e-28) {
+        let ret = vec4<f32>(max_iterations, 0.0, 0.0, 0.0);
+        checkpoint[pixel_idx] = CheckpointState(ret.x, 0.0, ret.y, 0.0, ret.z, ret.w, -1.0, 0.0, 0, 0, 0u, 0u);
+        return ret;
+      }
     }
     
     check_mu -= 1.0;
