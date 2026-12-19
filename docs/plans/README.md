@@ -6,4 +6,4 @@ Once 100% of a plan's batches are checked off (`- [x]`) and landed on `main`, th
 
 | Plan | Target Phase / Scope | Status |
 | :--- | :--- | :--- |
-| [track-e-plan.md](track-e-plan.md) | Track E: Precision Landmark Targeting (Minibrot Dive, Misiurewicz, Click-to-Target) | In Progress |
+| *(none)* | — | All active plans landed |

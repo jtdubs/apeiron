@@ -15,9 +15,10 @@ traditional application dashboard.
   top bar (and any docked telemetry pane) so the WebGPU canvas expands to fill 100% of the window.
   A minimal, low-opacity restore button in the top-right corner (or `H` / `Esc`) returns to the
   docked layout.
-- **Overlay Popovers:** Secondary panels (Settings/Export drawer, Full-Precision coordinates,
-  Nucleus status pill, and expanded mobile details) float over the canvas from the bottom edge of
-  the docked bar so opening them never resizes the canvas or triggers G-buffer rebuilds.
+- **Overlay Popovers:** Secondary panels (Settings/Export drawer, Find Landmark popover,
+  Full-Precision coordinates, landmark status pill, and expanded mobile details) float over the
+  canvas from the bottom edge of the docked bar so opening them never resizes the canvas or
+  triggers G-buffer rebuilds.
 
 ## 2. Navigation & Interaction (Canvas)
 
@@ -27,6 +28,26 @@ Exploration must feel tactile, immediate, and firmly rooted in mouse/trackpad ev
 - **Zoom:** Use the mouse wheel or trackpad scroll to perform deep zoom operations. The zoom should
   dynamically center on the cursor's physical location, allowing the user to precisely target
   interesting regions.
+- **Right-Click Landmark Targeting:** In pure Mandelbrot ($z^2 + c$) planar mode, right-clicking
+  anywhere on the canvas opens a compact glassmorphic context menu clamped to the viewport bounds
+  (without initiating panning or ADRS downscaling):
+  - **Snap to Minibrot Nucleus:** Runs arbitrary-precision Newton targeting around the clicked
+    complex coordinate (accounting for viewport aspect ratio and 2D roll) and snaps dead-center
+    onto the nearest minibrot nucleus.
+  - **Snap to Spiral Center (Misiurewicz):** Runs the arbitrary-precision pre-periodic solver
+    around the clicked coordinate and snaps onto the nearest spiral center.
+  - Dismisses cleanly on `Esc`, outside click, wheel scroll, or pointer drag, and works seamlessly
+    in Zen Mode (`H`). Outside pure Mandelbrot planar mode (Julia, multibrot, oblique 4D slices,
+    or Exponential Map), the native browser context menu is left untouched.
+- **Find Landmark Popover & Shortcuts (`N` / `M`):** The crosshair icon in the docked top bar opens
+  a compact **Find Landmark** popover offering center-of-view **Find Minibrot Nucleus** (`N`) and
+  **Find Spiral Center (Misiurewicz)** (`M`) without adding any extra top-bar buttons. Global
+  `N` and `M` shortcuts remain active in Zen Mode and respect editable inputs and modifier keys.
+- **Landmark Status Pill & Dive-to-Minibrot:** Landmark searches surface a floating status pill in
+  the HUD overlay tray (`Nucleus P=<p> · ~<size>`, `Spiral q=<q>, p=<p>`, or not-found feedback).
+  When a converged minibrot's estimated framing zoom (`~4 × size`) is deeper than the current
+  viewport zoom, the pill reveals a **Dive** button that refines the nucleus to target precision
+  and jumps straight to a ~25% viewport framing while recording navigation history.
 - **Reset:** A floating, easily accessible "Home" or "Reset View" button to instantly snap the
   camera back to its default unzoomed rendering state.
 

@@ -15,7 +15,7 @@ flowchart LR
     B["Track B: Hybrid Post-Coloring AA"]
     C["Track C: Camera Projections (Roll + Exp Map)"]
     D["Track D: Interop & Navigation History"]
-    E["Track E: Math Discovery Tools"]
+    E["Track E: Precision Landmark Targeting"]
     HUD["Cross-Cutting: HUD / Top-Bar Redesign"]
 
     subgraph F["Track F: Ultra-Deep Engine Frontier"]
@@ -92,19 +92,13 @@ Unified all 2D screen-to-complex-plane transforms behind a modular conformal pro
 
 ---
 
-## Track E — Mathematical Discovery Tools
+## Track E — Precision Landmark Targeting *(Shipped)*
 
-**Goal:** Deepen Apeiron's identity as a precision mathematical explorer without turning the HUD into a cockpit.
-
-### 1. Interactive Orbit / Cobweb Overlay
-- A lightweight 2D `<canvas>` overlay (zero WebGPU pipeline impact, strictly adhering to the Zero-DOM-in-Hot-Path rule via `useRef` + `pointermove`) tracing $z_0 \to z_1 \to \dots \to z_k$ for the cursor position.
-- Makes bulb periodicity visually obvious (period-3 triangles, period-5 stars) and pairs naturally with the Nucleus Finder.
-
-### 2. Nucleus Finder Upgrades (`rust-math`)
-- **"Dive to Minibrot" (Atom-Domain Size Estimation):** Extend `rust-math`'s Newton nucleus solver to evaluate the renormalization size estimate $r_{\text{atom}}$ alongside the nucleus period $p$ (per Claude Heiland-Allen's `mandelbrot-numerics`). Adds a single secondary action inside the existing Nucleus status pill ("Dive to Size") to frame the minibrot at ~25% viewport width instead of leaving it sub-pixel.
-- **Misiurewicz Point Finder:** Arbitrary-precision Newton solver for pre-periodic points ($f^{q+p}(0) = f^q(0)$), letting users snap directly onto spiral centers.
-
-**UI Budget Note:** Keep all discovery triggers consolidated under a single "Math Tools" popover/mode or keyboard palette rather than adding new standalone top-bar buttons.
+**Shipped Architecture:**
+Refined to focus strictly on deep-zoom landmark precision with zero top-bar HUD bloat:
+- **Minibrot Size Estimation & "Dive to Minibrot" (`rust-math/src/nucleus.rs`):** Extended the arbitrary-precision Newton nucleus solver to evaluate the renormalization scale $r_{\text{size}} = 1 / |b \cdot l|$ in `ComplexExp64` alongside period $p$, and added `refine_minibrot_nucleus` to polish coordinates to `frac_limbs_for_zoom(target_zoom) + 1` before diving. The floating landmark status pill surfaces the estimated size and a conditional `[Dive]` button (shown only when `~4 × size` is deeper than the current zoom) that frames the minibrot at ~25% viewport width while recording navigation history and promoting deep-zoom render mode.
+- **Misiurewicz Spiral Center Finder (`rust-math/src/misiurewicz.rs`):** Added an arbitrary-precision pre-periodic solver ($f^{q+p}(0; c) = f^q(0; c)$, strictly $q \ge 2, p \ge 1$) using bounded ball-arithmetic candidate detection with exact `Fixed` overlap checks and deflated Newton iteration ($z_{q+p-1} + z_{q-1} = 0$).
+- **Zero-Clutter Targeting UX (`CanvasContextMenu.tsx`, `ApeironHUD.tsx`):** Converted the existing crosshair top-bar button into a compact **Find Landmark** popover (`N` for Minibrot Nucleus, `M` for Spiral Center) with zero net new top-bar buttons, and added a right-click canvas context menu for roll- and aspect-aware click-to-target snapping (working seamlessly in Zen Mode too). Gated strictly to pure Mandelbrot ($z^2 + c$) planar mode.
 
 ---
 
@@ -141,6 +135,7 @@ The docked top bar in [`ApeironHUD.tsx`](../../src/ui/components/ApeironHUD.tsx)
 
 ## Deliberately Deferred / Out of Scope
 
+- **Interactive Orbit / Cobweb Overlay:** Deferred to keep Apeiron focused on deep-zoom exploration and zero-clutter UX (macro-only overlay with limited utility below `1e-5`).
 - **Picture-in-Picture (PiP) Live Julia Preview:** Deferred for now.
 - **Mini-Autopilot / Glide-to-Bookmark:** Deferred to the dedicated Animation phase ([animation.md](animation.md)).
 - **Non-Holomorphic Formulas, Stop-Based Gradient Editor, Orbit Traps / Interior Coloring:** Remain explicitly out of scope per [roadmap.md](../roadmap.md).

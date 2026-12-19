@@ -332,23 +332,57 @@ describe('ApeironHUD Deep-Zoom Controls & Bookmarks', () => {
     expect(viewportStore.getState().interactionTool).toBe('box-zoom');
   });
 
-  it('enables Find Minibrot Nucleus only on pure Mandelbrot d=2 C-plane and invokes engineBridge', () => {
+  it('opens the Find Landmark popover only on pure Mandelbrot planar mode and invokes engineBridge', () => {
     const findNucleusSpy = vi.fn().mockResolvedValue(undefined);
+    const findMisiurewiczSpy = vi.fn().mockResolvedValue(undefined);
     engineBridge.register({
       findNucleus: findNucleusSpy,
-      findMisiurewicz: vi.fn().mockResolvedValue(undefined),
+      findMisiurewicz: findMisiurewiczSpy,
       diveToMinibrot: vi.fn().mockResolvedValue(undefined),
       exportStill: vi.fn().mockResolvedValue({ filename: 'test.png' }),
       getViewportResolution: vi.fn().mockReturnValue({ width: 1920, height: 1080 }),
     });
 
-    const { getByTestId } = render(<ApeironHUD />);
-    const btn = getByTestId('hud-find-nucleus-btn') as HTMLButtonElement;
+    const { getByTestId, queryByTestId, queryByRole } = render(<ApeironHUD />);
+    const btn = getByTestId('hud-landmark-btn') as HTMLButtonElement;
 
-    // Default: exponent=2.0, sliceAngle=0 -> enabled
+    // Default: exponent=2.0, sliceAngle=0, projectionMode=planar -> enabled
     expect(btn.disabled).toBe(false);
+    expect(queryByTestId('hud-landmark-popover')).toBeNull();
+
+    // Opening Find Landmark closes Settings drawer if open
+    fireEvent.click(getByTestId('hud-settings-btn'));
+    expect(queryByRole('tab', { name: 'Color' })).not.toBeNull();
+
     fireEvent.click(btn);
+    expect(queryByRole('tab', { name: 'Color' })).toBeNull();
+    const popover = getByTestId('hud-landmark-popover');
+    expect(popover).not.toBeNull();
+    expect(popover.textContent).toContain('Find Minibrot Nucleus');
+    expect(popover.textContent).toContain('Find Spiral Center (Misiurewicz)');
+
+    // Clicking Find Minibrot Nucleus closes popover & calls engineBridge.findNucleus()
+    fireEvent.click(getByTestId('hud-find-nucleus-item'));
+    expect(queryByTestId('hud-landmark-popover')).toBeNull();
     expect(findNucleusSpy).toHaveBeenCalledTimes(1);
+
+    // Reopen and click Find Spiral Center (Misiurewicz)
+    fireEvent.click(btn);
+    fireEvent.click(getByTestId('hud-find-misiurewicz-item'));
+    expect(queryByTestId('hud-landmark-popover')).toBeNull();
+    expect(findMisiurewiczSpy).toHaveBeenCalledTimes(1);
+
+    // Reopen and dismiss via Escape
+    fireEvent.click(btn);
+    expect(getByTestId('hud-landmark-popover')).not.toBeNull();
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(queryByTestId('hud-landmark-popover')).toBeNull();
+
+    // Reopen and dismiss via outside pointerdown
+    fireEvent.click(btn);
+    expect(getByTestId('hud-landmark-popover')).not.toBeNull();
+    fireEvent.pointerDown(document.body);
+    expect(queryByTestId('hud-landmark-popover')).toBeNull();
 
     // Julia mode (sliceAngle = pi/2) -> disabled with clear tooltip
     act(() => {
@@ -369,18 +403,89 @@ describe('ApeironHUD Deep-Zoom Controls & Bookmarks', () => {
     });
     expect(btn.disabled).toBe(true);
 
-    // Back to Mandelbrot d=2 C-plane -> enabled again
+    // Exponential Map mode -> disabled
     act(() => {
-      viewportStore.setState({ sliceAngle: 0, exponent: 2.0 });
+      viewportStore.setState({ sliceAngle: 0, exponent: 2.0, projectionMode: 'expmap' });
+    });
+    expect(btn.disabled).toBe(true);
+
+    // Back to Mandelbrot d=2 planar C-plane -> enabled again
+    act(() => {
+      viewportStore.setState({ sliceAngle: 0, exponent: 2.0, projectionMode: 'planar' });
     });
     expect(btn.disabled).toBe(false);
   });
 
-  it('displays and dismisses the nucleus status pill for converged and non-converged results', () => {
+  it('triggers center landmark searches via N and M shortcuts with editable, modifier, and mode guards', () => {
+    const findNucleusSpy = vi.fn().mockResolvedValue(undefined);
+    const findMisiurewiczSpy = vi.fn().mockResolvedValue(undefined);
+    engineBridge.register({
+      findNucleus: findNucleusSpy,
+      findMisiurewicz: findMisiurewiczSpy,
+      diveToMinibrot: vi.fn().mockResolvedValue(undefined),
+      exportStill: vi.fn().mockResolvedValue({ filename: 'test.png' }),
+      getViewportResolution: vi.fn().mockReturnValue({ width: 1920, height: 1080 }),
+    });
+
+    render(<ApeironHUD />);
+
+    fireEvent.keyDown(window, { key: 'n' });
+    expect(findNucleusSpy).toHaveBeenCalledTimes(1);
+    fireEvent.keyDown(window, { key: 'M' });
+    expect(findMisiurewiczSpy).toHaveBeenCalledTimes(1);
+
+    // Modifier combos must be ignored
+    fireEvent.keyDown(window, { key: 'n', ctrlKey: true });
+    fireEvent.keyDown(window, { key: 'n', metaKey: true });
+    fireEvent.keyDown(window, { key: 'm', altKey: true });
+    expect(findNucleusSpy).toHaveBeenCalledTimes(1);
+    expect(findMisiurewiczSpy).toHaveBeenCalledTimes(1);
+
+    // Editable inputs must be ignored
+    const input = document.createElement('input');
+    document.body.appendChild(input);
+    try {
+      fireEvent.keyDown(input, { key: 'n' });
+      fireEvent.keyDown(input, { key: 'm' });
+      expect(findNucleusSpy).toHaveBeenCalledTimes(1);
+      expect(findMisiurewiczSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      document.body.removeChild(input);
+    }
+
+    // Non-Mandelbrot or expmap mode must be ignored
+    act(() => {
+      viewportStore.setState({ projectionMode: 'expmap' });
+    });
+    fireEvent.keyDown(window, { key: 'n' });
+    fireEvent.keyDown(window, { key: 'm' });
+    expect(findNucleusSpy).toHaveBeenCalledTimes(1);
+    expect(findMisiurewiczSpy).toHaveBeenCalledTimes(1);
+
+    // Zen Mode in pure Mandelbrot planar mode still works
+    act(() => {
+      viewportStore.setState({ projectionMode: 'planar', isHudHidden: true });
+    });
+    fireEvent.keyDown(window, { key: 'N' });
+    fireEvent.keyDown(window, { key: 'm' });
+    expect(findNucleusSpy).toHaveBeenCalledTimes(2);
+    expect(findMisiurewiczSpy).toHaveBeenCalledTimes(2);
+  });
+
+  it('displays nucleus size, conditional Dive button, Misiurewicz spiral status, and not-found pills', () => {
+    const diveSpy = vi.fn().mockResolvedValue(undefined);
+    engineBridge.register({
+      findNucleus: vi.fn().mockResolvedValue(undefined),
+      findMisiurewicz: vi.fn().mockResolvedValue(undefined),
+      diveToMinibrot: diveSpy,
+      exportStill: vi.fn().mockResolvedValue({ filename: 'test.png' }),
+      getViewportResolution: vi.fn().mockReturnValue({ width: 1920, height: 1080 }),
+    });
+
     const { getByTestId, queryByTestId } = render(<ApeironHUD />);
     expect(queryByTestId('hud-nucleus-status')).toBeNull();
 
-    // Converged nucleus
+    // Converged nucleus smaller than viewport framing (zoom=1.5, size=0.001 => diveTarget=0.004 < 1.5)
     act(() => {
       viewportStore.getState().snapToLandmark('-1.75487766624669276', '0.0', {
         kind: 'nucleus',
@@ -391,13 +496,41 @@ describe('ApeironHUD Deep-Zoom Controls & Bookmarks', () => {
     });
     const status = getByTestId('hud-nucleus-status');
     expect(status.textContent).toContain('Nucleus P=37');
+    expect(status.textContent).toContain('~1.0e-3');
     expect(status.classList.contains('is-found')).toBe(true);
+
+    const diveBtn = getByTestId('hud-landmark-dive-btn');
+    fireEvent.click(diveBtn);
+    expect(diveSpy).toHaveBeenCalledTimes(1);
+
+    // When current zoom is already deeper than 4 * sizeExp (zoom=0.002 <= 0.004), Dive button hides
+    act(() => {
+      viewportStore.setState({
+        zoom: 0.002,
+        zoomExp: floatExpFromNumber(0.002),
+      });
+    });
+    expect(queryByTestId('hud-landmark-dive-btn')).toBeNull();
 
     // Dismiss button clears the pill
     fireEvent.click(getByTestId('hud-nucleus-status-dismiss'));
     expect(queryByTestId('hud-nucleus-status')).toBeNull();
 
-    // Non-converged result
+    // Converged Misiurewicz spiral center (no Dive button)
+    act(() => {
+      viewportStore.getState().snapToLandmark('-1.543689012692076', '0.0', {
+        kind: 'misiurewicz',
+        period: 1,
+        preperiod: 3,
+        sizeExp: null,
+      });
+    });
+    const spiralStatus = getByTestId('hud-nucleus-status');
+    expect(spiralStatus.textContent).toContain('Spiral q=3, p=1');
+    expect(spiralStatus.classList.contains('is-found')).toBe(true);
+    expect(queryByTestId('hud-landmark-dive-btn')).toBeNull();
+
+    // Non-converged nucleus result
     act(() => {
       viewportStore.getState().setLastLandmarkResult({
         kind: 'nucleus',
@@ -412,6 +545,20 @@ describe('ApeironHUD Deep-Zoom Controls & Bookmarks', () => {
     const notFound = getByTestId('hud-nucleus-status');
     expect(notFound.textContent).toContain('No nucleus in view');
     expect(notFound.classList.contains('is-not-found')).toBe(true);
+
+    // Non-converged Misiurewicz result
+    act(() => {
+      viewportStore.getState().setLastLandmarkResult({
+        kind: 'misiurewicz',
+        period: 0,
+        preperiod: 0,
+        sizeExp: null,
+        converged: false,
+        cr: null,
+        ci: null,
+      });
+    });
+    expect(getByTestId('hud-nucleus-status').textContent).toContain('No spiral center in view');
   });
 
   it('toggles clean fullscreen (Zen mode) via button, H key, and Escape while ignoring input focus', () => {

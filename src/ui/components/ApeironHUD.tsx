@@ -1,13 +1,18 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useStore } from 'zustand';
 import { useShallow } from 'zustand/react/shallow';
-import { isDeepZoomLocked, isPureMandelbrotPlane, viewportStore } from '../stores/viewportStore';
+import {
+  computeDiveTargetZoom,
+  isDeepZoomLocked,
+  isPureMandelbrotPlane,
+  viewportStore,
+} from '../stores/viewportStore';
 import type { ViewportState } from '../stores/viewportStore';
 import { renderStore } from '../stores/renderStore';
 import { promoteRenderModeForDeepZoom } from '../stores/renderModeHelper';
 import { engineBridge } from '../../engine/engineBridge';
 import { formatMathTierLabel, resolveEffectiveMathMode } from '../../engine/mathTier';
-import { floatExpFormat } from '../../util/floatExp';
+import { floatExpCompare, floatExpFormat } from '../../util/floatExp';
 import { serializeState } from '../../util/urlSync';
 import { ScrubbableNumber } from './ScrubbableNumber';
 import { ApeironSettingsPanel, type SettingsPanelTab } from './ApeironSettingsPanel';
@@ -670,9 +675,11 @@ export const ApeironHUD: React.FC = () => {
   });
   const [drawerTab, setDrawerTab] = useState<SettingsPanelTab | null>(null);
   const [isBookmarksOpen, setIsBookmarksOpen] = useState(false);
+  const [isLandmarkMenuOpen, setIsLandmarkMenuOpen] = useState(false);
   const [showFullPrecision, setShowFullPrecision] = useState(false);
   const [shareCopied, setShareCopied] = useState(false);
   const shareTimerRef = useRef<number | null>(null);
+  const landmarkMenuRef = useRef<HTMLDivElement>(null);
 
   const {
     zoomExp,
@@ -696,7 +703,25 @@ export const ApeironHUD: React.FC = () => {
   );
   const deepLocked = isDeepZoomLocked(zoomExp);
   const isExpmap = projectionMode === 'expmap';
-  const canFindNucleus = isPureMandelbrotPlane(exponent, sliceAngle) && projectionMode === 'planar';
+  const canFindLandmark =
+    isPureMandelbrotPlane(exponent, sliceAngle) && projectionMode === 'planar';
+  const showLandmarkPopover = isLandmarkMenuOpen && canFindLandmark;
+
+  const diveTargetZoom =
+    lastLandmarkResult?.converged && lastLandmarkResult.kind === 'nucleus'
+      ? computeDiveTargetZoom(lastLandmarkResult.sizeExp)
+      : null;
+  const canDiveToMinibrot =
+    canFindLandmark && diveTargetZoom !== null && floatExpCompare(diveTargetZoom, zoomExp) < 0;
+  const formattedNucleusSize =
+    lastLandmarkResult?.converged &&
+    lastLandmarkResult.kind === 'nucleus' &&
+    lastLandmarkResult.sizeExp &&
+    Number.isFinite(lastLandmarkResult.sizeExp.mantissa) &&
+    Number.isFinite(lastLandmarkResult.sizeExp.exp) &&
+    lastLandmarkResult.sizeExp.mantissa > 0
+      ? floatExpFormat(lastLandmarkResult.sizeExp, 1)
+      : null;
 
   useEffect(() => {
     const isEditableTarget = (target: EventTarget | null): boolean => {
@@ -791,8 +816,36 @@ export const ApeironHUD: React.FC = () => {
           if (nextHidden) {
             setDrawerTab(null);
             setIsBookmarksOpen(false);
+            setIsLandmarkMenuOpen(false);
           }
           state.setIsHudHidden(nextHidden);
+          return;
+        }
+        if (e.key === 'n' || e.key === 'N') {
+          const state = viewportStore.getState();
+          if (
+            !isPureMandelbrotPlane(state.exponent, state.sliceAngle) ||
+            state.projectionMode !== 'planar'
+          ) {
+            return;
+          }
+          e.preventDefault();
+          setIsLandmarkMenuOpen(false);
+          void engineBridge.findNucleus();
+          return;
+        }
+        if (e.key === 'm' || e.key === 'M') {
+          const state = viewportStore.getState();
+          if (
+            !isPureMandelbrotPlane(state.exponent, state.sliceAngle) ||
+            state.projectionMode !== 'planar'
+          ) {
+            return;
+          }
+          e.preventDefault();
+          setIsLandmarkMenuOpen(false);
+          void engineBridge.findMisiurewicz();
+          return;
         }
       }
     };
@@ -815,6 +868,30 @@ export const ApeironHUD: React.FC = () => {
       window.removeEventListener('mouseup', handleMouseUp);
     };
   }, []);
+
+  useEffect(() => {
+    if (!showLandmarkPopover) return;
+
+    const handlePointerDown = (e: PointerEvent) => {
+      if (landmarkMenuRef.current && !landmarkMenuRef.current.contains(e.target as Node)) {
+        setIsLandmarkMenuOpen(false);
+      }
+    };
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setIsLandmarkMenuOpen(false);
+      }
+    };
+
+    window.addEventListener('pointerdown', handlePointerDown, true);
+    window.addEventListener('keydown', handleKeyDown, true);
+    return () => {
+      window.removeEventListener('pointerdown', handlePointerDown, true);
+      window.removeEventListener('keydown', handleKeyDown, true);
+    };
+  }, [showLandmarkPopover]);
 
   useEffect(() => {
     return () => {
@@ -922,38 +999,82 @@ export const ApeironHUD: React.FC = () => {
                 <line x1="5" y1="8" x2="11" y2="8" />
               </svg>
             </button>
-            <button
-              type="button"
-              onClick={() => {
-                void engineBridge.findNucleus();
-              }}
-              disabled={!canFindNucleus}
-              className="hud-icon-btn"
-              aria-label="Find Minibrot Nucleus"
-              title={
-                canFindNucleus
-                  ? 'Find Minibrot Nucleus (snap dead-center onto nearest minibrot)'
-                  : 'Find Minibrot Nucleus requires Mandelbrot z² + c C-Plane mode'
-              }
-              data-testid="hud-find-nucleus-btn"
-            >
-              <svg
-                width="16"
-                height="16"
-                viewBox="0 0 16 16"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.5"
-                aria-hidden="true"
+            <div className="hud-landmark-anchor" ref={landmarkMenuRef}>
+              <button
+                type="button"
+                onClick={() => {
+                  const next = !showLandmarkPopover;
+                  setIsLandmarkMenuOpen(next);
+                  if (next) {
+                    setDrawerTab(null);
+                    setIsBookmarksOpen(false);
+                  }
+                }}
+                disabled={!canFindLandmark}
+                className={`hud-icon-btn ${showLandmarkPopover ? 'is-active' : ''}`}
+                aria-label="Find Landmark"
+                aria-haspopup="menu"
+                aria-expanded={showLandmarkPopover}
+                title={
+                  canFindLandmark
+                    ? 'Find Landmark (N: Nucleus, M: Spiral Center)'
+                    : 'Find Landmark requires Mandelbrot z² + c C-Plane mode'
+                }
+                data-testid="hud-landmark-btn"
               >
-                <circle cx="8" cy="8" r="5" />
-                <circle cx="8" cy="8" r="1.5" fill="currentColor" stroke="none" />
-                <line x1="8" y1="1" x2="8" y2="3.5" />
-                <line x1="8" y1="12.5" x2="8" y2="15" />
-                <line x1="1" y1="8" x2="3.5" y2="8" />
-                <line x1="12.5" y1="8" x2="15" y2="8" />
-              </svg>
-            </button>
+                <svg
+                  width="16"
+                  height="16"
+                  viewBox="0 0 16 16"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.5"
+                  aria-hidden="true"
+                >
+                  <circle cx="8" cy="8" r="5" />
+                  <circle cx="8" cy="8" r="1.5" fill="currentColor" stroke="none" />
+                  <line x1="8" y1="1" x2="8" y2="3.5" />
+                  <line x1="8" y1="12.5" x2="8" y2="15" />
+                  <line x1="1" y1="8" x2="3.5" y2="8" />
+                  <line x1="12.5" y1="8" x2="15" y2="8" />
+                </svg>
+              </button>
+              {showLandmarkPopover && (
+                <div
+                  className="hud-landmark-popover"
+                  role="menu"
+                  aria-label="Find Landmark"
+                  data-testid="hud-landmark-popover"
+                >
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="hud-landmark-item"
+                    data-testid="hud-find-nucleus-item"
+                    onClick={() => {
+                      setIsLandmarkMenuOpen(false);
+                      void engineBridge.findNucleus();
+                    }}
+                  >
+                    <span>Find Minibrot Nucleus</span>
+                    <kbd className="hud-kbd">N</kbd>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="hud-landmark-item"
+                    data-testid="hud-find-misiurewicz-item"
+                    onClick={() => {
+                      setIsLandmarkMenuOpen(false);
+                      void engineBridge.findMisiurewicz();
+                    }}
+                  >
+                    <span>Find Spiral Center (Misiurewicz)</span>
+                    <kbd className="hud-kbd">M</kbd>
+                  </button>
+                </div>
+              )}
+            </div>
             <button
               type="button"
               onClick={handleCopyShareUrl}
@@ -970,7 +1091,10 @@ export const ApeironHUD: React.FC = () => {
               onClick={() => {
                 const next = !isBookmarksOpen;
                 setIsBookmarksOpen(next);
-                if (next) setDrawerTab(null);
+                if (next) {
+                  setDrawerTab(null);
+                  setIsLandmarkMenuOpen(false);
+                }
               }}
               className={`hud-icon-btn ${isBookmarksOpen ? 'is-active' : ''}`}
               style={{ fontSize: '16px' }}
@@ -986,7 +1110,10 @@ export const ApeironHUD: React.FC = () => {
               onClick={() => {
                 const next = drawerTab !== null ? null : 'color';
                 setDrawerTab(next);
-                if (next !== null) setIsBookmarksOpen(false);
+                if (next !== null) {
+                  setIsBookmarksOpen(false);
+                  setIsLandmarkMenuOpen(false);
+                }
               }}
               className={`hud-icon-btn ${drawerTab !== null ? 'is-active' : ''}`}
               style={{ fontSize: '16px' }}
@@ -1002,6 +1129,7 @@ export const ApeironHUD: React.FC = () => {
               onClick={() => {
                 setDrawerTab(null);
                 setIsBookmarksOpen(false);
+                setIsLandmarkMenuOpen(false);
                 viewportStore.getState().setIsHudHidden(true);
               }}
               className="hud-icon-btn"
@@ -1056,11 +1184,24 @@ export const ApeironHUD: React.FC = () => {
                   {lastLandmarkResult.converged
                     ? lastLandmarkResult.kind === 'misiurewicz'
                       ? `Spiral q=${lastLandmarkResult.preperiod}, p=${lastLandmarkResult.period}`
-                      : `Nucleus P=${lastLandmarkResult.period}`
+                      : `Nucleus P=${lastLandmarkResult.period}${formattedNucleusSize ? ` · ~${formattedNucleusSize}` : ''}`
                     : lastLandmarkResult.kind === 'misiurewicz'
                       ? 'No spiral center in view'
                       : 'No nucleus in view'}
                 </span>
+                {canDiveToMinibrot && (
+                  <button
+                    type="button"
+                    className="hud-landmark-dive-btn"
+                    onClick={() => {
+                      void engineBridge.diveToMinibrot();
+                    }}
+                    data-testid="hud-landmark-dive-btn"
+                    title="Zoom in to frame this minibrot"
+                  >
+                    Dive
+                  </button>
+                )}
                 <button
                   type="button"
                   className="hud-nucleus-dismiss"

@@ -44,6 +44,7 @@ import {
   rotateScreenNdcToWorld,
   screenNdcToComplexOffset,
 } from '../../util/projection';
+import { CanvasContextMenu, type CanvasContextMenuHandle } from './CanvasContextMenu';
 
 const KEY_ROLL_SPEED_RAD_PER_SEC = (60 * Math.PI) / 180;
 const KEY_ROLL_FINE_SPEED_RAD_PER_SEC = (15 * Math.PI) / 180;
@@ -52,6 +53,7 @@ const WHEEL_HISTORY_COALESCE_MS = 600;
 export const ApeironViewport: React.FC = () => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const overlayRef = useRef<HTMLDivElement>(null);
+  const contextMenuRef = useRef<CanvasContextMenuHandle>(null);
   const engineRef = useRef<ApeironEngine | null>(null);
   const requestRef = useRef<number | null>(null);
 
@@ -215,6 +217,11 @@ export const ApeironViewport: React.FC = () => {
     };
 
     const onPointerDown = (e: PointerEvent) => {
+      if ((e.pointerType === 'mouse' || !e.pointerType) && e.button === 2) {
+        return;
+      }
+      contextMenuRef.current?.close();
+
       activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
       const metrics = getPointersMetrics();
       if (metrics) {
@@ -508,6 +515,7 @@ export const ApeironViewport: React.FC = () => {
 
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
+      contextMenuRef.current?.close();
       const s = viewportStore.getState();
       scheduleWheelHistoryCommit();
 
@@ -541,11 +549,29 @@ export const ApeironViewport: React.FC = () => {
       s.panAndZoom(ndcDx, ndcDy, deltaZoom, 0.0);
     };
 
+    const onContextMenu = (e: MouseEvent) => {
+      const s = viewportStore.getState();
+      if (!isPureMandelbrotPlane(s.exponent, s.sliceAngle) || s.projectionMode !== 'planar') {
+        contextMenuRef.current?.close();
+        return;
+      }
+      e.preventDefault();
+      const rect = canvas.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) {
+        contextMenuRef.current?.close();
+        return;
+      }
+      const ndcX = ((e.clientX - rect.left) / rect.width) * 2.0 - 1.0;
+      const ndcY = -(((e.clientY - rect.top) / rect.height) * 2.0 - 1.0);
+      contextMenuRef.current?.open(e.clientX, e.clientY, ndcX, ndcY);
+    };
+
     canvas.addEventListener('pointerdown', onPointerDown);
     canvas.addEventListener('pointermove', onPointerMove);
     canvas.addEventListener('pointerup', onPointerUp);
     canvas.addEventListener('pointercancel', onPointerCancel);
     canvas.addEventListener('wheel', onWheel, { passive: false });
+    canvas.addEventListener('contextmenu', onContextMenu);
     window.addEventListener('keydown', onKeyDown, true);
     window.addEventListener('keyup', onKeyUp, true);
     window.addEventListener('blur', onWindowBlur);
@@ -1206,6 +1232,7 @@ export const ApeironViewport: React.FC = () => {
         if (navChanged) {
           navigationGeneration++;
           deepZoomOrchestrator.cancelPendingLandmark();
+          contextMenuRef.current?.close();
         }
       }
       prevNavSnapshot = next;
@@ -1278,6 +1305,7 @@ export const ApeironViewport: React.FC = () => {
       canvas.removeEventListener('pointerup', onPointerUp);
       canvas.removeEventListener('pointercancel', onPointerCancel);
       canvas.removeEventListener('wheel', onWheel);
+      canvas.removeEventListener('contextmenu', onContextMenu);
       window.removeEventListener('keydown', onKeyDown, true);
       window.removeEventListener('keyup', onKeyUp, true);
       window.removeEventListener('blur', onWindowBlur);
@@ -1335,6 +1363,7 @@ export const ApeironViewport: React.FC = () => {
           }}
         />
       </div>
+      <CanvasContextMenu ref={contextMenuRef} />
     </>
   );
 };
