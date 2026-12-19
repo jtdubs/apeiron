@@ -17,4 +17,4 @@ This dependency injection pattern is the primary defense mechanism allowing for 
 
 ## 3. Worker Emulation
 
-WebWorkers are heavily used by the math orchestrator (`src/engine/math-workers/rust.worker.ts`). When testing under Deno, we rely on Deno's Web Worker API implementation. Testing paths that touch these workers must be structured asynchronously and explicitly avoid browser-only `postMessage` polyfills.
+WebWorkers are heavily used by the math orchestrator (`src/engine/math-workers/deepZoom.worker.ts`). When testing under Deno, we rely on Deno's Web Worker API implementation. Testing paths that touch these workers must be structured asynchronously and explicitly avoid browser-only `postMessage` polyfills.

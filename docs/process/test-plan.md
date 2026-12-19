@@ -8,38 +8,41 @@ To resolve these deterministically, Apeiron explicitly separates testing by stac
 
 ## 2. Layer 1: Math Core (Rust/WASM)
 
-The native Rust backend acts as our unassailable mathematical ground truth. It executes entirely independently of WebGPU or React states.
+The native Rust backend (`rust-math/`) acts as our unassailable mathematical ground truth. It executes entirely independently of WebGPU or React states and is tested via `npm run test:math` (`cargo test`).
 
-- **Goal:** Provide pristine arbitrary-precision data for downstream boundary tests.
-- **Methodology:** Ground truth test cases live in `tests/cases.json`. The Rust worker natively iterates these bounding boxes using pure `BigFloat` precision. Instead of outputting `.png` images, it dumps binary ArrayBuffers containing the accurately resolved `[Iteration, EscapedAt]` pair for each coordinate matrix. Let this be committed as artifacts (`tests/artifacts/truth_case_01.json`).
+- **Goal:** Provide pristine arbitrary-precision data (dynamic binary fixed-point orbits, `FloatExp`/`ComplexExp` extended-exponent arithmetic, linear BLA tables, Karatsuba multiplication, periodicity detection, and Newton minibrot nucleus finding) for downstream boundary and oracle tests.
+- **Methodology:** `rust-math` unit tests verify fixed-point arithmetic, orbit computation, BLA validity bounds, and periodicity invariants directly in Rust, while the 3-layer deep-zoom oracle (`tests/engine/DeepZoomOracle.deno.ts`, run via `npm run test:deep-zoom`) validates Rust arbitrary-precision orbits directly against the headless WebGPU compute pipeline across `1e-12` to `1e-400+` zooms.
 
 ## 3. Layer 2: Render Engine (WebGPU)
 
-The WebGPU engine is tested headlessly (`npm run test:engine`) using Deno to validate Shader execution against the Rust ground truth. We employ two flavors of Data-First testing:
+The WebGPU engine is tested headlessly (`npm run test:engine` and `npm run test:deep-zoom`) using Deno to validate shader execution, pipeline passes, and mathematical parity against Rust ground truth. We employ four flavors of Data-First testing:
 
-### Flavor A: Correctness Testing (Fuzzy Comparison)
+### Flavor A: Deep-Zoom Differential Oracle (3-Layer Rust ↔ GPU)
 
-- **Goal:** Prove the fast WGSL shader math adequately approximates the true mathematical fractal.
-- **Methodology:** We compare the output buffer generated headlessly by WebGPU against the Rust ground-truth arrays. We validate sub-pixel offsets ($\Delta c$ clusters) instead of single anchor points.
-- **Tolerance:** WebGPU natively uses rigid `f32` floats. Epsilon tolerances (Fuzzy Matching) are allowed to cover normal bounds deviations at extreme depths.
+- **Goal:** Prove the WGSL `ComplexExp` and `f32` perturbation + BLA shaders match the arbitrary-precision Rust reference implementation across shallow, deep (`1e-40`), and ultra-deep (`1e-400+`) Mandelbrot and Julia coordinates.
+- **Methodology:** `tests/engine/DeepZoomOracle.deno.ts` executes the compiled `rust-math` WASM core and `deepZoom.worker.ts` alongside the headless WebGPU compute pipeline, verifying `ComplexExp` arithmetic (`unit_test_complex_exp`), smart reference selection, BLA table skipping, inline Zhuoran rebasing, and pixel-level escape iteration parity without relying on visual diffs.
+- **Tolerance:** Bounded iteration parity against exact Rust arbitrary-precision evaluation, with strict rejection of `NaN`, `Infinity`, or spurious interior/exterior misclassification.
 
-### Flavor B: Regression Testing (Bit-Perfect Comparison)
+### Flavor B: Regression Testing (ULP-Bounded `f32` Comparison)
 
-- **Goal:** Ensure refactors and engine updates do not silently break previously mapped behavior.
-- **Methodology:** Compare the WGSL buffer generated _today_ against a cached WGSL array buffer generated _last week_.
-- **Tolerance:** Strict Bit-Perfect absolute equality. If deterministic shader math shifts, it throws an error.
+- **Goal:** Ensure refactors and engine updates do not silently break previously mapped `f32` shader behavior while avoiding false positives from minor cross-driver/FMA rounding differences.
+- **Methodology:** `tests/engine.deno.ts` evaluates `tests/cases.json` coordinate clusters via `unit_test_engine_math` and compares the output buffer against the golden baseline in `tests/artifacts/cached_gpu_result_f32.json` (refreshable via `UPDATE_SNAPSHOTS=true`).
+- **Tolerance:**
+  - `NaN` and `Infinity` are rejected immediately.
+  - Interior/sentinel outputs (e.g., `iter === maxIter`, negative yield sentinels, exact `0.0`) require strict exact equality.
+  - Non-sentinel `f32` smooth-iteration, distance-estimation, and normal outputs must stay within `<= 2 ULPs` using signed-magnitude IEEE-754 bit-distance comparison (canonicalizing `-0.0` and `+0.0`).
 
-### Flavor C: Presentation Integration Testing
+### Flavor C: Presentation & Pass Integration Testing
 
-- **Goal:** Verify that UI configuration (color palettes, shading models, coordinate bounds) correctly filters through the `PassManager` to generate stable pixels without WebGPU rendering artifacts.
-- **Methodology:** We decouple rendering dependencies (`HTMLCanvasElement`) and run the full 2-pass sequence (`compute` + `resolve`) targeting offscreen textures. Output buffers are scanned explicitly for `NaN`-derived colors (e.g. solid Magenta) or visual collapses.
-- **Tolerance:** Explicit fault logic. Render must NOT contain known error markers.
+- **Goal:** Verify that UI configuration (color palettes, histogram CDF normalization, shading models, tiled offscreen export, progressive accumulation, and checkpointing) correctly filters through `PassManager` and `OffscreenExporter` to generate stable pixels without WebGPU rendering artifacts.
+- **Methodology:** `tests/engine.deno.ts`, `tests/engine/Histogram.deno.ts`, and `tests/engine/OffscreenExport.deno.ts` decouple rendering dependencies (`HTMLCanvasElement`) and run full multi-pass compute + histogram + resolve sequences targeting offscreen textures. Output buffers are scanned explicitly for `NaN`-derived colors (e.g., solid Magenta), temporal accumulation means, yield-to-interior fallback, and tiled-vs-untiled exact pixel parity.
+- **Tolerance:** Explicit fault logic and deterministic pixel/buffer parity.
 
 ### Flavor D: Isolated WGSL Unit Tests
 
-- **Goal:** Prove the mathematical fidelity of pure WGSL helper functions (e.g., `complex_mul`, `complex_sq`) independently of the full algorithmic pipeline.
-- **Methodology:** Use alternate `@compute` entry points (following a strict `@compute fn unit_test_...` naming convention). Feed `test_in` standard buffers containing known operands and assert against `test_out` buffers outputting the discrete results.
-- **Tolerance:** Pure strict equality matching JS logic verification; mathematically deterministic headless testing.
+- **Goal:** Prove the mathematical fidelity of pure WGSL helper functions (e.g., Double-Single `ds_add`/`ds_mul`, `ComplexExp` `ce_add`/`ce_mul`, and `calculate_mandelbrot_iterations`) independently of the full rendering pipeline.
+- **Methodology:** Use dedicated `@compute` entry points (`unit_test_ds_math`, `unit_test_engine_math`, `unit_test_complex_exp` in `src/engine/shaders/escape/core_compute.wgsl`). Feed `data_in` storage buffers containing known operands and assert against `data_out` storage buffers.
+- **Tolerance:** Strict finite bounds / mathematical tolerance matching host double-precision or Rust reference verification.
 
 ### Headless Execution Adapter Requirements
 
@@ -79,7 +82,7 @@ Across all application layers, any identified bug or rendering glitch must be re
 
 For visual or mathematical glitches specifically, trace this path:
 
-- Extract the coordinate inputs into a new entry in `tests/cases.json`.
-- Have the Rust generator compile the exact mathematical ground-truth ArrayBuffer (or analyze for expected out-of-bounds metrics like `NaN`/`Infinity`).
+- Extract the coordinate inputs into a new test case in `tests/engine/DeepZoomOracle.deno.ts` or `tests/cases.json`.
+- Verify the expected escape iteration and behavior against the Rust arbitrary-precision oracle (or assert against expected out-of-bounds metrics like `NaN`/`Infinity`).
 - Debug the WGSL pipeline and validate headlessly until mathematical parity is achieved and the test passes.
-- Save the passing WGSL array baseline to prevent future regressions via Layer 2 "Flavor B" regression checks.
+- Update `tests/artifacts/cached_gpu_result_f32.json` (`UPDATE_SNAPSHOTS=true`) when intentionally adding `tests/cases.json` entries to prevent future regressions via Layer 2 "Flavor B" ULP-bounded regression checks.

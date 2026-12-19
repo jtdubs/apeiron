@@ -12,8 +12,8 @@ remains bounded as $n \to \infty$. Points inside the set are rendered in black; 
 
 ## Exploring & Zooming
 
-1. **Aim with your cursor**: Hover over the pinch between the main cardioid and the period-2 bulb to the left (*Seahorse Valley*, around `c ≈ -0.7436 + 0.1318i`) and scroll in. Zooming is anchored to the point under your cursor.
+1. **Aim with your cursor**: Hover over the pinch between the main cardioid and the period-2 bulb to the left (*Seahorse Valley*, around `c ≈ -0.7436 + 0.1318i`) and scroll in. Zooming is anchored to the point under your cursor. For rapid dives, hold `Shift` + drag (or press `B`) to use **Box-Zoom** and frame your target region directly.
 2. **Watch progressive refinement**: While you drag or scroll, Apeiron drops render resolution dynamically so navigation stays fluid. As soon as you pause, it refines to native resolution and accumulates jittered supersamples to remove aliasing along fine filaments.
-3. **Share your discovery**: Every time you pause, Apeiron updates the `#...` URL hash in your browser's address bar. Click **Copy Share URL** in the HUD (or copy the address bar directly) to bookmark or share the exact coordinates, palette, and lighting. Pasting a new Apeiron URL hash into the address bar updates the viewport immediately without reloading the page.
+3. **Share or export your discovery**: Every time you pause, Apeiron updates the `#...` URL hash in your browser's address bar. Click **Copy Share URL** in the HUD to bookmark or share the exact coordinates, palette, and lighting, or open **Settings → Export** to render a deterministic **1080p / 4K / 8K** PNG or WebP still independent of your browser window size.
 
 Next: [2. 4D Slicing & Julia Sets](02-4d-slicing-and-julia.md).

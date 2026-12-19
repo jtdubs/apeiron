@@ -15,8 +15,6 @@ Strategic phased roadmap for **Apeiron**. Active batch execution plans live in [
 
 ## Phase 21: Deep-Zoom Quality & Exploration Polish
 
-*Active plan: [docs/plans/phase-21-plan.md](plans/phase-21-plan.md)*
-
 - [x] **Smart Reference Selection**: 5×5 viewport probing & deepest-escaping reference selection (`rust-math` + worker + GPU parity tests).
 - [x] **WebGPU Histogram / Auto-Normalized Coloring**: Workgroup-shared compute histogram + CDF LUT pass over the G-Buffer before fragment resolve to eliminate deep-zoom banding.
 - [x] **Deep-Zoom HUD, Full-Precision Coordinates & Bookmarks Gallery**: Expandable full-precision coordinate readout (`< 1e-12`), one-click Share URL copy, curated deep-zoom Mandelbrot/Julia presets, and active math-tier badge.
@@ -41,8 +39,8 @@ Strategic phased roadmap for **Apeiron**. Active batch execution plans live in [
 
 ## Phase 24: Launch Readiness & Test Hygiene
 
-- [ ] **Non-WebGPU Browser Fallback UX**: Graceful WebGPU adapter/feature detection with clear user-facing guidance and browser setup tips instead of raw initialization errors.
-- [ ] **Legacy Test Cleanup**: Resolve the `f32` ULP golden drift in `tests/engine.deno.ts` and clean up any remaining stale test debt.
+- [x] **Non-WebGPU Browser Fallback UX**: Graceful WebGPU adapter/feature detection with clear user-facing guidance and browser setup tips instead of raw initialization errors.
+- [x] **Legacy Test Cleanup**: Resolve the `f32` ULP golden drift in `tests/engine.deno.ts` and clean up any remaining stale test debt.
 - [ ] **Release Verification**: Final cross-browser smoke pass and SemVer release prep.
 
 ---

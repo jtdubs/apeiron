@@ -18,7 +18,6 @@ export class WebGPUTestHarness {
   private mathShaderCode: string;
   private resolveShaderCode: string;
   private histogramShaderCode: string;
-  public lastGlitches: { x: number; y: number }[] = [];
 
   constructor(
     device: GPUDevice,
@@ -34,13 +33,7 @@ export class WebGPUTestHarness {
 
   public async executeTestCompute(
     input: Float32Array,
-    refOrbitNodes?: Float64Array,
-    refMetadata?: Float64Array,
-    refBlaGridDs?: Float64Array,
-    refBtaGrid?: Float64Array,
-    refReferenceTreeFlat?: Float64Array,
     maxIter: number = 100,
-    usePerturbation: boolean = true,
     exponent: number = 2.0,
   ): Promise<Float32Array> {
     return this.executeUnitTest(
@@ -57,14 +50,7 @@ export class WebGPUTestHarness {
           compute_max_iter: maxIter,
           skip_iter: 0.0,
         },
-        refOrbitNodes,
-        refMetadata,
-
-        refBlaGridDs,
-        refBtaGrid,
-        refReferenceTreeFlat,
-        exponent: exponent,
-        usePerturbation: usePerturbation ? 1.0 : 0.0,
+        exponent,
       },
       6,
       4,
@@ -72,19 +58,12 @@ export class WebGPUTestHarness {
   }
 
   public async executeUnitTest(
-    entryPoint: string,
+    entryPoint: 'unit_test_engine_math' | 'unit_test_ds_math',
     input: Float32Array,
     options: {
       cameraData?: CameraParams;
-      refOrbitNodes?: Float64Array;
-      refMetadata?: Float64Array;
-
-      refBlaGridDs?: Float64Array;
-      refBtaGrid?: Float64Array;
-      refReferenceTreeFlat?: Float64Array;
       checkpointData?: Float32Array;
       exponent?: number;
-      usePerturbation?: number;
     } = {},
     inputStride: number = 4,
     outputStride: number = 4,
@@ -95,7 +74,7 @@ export class WebGPUTestHarness {
       layout: 'auto',
       compute: {
         module: computeModule,
-        entryPoint: entryPoint,
+        entryPoint,
         constants: {
           0:
             options.exponent === undefined || options.exponent === 2.0
@@ -103,7 +82,6 @@ export class WebGPUTestHarness {
               : Number.isInteger(options.exponent) && options.exponent > 1.0
                 ? 2.0
                 : 0.0,
-          1: options.usePerturbation ?? 1.0,
         },
       },
     });
@@ -180,109 +158,19 @@ export class WebGPUTestHarness {
     }
     this.device.queue.writeBuffer(checkpointBuffer, 0, mockCheckpoint);
 
-    let refOrbitNodesBuffer: GPUBuffer | null = null;
-    let refMetadataBuffer: GPUBuffer | null = null;
-
-    let refBlaGridDsBuffer: GPUBuffer | null = null;
-    let refBlaGridF32Buffer: GPUBuffer | null = null;
-    let refBtaGridBuffer: GPUBuffer | null = null;
-    let refReferenceTreeBuffer: GPUBuffer | null = null;
-
-    const createRefBuffer = (data: Float64Array | ArrayBuffer | undefined) => {
-      if (data) {
-        let bufferObj: ArrayBuffer;
-        let byteLen = 0;
-        if (data instanceof ArrayBuffer) {
-          bufferObj = data;
-          byteLen = data.byteLength;
-        } else if (data.buffer) {
-          bufferObj = data.buffer as ArrayBuffer;
-          byteLen = data.byteLength;
-        } else {
-          const fallbackData = data as unknown as { length: number };
-          const arr = new Uint8Array(
-            fallbackData.length ? (fallbackData as unknown as ArrayLike<number>) : [],
-          );
-          bufferObj = arr.buffer;
-          byteLen = arr.byteLength;
-        }
-
-        if (byteLen > 0) {
-          const buf = this.device.createBuffer({
-            size: byteLen,
-            usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
-          });
-          this.device.queue.writeBuffer(buf, 0, bufferObj);
-          return buf;
-        }
-      }
-      const buf = this.device.createBuffer({
-        size: 16, // Minimum buffer size
-        usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
-      });
-      // A safe non-empty, non-zero buffer source
-      this.device.queue.writeBuffer(buf, 0, new Uint8Array(16));
-      return buf;
-    };
-
-    if (
-      entryPoint === 'unit_test_sa_init' ||
-      entryPoint === 'unit_test_bla_advance' ||
-      entryPoint === 'unit_test_engine_math'
-    ) {
-      refOrbitNodesBuffer = createRefBuffer(options.refOrbitNodes);
-      refMetadataBuffer = createRefBuffer(options.refMetadata);
-
-      refBlaGridDsBuffer = createRefBuffer(options.refBlaGridDs);
-      refBlaGridF32Buffer = createRefBuffer(undefined);
-      refBtaGridBuffer = createRefBuffer(options.refBtaGrid);
-      refReferenceTreeBuffer = createRefBuffer(options.refReferenceTreeFlat);
-    } else {
-      refOrbitNodesBuffer = createRefBuffer(undefined);
-      refMetadataBuffer = createRefBuffer(undefined);
-
-      refBlaGridDsBuffer = createRefBuffer(undefined);
-      refBlaGridF32Buffer = createRefBuffer(undefined);
-      refBtaGridBuffer = createRefBuffer(undefined);
-      refReferenceTreeBuffer = createRefBuffer(undefined);
-    }
-
     const completionFlagBuffer = this.device.createBuffer({
       size: 16,
       usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
     });
     this.device.queue.writeBuffer(completionFlagBuffer, 0, new Uint32Array([1]));
 
-    const glitchBuffer = this.device.createBuffer({
-      size: 516,
-      usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC,
-    });
-    const glitchStagingBuffer = this.device.createBuffer({
-      size: 516,
-      usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
-    });
-    this.device.queue.writeBuffer(glitchBuffer, 0, new Uint32Array([0]));
-
     const entries: GPUBindGroupEntry[] = [
       { binding: 1, resource: { buffer: inputStorageBuffer } },
       { binding: 2, resource: { buffer: outputStorageBuffer } },
     ];
 
-    if (entryPoint === 'unit_test_polynomial' || entryPoint === 'unit_test_ds_math') {
+    if (entryPoint === 'unit_test_ds_math') {
       entries.push({ binding: 0, resource: { buffer: cameraTestBuffer } });
-    } else if (entryPoint === 'unit_test_state_resume') {
-      entries.push({ binding: 0, resource: { buffer: cameraTestBuffer } });
-      entries.push({ binding: 5, resource: { buffer: checkpointBuffer } });
-      entries.push({ binding: 6, resource: { buffer: completionFlagBuffer } });
-    } else if (entryPoint === 'unit_test_sa_init' || entryPoint === 'unit_test_bla_advance') {
-      entries.push({ binding: 0, resource: { buffer: cameraTestBuffer } });
-      entries.push({ binding: 3, resource: { buffer: refOrbitNodesBuffer } });
-      entries.push({ binding: 5, resource: { buffer: checkpointBuffer } });
-      if (entryPoint === 'unit_test_bla_advance') {
-        // unit_test_bla_advance uses: camera(0), ref_orbits(3), checkpoint(5), completion_flag(6), bta_grid(11) (and trivially 1, 2)
-        entries.push({ binding: 6, resource: { buffer: completionFlagBuffer } });
-        entries.push({ binding: 11, resource: { buffer: refBtaGridBuffer } });
-      }
     } else if (entryPoint === 'unit_test_engine_math') {
       entries.push({ binding: 0, resource: { buffer: cameraTestBuffer } });
       entries.push({ binding: 5, resource: { buffer: checkpointBuffer } });
@@ -310,7 +198,6 @@ export class WebGPUTestHarness {
     passEncoder.end();
 
     commandEncoder.copyBufferToBuffer(outputStorageBuffer, 0, stagingBuffer, 0, outputSize);
-    commandEncoder.copyBufferToBuffer(glitchBuffer, 0, glitchStagingBuffer, 0, 516);
     this.device.queue.submit([commandEncoder.finish()]);
 
     await this.device.queue.onSubmittedWorkDone();
@@ -325,33 +212,12 @@ export class WebGPUTestHarness {
     const result = new Float32Array(arrayBuffer.slice(0));
     stagingBuffer.unmap();
 
-    this.lastGlitches = [];
-    await glitchStagingBuffer.mapAsync(GPUMapMode.READ);
-    const glitchArrayBuffer = glitchStagingBuffer.getMappedRange();
-    const arr = new Uint32Array(glitchArrayBuffer);
-    const count = Math.min(arr[0], 64);
-    if (count > 0) {
-      for (let i = 0; i < count; i++) {
-        this.lastGlitches.push({ x: arr[1 + i * 2], y: arr[2 + i * 2] });
-      }
-    }
-    glitchStagingBuffer.unmap();
-    glitchStagingBuffer.destroy();
-
     inputStorageBuffer.destroy();
     outputStorageBuffer.destroy();
     stagingBuffer.destroy();
     cameraTestBuffer.destroy();
     checkpointBuffer.destroy();
     completionFlagBuffer.destroy();
-    refOrbitNodesBuffer.destroy();
-    refMetadataBuffer.destroy();
-
-    refBlaGridDsBuffer.destroy();
-    refBlaGridF32Buffer.destroy();
-    refBtaGridBuffer.destroy();
-    refReferenceTreeBuffer.destroy();
-    glitchBuffer.destroy();
 
     return result;
   }

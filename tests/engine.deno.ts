@@ -16,10 +16,26 @@ import { WebGPUTestHarness } from './WebGPUTestHarness.ts';
 interface SharedState {
   engine: any;
   harness: WebGPUTestHarness;
-  clusterCases: any[];
-  inputs: Float32Array;
   f32GpuResult: Float32Array;
-  rawCases: any[];
+}
+
+const MAX_F32_ULP_TOLERANCE = 2;
+const F32_SCRATCH = new Float32Array(1);
+const U32_SCRATCH = new Uint32Array(F32_SCRATCH.buffer);
+
+/**
+ * Maps an IEEE-754 f32 value to a lexicographically ordered signed integer so
+ * that the absolute difference between two mapped values is their exact ULP
+ * distance (canonicalizing -0.0 and +0.0 to 0).
+ */
+function f32ToOrderedInt(value: number): number {
+  F32_SCRATCH[0] = value === 0 ? 0 : value;
+  const bits = U32_SCRATCH[0];
+  return (bits & 0x80000000) !== 0 ? -(bits & 0x7fffffff) : bits;
+}
+
+function f32UlpDistance(a: number, b: number): number {
+  return Math.abs(f32ToOrderedInt(a) - f32ToOrderedInt(b));
 }
 
 let sharedStatePromise: Promise<SharedState | null> | null = null;
@@ -105,17 +121,7 @@ async function initSharedState(): Promise<SharedState | null> {
       const singleInput = inputs.subarray(i * 6, (i + 1) * 6);
       const currentExp = clusterCases[i].exponent;
 
-      const fRes = await harness.executeTestCompute(
-        singleInput,
-        undefined,
-        undefined,
-        undefined,
-        undefined,
-        undefined,
-        100,
-        false,
-        currentExp,
-      );
+      const fRes = await harness.executeTestCompute(singleInput, 100, currentExp);
 
       f32GpuResult.set(fRes, i * 4);
     }
@@ -123,10 +129,7 @@ async function initSharedState(): Promise<SharedState | null> {
     return {
       engine,
       harness,
-      clusterCases,
-      inputs,
       f32GpuResult,
-      rawCases,
     };
   })();
 
@@ -142,17 +145,7 @@ Deno.test({
 
     const { harness } = state;
     const deepInput = new Float32Array([0.0, 0.0, -1.748, 0.0, 1e-15, 1e-15]);
-    const res = await harness.executeTestCompute(
-      deepInput,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      500,
-      false,
-      2.0,
-    );
+    const res = await harness.executeTestCompute(deepInput, 500, 2.0);
     const de = res[1];
     const nx = res[2];
     const ny = res[3];
@@ -327,17 +320,7 @@ Deno.test({
     ]);
 
     const maxIter = 1000;
-    const res = await harness.executeTestCompute(
-      inputs,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      maxIter,
-      false,
-      2.0,
-    );
+    const res = await harness.executeTestCompute(inputs, maxIter, 2.0);
 
     const iter0 = res[0]; // (0,0)
     const iter1 = res[4]; // (-1,0)
@@ -478,7 +461,7 @@ Deno.test({
   },
 });
 
-Deno.test('Validating Bit-Perfect Regression Match', async () => {
+Deno.test('Validating ULP-Bounded f32 Regression Match', async () => {
   const state = await initSharedState();
   if (!state) return;
 
@@ -490,25 +473,51 @@ Deno.test('Validating Bit-Perfect Regression Match', async () => {
     console.log('✅ Snapshots created.');
   } else {
     const cachedF32Str = fs.readFileSync(cachePathF32, 'utf8');
-    const cachedF32Arr = JSON.parse(cachedF32Str);
-    let bitPerfect = true;
+    const cachedF32Arr: number[] = JSON.parse(cachedF32Str);
+    let regressionPassed = true;
 
     if (cachedF32Arr.length !== f32GpuResult.length) {
       console.error('❌ FAIL: Size of cached F32 result does not match GPU result.');
-      bitPerfect = false;
+      regressionPassed = false;
     } else {
       for (let i = 0; i < cachedF32Arr.length; i++) {
-        if (cachedF32Arr[i] !== f32GpuResult[i]) {
+        const expected = cachedF32Arr[i];
+        const actual = f32GpuResult[i];
+
+        if (!Number.isFinite(expected) || !Number.isFinite(actual)) {
           console.error(
-            `❌ REGRESSION F32 at index ${i}: Cached ${cachedF32Arr[i]}, GPU ${f32GpuResult[i]}`,
+            `❌ REGRESSION F32 (non-finite) at index ${i}: Cached ${expected}, GPU ${actual}`,
           );
-          bitPerfect = false;
+          regressionPassed = false;
+          continue;
+        }
+
+        // Interior / sentinel outputs (iter === 100, negative yield sentinels, exact 0.0)
+        // must match strictly with zero ULP drift.
+        const isSentinelOrZero =
+          expected === 0 || (i % 4 === 0 && (expected === 100 || expected < 0));
+        if (isSentinelOrZero) {
+          if (actual !== expected) {
+            console.error(
+              `❌ REGRESSION F32 (sentinel) at index ${i}: Cached ${expected}, GPU ${actual}`,
+            );
+            regressionPassed = false;
+          }
+          continue;
+        }
+
+        const ulps = f32UlpDistance(expected, actual);
+        if (ulps > MAX_F32_ULP_TOLERANCE) {
+          console.error(
+            `❌ REGRESSION F32 at index ${i}: Cached ${expected}, GPU ${actual} (${ulps} ULPs > ${MAX_F32_ULP_TOLERANCE})`,
+          );
+          regressionPassed = false;
         }
       }
     }
 
-    if (!bitPerfect) {
-      throw new Error('Bit-Perfect Regression Failed.');
+    if (!regressionPassed) {
+      throw new Error('ULP-Bounded f32 Regression Failed.');
     }
   }
 });

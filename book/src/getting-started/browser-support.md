@@ -6,10 +6,15 @@ Apeiron runs all fractal evaluation, histogram normalization, and deferred shadi
 
 | Browser | Status | Notes |
 | :--- | :--- | :--- |
-| **Chrome / Chromium 113+** | Supported | Enabled by default on Windows, macOS, and ChromeOS. On Linux, enable `#enable-unsafe-webgpu` or launch with `--enable-features=Vulkan` if needed. |
+| **Chrome / Chromium 113+** | Supported | Enabled by default on Windows, macOS, and ChromeOS. On Linux, enable `chrome://flags/#enable-unsafe-webgpu` or launch with `--enable-features=Vulkan` if needed. |
 | **Microsoft Edge 113+** | Supported | Same WebGPU engine as Chromium. |
-| **Safari 18+** | Supported | Enabled on macOS Sequoia / iOS 18+ (check *Settings → Feature Flags → WebGPU* on earlier point releases). |
-| **Firefox Nightly** | Experimental | WebGPU is actively maturing; enable `dom.webgpu.enabled` in `about:config`. |
+| **Safari 26+ (macOS / iOS)** | Supported | WebGPU is enabled by default on Safari 26+ (and available via *Settings → Feature Flags → WebGPU* on Safari 18+). |
+| **Firefox** | Experimental | Enable `dom.webgpu.enabled` in `about:config`. |
+
+## Secure Context & Fallback Diagnostics
+
+- **HTTPS or `localhost` Required**: Browsers only expose `navigator.gpu` in secure contexts (`https://` or `http://localhost`).
+- **Built-in Fallback Screen**: If WebGPU is unavailable, hardware acceleration is disabled, or the GPU device resets, Apeiron displays a tailored diagnostic screen with browser setup steps, a **Retry** action for recoverable errors, and an expandable **Technical Details** panel for bug reports.
 
 ## Hardware Notes
 

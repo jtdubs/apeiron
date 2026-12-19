@@ -27,8 +27,9 @@ Zoomed past JavaScript `Number` (`f64`) underflow (`1e-308`) at the exact real-a
 
 <a class="launch-link" href="https://jtdubs.github.io/apeiron/#eyJ2Ijp7ImF6ciI6IjAuMCIsImF6aSI6IjAuMCIsImFjciI6Ii0yLjAiLCJhY2kiOiIwLjAiLCJkenIiOjAsImR6aSI6MCwiZGNyIjowLCJkY2kiOjAsInoiOjAsInplIjpbMC41ODU5MTQ0OTQ0MTk4MTA0LC0xMzI4XSwic2EiOjAsImUiOjJ9LCJyIjp7InBuIjoibWlkbmlnaHQiLCJybSI6ImF1dG8iLCJjbSI6Imhpc3RvZ3JhbSIsInNtIjoiM2QtdG9wb2dyYXBoeSIsImdmIjoxMCwiZ3MiOjEsImNmIjoxMCwiY3QiOjAuNSwiY2QiOjEuNSwiY3AiOjAuMDUsImxhIjo0NSwibGUiOjQ1LCJkIjoxLCJzIjozMiwiaHMiOjAuMTIsImEiOjAuMn19">Open Abyssal Antenna (1e-400) in Apeiron →</a>
 
-## Full-Precision Coordinates
+## Minibrot Nucleus Finder & Full-Precision Coordinates
 
-Below `1e-12`, JavaScript's 15-digit floating-point numbers cannot represent your center coordinate. Click the coordinate readout in the HUD to expand and copy the full arbitrary-precision decimal strings (`anchorCr`, `anchorCi`, `anchorZr`, `anchorZi`) used by the Rust/WASM engine.
+- **Minibrot Nucleus Finder**: When exploring deep spirals in Mandelbrot (`z² + c`) mode, click **Find Minibrot Nucleus** in the HUD to run arbitrary-precision Newton's method in Rust/WASM. Apeiron snaps dead-center onto the nearest minibrot nucleus and reports its exact cycle period (`Nucleus P=…`).
+- **Full-Precision Coordinates**: Below `1e-12`, JavaScript's 15-digit floating-point numbers cannot represent your center coordinate. Click the coordinate readout in the HUD to expand and copy the full arbitrary-precision decimal strings (`anchorCr`, `anchorCi`, `anchorZr`, `anchorZi`) used by the Rust/WASM engine.
 
 Next: [5. Adaptive Resolution & Telemetry](05-performance-and-telemetry.md).
