@@ -29,6 +29,7 @@ globalThis.GPUTextureUsage = {
 } as unknown as typeof GPUTextureUsage;
 
 globalThis.GPUShaderStage = {
+  FRAGMENT: 2,
   COMPUTE: 4,
 } as unknown as typeof GPUShaderStage;
 
@@ -230,10 +231,10 @@ const createPassManagerTestEnv = (options?: {
     createShaderModule: vi.fn().mockReturnValue({}),
     createBuffer: vi.fn().mockImplementation(createMockBuffer),
     createQuerySet: vi.fn().mockReturnValue({ destroy: vi.fn() }),
-    createTexture: vi.fn().mockReturnValue({
+    createTexture: vi.fn().mockImplementation(() => ({
       createView: vi.fn().mockReturnValue({}),
       destroy: vi.fn(),
-    }),
+    })),
     createBindGroupLayout: vi.fn().mockReturnValue({}),
     createPipelineLayout: vi.fn().mockReturnValue({}),
     createComputePipeline: vi.fn().mockReturnValue(mockPipeline),
@@ -694,6 +695,113 @@ describe('PassManager ResolveUniforms Packing', () => {
       (call) => call[1] === ResolveUniforms_BYTE_OFFSET_COLOR_PHASE,
     );
     expect(phaseWrites4).toHaveLength(0);
+
+    pm.destroy();
+  });
+});
+
+describe('PassManager Linear Accumulation Pipeline', () => {
+  it('allocates, resizes, and destroys rgba16float accumColorTexture and creates all 3 presentation pipelines', () => {
+    const { pm, device } = createPassManagerTestEnv();
+    const createTextureMock = device.createTexture as ReturnType<typeof vi.fn>;
+    const createRenderPipelineMock = device.createRenderPipeline as ReturnType<typeof vi.fn>;
+
+    // 3 presentation pipelines: fs_main, fs_accum_linear (additive rgba16float), fs_present_accum
+    expect(createRenderPipelineMock).toHaveBeenCalledTimes(3);
+    const accumPipeDesc = createRenderPipelineMock.mock.calls.find(
+      (call) => call[0]?.fragment?.entryPoint === 'fs_accum_linear',
+    )?.[0];
+    expect(accumPipeDesc).toBeDefined();
+    expect(accumPipeDesc.fragment.targets[0].format).toBe('rgba16float');
+    expect(accumPipeDesc.fragment.targets[0].blend).toEqual({
+      color: { operation: 'add', srcFactor: 'one', dstFactor: 'one' },
+      alpha: { operation: 'add', srcFactor: 'one', dstFactor: 'one' },
+    });
+
+    const accumTex1 = pm.getAccumColorTexture();
+    expect(accumTex1).not.toBeNull();
+    const rgba16Calls = createTextureMock.mock.calls.filter(
+      (call) => call[0]?.format === 'rgba16float',
+    );
+    expect(rgba16Calls).toHaveLength(1);
+    expect(rgba16Calls[0][0].size).toEqual([16, 16, 1]);
+
+    // Resize destroys old accumColorTexture and allocates a new one
+    pm.initGBuffer(32, 24);
+    expect(
+      (accumTex1 as unknown as { destroy: ReturnType<typeof vi.fn> }).destroy,
+    ).toHaveBeenCalledTimes(1);
+    const accumTex2 = pm.getAccumColorTexture();
+    expect(accumTex2).not.toBeNull();
+
+    // destroy() tears down accumColorTexture and nulls getter
+    pm.destroy();
+    expect(
+      (accumTex2 as unknown as { destroy: ReturnType<typeof vi.fn> }).destroy,
+    ).toHaveBeenCalledTimes(1);
+    expect(pm.getAccumColorTexture()).toBeNull();
+  });
+
+  it('uses clearValue alpha=0 when clearAccum=true and loadOp=load when clearAccum=false, and commits before compute', async () => {
+    const { pm, mockEncoder, targetView, makeDesc } = createPassManagerTestEnv();
+    await Promise.resolve();
+
+    // 1. Sample 0 compute into g_buffer_0
+    const s0 = makeDesc(false);
+    s0.command.writeToScratch = false;
+    pm.render(targetView, 16, 16, s0);
+
+    // 2. Commit Sample 0 (clearAccum=true) while starting Sample 1 in scratch (writeToScratch=true)
+    const callOrder: string[] = [];
+    mockEncoder.beginRenderPass.mockClear();
+    mockEncoder.beginRenderPass.mockImplementation((desc: GPURenderPassDescriptor) => {
+      callOrder.push(
+        `render:${(desc.colorAttachments as GPURenderPassColorAttachment[])[0]?.loadOp}`,
+      );
+      return {
+        setPipeline: vi.fn(),
+        setBindGroup: vi.fn(),
+        draw: vi.fn(),
+        end: vi.fn(),
+      };
+    });
+    mockEncoder.beginComputePass.mockImplementation(() => {
+      callOrder.push('compute');
+      return {
+        setPipeline: vi.fn(),
+        setBindGroup: vi.fn(),
+        dispatchWorkgroups: vi.fn(),
+        end: vi.fn(),
+      };
+    });
+
+    const s1 = makeDesc(false);
+    s1.command.writeToScratch = true;
+    s1.command.commitAccumSample = true;
+    s1.command.commitFromScratch = false;
+    s1.command.clearAccum = true;
+    s1.command.presentAccum = true;
+    pm.render(targetView, 16, 16, s1);
+
+    // Must commit (render:clear) BEFORE compute, then present (render:clear)
+    expect(callOrder).toEqual(['render:clear', 'compute', 'render:clear']);
+    const firstRenderDesc = mockEncoder.beginRenderPass.mock.calls[0][0] as GPURenderPassDescriptor;
+    const firstAttachment = (firstRenderDesc.colorAttachments as GPURenderPassColorAttachment[])[0];
+    expect(firstAttachment.loadOp).toBe('clear');
+    expect(firstAttachment.clearValue).toEqual({ r: 0, g: 0, b: 0, a: 0 });
+
+    // 3. Final resolveOnly commit with clearAccum=false must use loadOp='load'
+    callOrder.length = 0;
+    mockEncoder.beginRenderPass.mockClear();
+    const finalCommit = makeDesc(false);
+    finalCommit.command.resolveOnly = true;
+    finalCommit.command.commitAccumSample = true;
+    finalCommit.command.commitFromScratch = true;
+    finalCommit.command.clearAccum = false;
+    finalCommit.command.presentAccum = true;
+    pm.render(targetView, 16, 16, finalCommit);
+
+    expect(callOrder).toEqual(['render:load', 'render:clear']);
 
     pm.destroy();
   });

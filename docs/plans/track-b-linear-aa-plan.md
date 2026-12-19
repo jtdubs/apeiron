@@ -18,7 +18,7 @@ Operational batch plan for **Track B** of [feature-analysis.md](../backlog/featu
 
 ## Batches
 
-- [ ] **Batch 1: Post-Coloring Linear Accumulator in `PassManager` & `OffscreenExporter`**
+- [x] **Batch 1: Post-Coloring Linear Accumulator in `PassManager` & `OffscreenExporter`**
   - **Scope & Primary Files:**
     - `src/engine/shaders/resolve/color_space.wgsl`: Add `srgb_channel_to_linear`, `srgb_to_linear`, and `tonemap_and_encode` (currently `linear_to_srgb`).
     - `src/engine/shaders/escape/core_render.wgsl`: Extract `resolve_sample_srgb(tex_color, de_fwidth)` from `fs_main` (preserving uniform-control-flow `fwidth` hoisting before early returns); add `@fragment fn fs_accum_linear` (emits `vec4<f32>(srgb_to_linear(col), 1.0)` for additive blending into `rgba16float`) and `@fragment fn fs_present_accum` (loads `accum_color` via `@group(0) @binding(0)`, divides `rgb / max(a, 1.0)`, calls `tonemap_and_encode`). Keep `fs_main` intact for direct 1× preview and debug view modes.

@@ -76,6 +76,16 @@ export interface ExecutionCommand {
    * ResolveUniforms.color_phase via a 4-byte writeBuffer during zero-DOM 60fps color cycling.
    */
   colorPhaseOverride?: number;
+  /** Target `gBufferTextureB` (scratch) instead of `gBufferTextureA` (`g_buffer_0`) for compute. */
+  writeToScratch?: boolean;
+  /** Run `fs_accum_linear` into `accumColorTexture` (additive linear-RGB accumulation). */
+  commitAccumSample?: boolean;
+  /** When committing an accumulated sample, read `gBufferTextureB` instead of `gBufferTextureA`. */
+  commitFromScratch?: boolean;
+  /** When committing an accumulated sample, clear `accumColorTexture` to (0, 0, 0, 0) instead of loading. */
+  clearAccum?: boolean;
+  /** Present `accumColorTexture` via `fs_present_accum` instead of direct `fs_main` from G-Buffer. */
+  presentAccum?: boolean;
 }
 
 /**

@@ -58,6 +58,74 @@ fn sample_histogram_cdf(iter: f32) -> f32 {
   return mix(lo, hi, frac);
 }
 
+fn resolve_sample_srgb(tex_color: vec4<f32>, de_fwidth: f32) -> vec3<f32> {
+  let iter = tex_color.r;
+  let de = tex_color.g;
+  let nx = tex_color.b;
+  let ny = tex_color.a;
+
+  // DIAGNOSTIC SENTINELS: Phase 1 Color Repurposing
+  if (iter == -5.0) {
+    // NaN or Invalid math calculation -> Bright Cyan
+    return vec3<f32>(0.0, 1.0, 1.0);
+  } else if (iter == -2.0) {
+    // Checkpoint suspension without proper yield -> Bright Magenta
+    return vec3<f32>(1.0, 0.0, 1.0);
+  } else if (iter == -6.0) {
+    // Proxy Collapse Glitch -> Bright Red
+    return vec3<f32>(1.0, 0.0, 0.0);
+  } else if (iter == -7.0) {
+    // Mantissa Exhaustion Glitch -> Solid Yellow
+    return vec3<f32>(1.0, 1.0, 0.0);
+  } else if (iter < 0.0) {
+    // Catch-all for negative iterations not accounted for -> Orange
+    return vec3<f32>(1.0, 0.5, 0.0);
+  }
+
+  if (iter >= params.max_iter) {
+    // Inside the set (Black)
+    return vec3<f32>(0.0, 0.0, 0.0);
+  }
+
+  var t: f32;
+  if (params.coloring_mode > 3.5) {
+    t = -0.05 * log(max(de, 1e-12)); // Log-DE Coloring
+  } else if (params.coloring_mode > 2.5) {
+    t = sample_histogram_cdf(iter); // Histogram Auto-Normalized CDF
+  } else if (params.coloring_mode > 1.5) {
+    t = floor(iter) / params.palette_max_iter; // Banded
+  } else if (params.coloring_mode > 0.5) {
+    t = iter; // TIA is directly bounded
+  } else {
+    t = iter / params.palette_max_iter; // Continuous
+  }
+
+  let base_color = eval_palette_color(
+    t * params.color_density + params.color_phase,
+    params.a.xyz,
+    params.b.xyz,
+    params.c.xyz,
+    params.d.xyz,
+    params.color_space,
+  );
+
+  var final_col = base_color;
+
+  if (params.surface_mode == 1.0) {
+    final_col = shade_3d_topography(base_color, de, nx, ny, params);
+  } else if (params.surface_mode == 2.0) {
+    final_col = shade_soft_glow(base_color, de, params);
+  } else if (params.surface_mode == 3.0) {
+    final_col = shade_aa_contours(base_color, de, de_fwidth, params);
+  }
+
+  // Smoothly fade out the absolute boundary to Black to prevent sub-pixel accumulation artifacts
+  let edge_fade = clamp(params.max_iter - iter, 0.0, 1.0);
+  final_col *= edge_fade;
+
+  return clamp(final_col, vec3<f32>(0.0), vec3<f32>(1.0));
+}
+
 @fragment
 fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
   // Remap fragment position into G-Buffer sub-rect texel space.
@@ -69,8 +137,6 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
   let tex_color = textureLoad(g_buffer, coord, 0);
   let iter = tex_color.r;
   let de = tex_color.g;
-  let nx = tex_color.b;
-  let ny = tex_color.a;
 
   // Hoist sentinel-guarded screen-space derivative into uniform control flow
   // before any non-uniform early returns (required by WGSL/Naga validation).
@@ -81,64 +147,31 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     return vec4<f32>(tex_color.rgb, 1.0);
   }
 
-  // DIAGNOSTIC SENTINELS: Phase 1 Color Repurposing
-  if (iter == -5.0) {
-    // NaN or Invalid math calculation -> Bright Cyan
-    return vec4<f32>(0.0, 1.0, 1.0, 1.0);
-  } else if (iter == -2.0) {
-    // Checkpoint suspension without proper yield -> Bright Magenta
-    return vec4<f32>(1.0, 0.0, 1.0, 1.0);
-  } else if (iter == -6.0) {
-    // Proxy Collapse Glitch -> Bright Red
-    return vec4<f32>(1.0, 0.0, 0.0, 1.0);
-  } else if (iter == -7.0) {
-    // Mantissa Exhaustion Glitch -> Solid Yellow
-    return vec4<f32>(1.0, 1.0, 0.0, 1.0);
-  } else if (iter < 0.0) {
-    // Catch-all for negative iterations not accounted for -> Orange
-    return vec4<f32>(1.0, 0.5, 0.0, 1.0);
-  }
+  return vec4<f32>(resolve_sample_srgb(tex_color, de_fwidth), 1.0);
+}
 
-  if (iter >= params.max_iter) {
-    // Inside the set (Black)
-    return vec4<f32>(0.0, 0.0, 0.0, 1.0);
-  } else {
-    var t: f32;
-    if (params.coloring_mode > 3.5) {
-      t = -0.05 * log(max(de, 1e-12)); // Log-DE Coloring
-    } else if (params.coloring_mode > 2.5) {
-      t = sample_histogram_cdf(iter); // Histogram Auto-Normalized CDF
-    } else if (params.coloring_mode > 1.5) {
-      t = floor(iter) / params.palette_max_iter; // Banded
-    } else if (params.coloring_mode > 0.5) {
-      t = iter; // TIA is directly bounded
-    } else {
-      t = iter / params.palette_max_iter; // Continuous
-    }
+@fragment
+fn fs_accum_linear(in: VertexOutput) -> @location(0) vec4<f32> {
+  let coord = vec2<i32>(floor(in.position.xy * camera_scale.render_scale));
+  let tex_color = textureLoad(g_buffer, coord, 0);
+  let iter = tex_color.r;
+  let de = tex_color.g;
 
-    let base_color = eval_palette_color(
-      t * params.color_density + params.color_phase,
-      params.a.xyz,
-      params.b.xyz,
-      params.c.xyz,
-      params.d.xyz,
-      params.color_space,
-    );
+  // Hoist sentinel-guarded screen-space derivative into uniform control flow
+  // before any non-uniform early returns (required by WGSL/Naga validation).
+  let de_safe = select(0.0, de, iter >= 0.0 && iter < params.max_iter);
+  let de_fwidth = fwidth(de_safe * params.surface_param_a);
 
-    var final_col = base_color;
+  let srgb = resolve_sample_srgb(tex_color, de_fwidth);
+  let lin = srgb_to_linear(srgb);
+  return vec4<f32>(lin, 1.0);
+}
 
-    if (params.surface_mode == 1.0) {
-      final_col = shade_3d_topography(base_color, de, nx, ny, params);
-    } else if (params.surface_mode == 2.0) {
-      final_col = shade_soft_glow(base_color, de, params);
-    } else if (params.surface_mode == 3.0) {
-      final_col = shade_aa_contours(base_color, de, de_fwidth, params);
-    }
-    
-    // Smoothly fade out the absolute boundary to Black to prevent sub-pixel accumulation artifacts
-    let edge_fade = clamp(params.max_iter - iter, 0.0, 1.0);
-    final_col *= edge_fade;
-    
-    return vec4<f32>(clamp(final_col, vec3<f32>(0.0), vec3<f32>(1.0)), 1.0);
-  }
+@fragment
+fn fs_present_accum(in: VertexOutput) -> @location(0) vec4<f32> {
+  let coord = vec2<i32>(floor(in.position.xy));
+  let accum = textureLoad(g_buffer, coord, 0);
+  let linear_avg = accum.rgb / max(accum.a, 1.0);
+  let encoded = tonemap_and_encode(linear_avg);
+  return vec4<f32>(encoded, 1.0);
 }

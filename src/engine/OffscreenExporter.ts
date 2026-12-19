@@ -245,6 +245,9 @@ export async function renderOffscreenTiled(
             fullWidth: prepassW,
             fullHeight: prepassH,
             skipHistogramDispatch: false,
+            writeToScratch: false,
+            commitAccumSample: false,
+            presentAccum: false,
           },
         });
         done = await passManager.waitForCompletion();
@@ -288,7 +291,7 @@ export async function renderOffscreenTiled(
 
         for (let s = 0; s < samplesPerPixel; s++) {
           const [jitterX, jitterY] = getSampleJitterNdc(s, width, height);
-          const blendWeight = s === 0 ? 0.0 : 1.0 / (s + 1);
+          const useLinearAccum = samplesPerPixel > 1;
 
           let done = false;
           for (let slice = 0; slice < maxSlices && !done; slice++) {
@@ -304,7 +307,7 @@ export async function renderOffscreenTiled(
                 loadCheckpoint: !isFirstSlice,
                 advancePingPong: isFirstSlice,
                 clearCheckpoint: isFirstSlice,
-                blendWeight,
+                blendWeight: 0.0,
                 jitterX,
                 jitterY,
                 tileOffsetX,
@@ -312,9 +315,40 @@ export async function renderOffscreenTiled(
                 fullWidth: width,
                 fullHeight: height,
                 skipHistogramDispatch: isHistogramMode,
+                writeToScratch: useLinearAccum ? s > 0 : false,
+                commitAccumSample: false,
+                presentAccum: false,
               },
             });
             done = await passManager.waitForCompletion();
+          }
+
+          if (useLinearAccum) {
+            throwIfAborted(signal);
+            passManager.render(tileTargetView, actualTileW, actualTileH, {
+              context,
+              theme,
+              command: {
+                renderScale: 1.0,
+                stepLimit: 0,
+                loadCheckpoint: false,
+                advancePingPong: false,
+                clearCheckpoint: false,
+                blendWeight: 0.0,
+                jitterX: 0.0,
+                jitterY: 0.0,
+                tileOffsetX,
+                tileOffsetY,
+                fullWidth: width,
+                fullHeight: height,
+                resolveOnly: true,
+                commitFromScratch: s > 0,
+                clearAccum: s === 0,
+                commitAccumSample: true,
+                presentAccum: s === samplesPerPixel - 1,
+                skipHistogramDispatch: isHistogramMode,
+              },
+            });
           }
         }
 

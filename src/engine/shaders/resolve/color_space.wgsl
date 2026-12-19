@@ -43,6 +43,28 @@ fn linear_to_srgb(rgb: vec3<f32>) -> vec3<f32> {
   );
 }
 
+fn srgb_channel_to_linear(c: f32) -> f32 {
+  if (c <= 0.04045) {
+    return c / 12.92;
+  }
+  return pow((c + 0.055) / 1.055, 2.4);
+}
+
+fn srgb_to_linear(rgb: vec3<f32>) -> vec3<f32> {
+  let clamped = clamp(rgb, vec3<f32>(0.0), vec3<f32>(1.0));
+  return vec3<f32>(
+    srgb_channel_to_linear(clamped.r),
+    srgb_channel_to_linear(clamped.g),
+    srgb_channel_to_linear(clamped.b),
+  );
+}
+
+// Future HDR/tone-mapping seam (AgX / ACES). Currently applies exact linear->sRGB
+// encoding so 1x g_buffer_0 previews and Nx linear-accumulated frames match without pop.
+fn tonemap_and_encode(linear_rgb: vec3<f32>) -> vec3<f32> {
+  return linear_to_srgb(linear_rgb);
+}
+
 fn oklch_to_srgb(L: f32, C: f32, H: f32) -> vec3<f32> {
   let a = C * cos(H);
   let b = C * sin(H);

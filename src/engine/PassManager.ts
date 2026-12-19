@@ -288,7 +288,12 @@ export class HistogramPass {
 
 export class PresentationPass {
   private device: GPUDevice;
+  private resolveBindGroup0Layout: GPUBindGroupLayout;
+  private resolveBindGroup1Layout: GPUBindGroupLayout;
+  private presentAccumBindGroup0Layout: GPUBindGroupLayout;
   private resolvePipeline: GPURenderPipeline;
+  private accumLinearPipeline: GPURenderPipeline;
+  private presentAccumPipeline: GPURenderPipeline;
   public paletteUniformsBuffer: GPUBuffer;
   /** Dedicated 16-byte uniform buffer for render_scale (group 0, binding 1 in the resolve shader). */
   public renderScaleBuffer: GPUBuffer;
@@ -317,8 +322,56 @@ export class PresentationPass {
     // Default: full resolution (STATIC).
     device.queue.writeBuffer(this.renderScaleBuffer, 0, new Float32Array([1.0, 0.0, 0.0, 0.0]));
 
+    this.resolveBindGroup0Layout = device.createBindGroupLayout({
+      entries: [
+        {
+          binding: 0,
+          visibility: GPUShaderStage.FRAGMENT,
+          texture: { sampleType: 'unfilterable-float' },
+        },
+        {
+          binding: 1,
+          visibility: GPUShaderStage.FRAGMENT,
+          buffer: { type: 'uniform' },
+        },
+      ],
+    });
+
+    this.resolveBindGroup1Layout = device.createBindGroupLayout({
+      entries: [
+        {
+          binding: 0,
+          visibility: GPUShaderStage.FRAGMENT,
+          buffer: { type: 'uniform' },
+        },
+        {
+          binding: 1,
+          visibility: GPUShaderStage.FRAGMENT,
+          buffer: { type: 'read-only-storage' },
+        },
+      ],
+    });
+
+    const resolvePipelineLayout = device.createPipelineLayout({
+      bindGroupLayouts: [this.resolveBindGroup0Layout, this.resolveBindGroup1Layout],
+    });
+
+    this.presentAccumBindGroup0Layout = device.createBindGroupLayout({
+      entries: [
+        {
+          binding: 0,
+          visibility: GPUShaderStage.FRAGMENT,
+          texture: { sampleType: 'unfilterable-float' },
+        },
+      ],
+    });
+
+    const presentAccumPipelineLayout = device.createPipelineLayout({
+      bindGroupLayouts: [this.presentAccumBindGroup0Layout],
+    });
+
     this.resolvePipeline = device.createRenderPipeline({
-      layout: 'auto',
+      layout: resolvePipelineLayout,
       vertex: {
         module: resolveModule,
         entryPoint: 'vs_main',
@@ -333,8 +386,56 @@ export class PresentationPass {
       },
     });
 
+    this.accumLinearPipeline = device.createRenderPipeline({
+      layout: resolvePipelineLayout,
+      vertex: {
+        module: resolveModule,
+        entryPoint: 'vs_main',
+      },
+      fragment: {
+        module: resolveModule,
+        entryPoint: 'fs_accum_linear',
+        targets: [
+          {
+            format: 'rgba16float',
+            blend: {
+              color: {
+                operation: 'add',
+                srcFactor: 'one',
+                dstFactor: 'one',
+              },
+              alpha: {
+                operation: 'add',
+                srcFactor: 'one',
+                dstFactor: 'one',
+              },
+            },
+          },
+        ],
+      },
+      primitive: {
+        topology: 'triangle-list',
+      },
+    });
+
+    this.presentAccumPipeline = device.createRenderPipeline({
+      layout: presentAccumPipelineLayout,
+      vertex: {
+        module: resolveModule,
+        entryPoint: 'vs_main',
+      },
+      fragment: {
+        module: resolveModule,
+        entryPoint: 'fs_present_accum',
+        targets: [{ format: canvasFormat }],
+      },
+      primitive: {
+        topology: 'triangle-list',
+      },
+    });
+
     this.bindGroup1 = device.createBindGroup({
-      layout: this.resolvePipeline.getBindGroupLayout(1),
+      layout: this.resolveBindGroup1Layout,
       entries: [
         { binding: 0, resource: { buffer: this.paletteUniformsBuffer } },
         { binding: 1, resource: { buffer: histogramCdfBuffer } },
@@ -343,17 +444,27 @@ export class PresentationPass {
   }
 
   /**
-   * Build bind group 0 for the resolve pass.
+   * Build bind group 0 for the resolve / linear-accumulation passes.
    * Binding 0: G-buffer texture view.
    * Binding 1: renderScaleBuffer — a dedicated 16-byte uniform holding render_scale at offset 0.
    */
   public getBindGroup0(gBufferView: GPUTextureView): GPUBindGroup {
     return this.device.createBindGroup({
-      layout: this.resolvePipeline.getBindGroupLayout(0),
+      layout: this.resolveBindGroup0Layout,
       entries: [
         { binding: 0, resource: gBufferView },
         { binding: 1, resource: { buffer: this.renderScaleBuffer } },
       ],
+    });
+  }
+
+  /**
+   * Build bind group 0 for presenting `accumColorTexture` via `fs_present_accum`.
+   */
+  public getPresentAccumBindGroup0(accumView: GPUTextureView): GPUBindGroup {
+    return this.device.createBindGroup({
+      layout: this.presentAccumBindGroup0Layout,
+      entries: [{ binding: 0, resource: accumView }],
     });
   }
 
@@ -380,6 +491,53 @@ export class PresentationPass {
       resolvePass.draw(6);
     }
     resolvePass.end();
+  }
+
+  public executeAccumLinear(
+    commandEncoder: GPUCommandEncoder,
+    accumTargetView: GPUTextureView,
+    bindGroup0: GPUBindGroup,
+    clearAccum: boolean,
+  ) {
+    const accumPass = commandEncoder.beginRenderPass({
+      colorAttachments: [
+        {
+          view: accumTargetView,
+          clearValue: { r: 0.0, g: 0.0, b: 0.0, a: 0.0 },
+          loadOp: clearAccum ? 'clear' : 'load',
+          storeOp: 'store',
+        },
+      ],
+    });
+    accumPass.setPipeline(this.accumLinearPipeline);
+    accumPass.setBindGroup(0, bindGroup0);
+    accumPass.setBindGroup(1, this.bindGroup1);
+    accumPass.draw(6);
+    accumPass.end();
+  }
+
+  public executePresentAccum(
+    commandEncoder: GPUCommandEncoder,
+    targetView: GPUTextureView,
+    accumBindGroup0: GPUBindGroup,
+    skipDraw = false,
+  ) {
+    const presentPass = commandEncoder.beginRenderPass({
+      colorAttachments: [
+        {
+          view: targetView,
+          clearValue: { r: 0.0, g: 0.0, b: 0.0, a: 1.0 },
+          loadOp: 'clear',
+          storeOp: 'store',
+        },
+      ],
+    });
+    if (!skipDraw) {
+      presentPass.setPipeline(this.presentAccumPipeline);
+      presentPass.setBindGroup(0, accumBindGroup0);
+      presentPass.draw(6);
+    }
+    presentPass.end();
   }
 }
 
@@ -441,6 +599,7 @@ export class PassManager {
 
   private gBufferTextureA: GPUTexture | null = null;
   private gBufferTextureB: GPUTexture | null = null;
+  private accumColorTexture: GPUTexture | null = null;
   private checkpointBuffer: GPUBuffer | null = null;
   private primaryOrbitBuffer: GPUBuffer;
   private criticalOrbitBuffer: GPUBuffer;
@@ -709,6 +868,7 @@ export class PassManager {
 
     if (this.gBufferTextureA) this.gBufferTextureA.destroy();
     if (this.gBufferTextureB) this.gBufferTextureB.destroy();
+    if (this.accumColorTexture) this.accumColorTexture.destroy();
 
     const desc: GPUTextureDescriptor = {
       size: [this.width, this.height, 1],
@@ -722,6 +882,14 @@ export class PassManager {
 
     this.gBufferTextureA = this.device.createTexture(desc);
     this.gBufferTextureB = this.device.createTexture(desc);
+    this.accumColorTexture = this.device.createTexture({
+      size: [this.width, this.height, 1],
+      format: 'rgba16float',
+      usage:
+        GPUTextureUsage.RENDER_ATTACHMENT |
+        GPUTextureUsage.TEXTURE_BINDING |
+        GPUTextureUsage.COPY_SRC,
+    });
 
     if (this.checkpointBuffer) this.checkpointBuffer.destroy();
     this.checkpointBuffer = this.device.createBuffer({
@@ -778,6 +946,8 @@ export class PassManager {
     this.gBufferTextureA = null;
     this.gBufferTextureB?.destroy();
     this.gBufferTextureB = null;
+    this.accumColorTexture?.destroy();
+    this.accumColorTexture = null;
     this.checkpointBuffer?.destroy();
     this.checkpointBuffer = null;
     this.completionFlagBuffer?.destroy();
@@ -822,6 +992,10 @@ export class PassManager {
     return this.pingPongTargetIsB ? this.gBufferTextureB : this.gBufferTextureA;
   }
 
+  public getAccumColorTexture(): GPUTexture | null {
+    return this.accumColorTexture;
+  }
+
   public getHistogramCdfBuffer(): GPUBuffer {
     return this.histogramPass.cdfBuffer;
   }
@@ -844,7 +1018,14 @@ export class PassManager {
     height: number,
     desc: RenderFrameDescriptor,
   ) {
-    if (this.isDestroyed || !this.gBufferTextureA || !this.gBufferTextureB) return;
+    if (
+      this.isDestroyed ||
+      !this.gBufferTextureA ||
+      !this.gBufferTextureB ||
+      !this.accumColorTexture
+    ) {
+      return;
+    }
 
     const renderWidth = Math.max(1, Math.floor(width * desc.command.renderScale));
     const renderHeight = Math.max(1, Math.floor(height * desc.command.renderScale));
@@ -1046,7 +1227,14 @@ export class PassManager {
     const commandEncoder = this.device.createCommandEncoder();
 
     if (desc.command.resolveOnly) {
-      const latestTex = this.pingPongTargetIsB ? this.gBufferTextureB : this.gBufferTextureA;
+      const commitTex =
+        desc.command.commitFromScratch !== undefined
+          ? desc.command.commitFromScratch
+            ? this.gBufferTextureB
+            : this.gBufferTextureA
+          : this.pingPongTargetIsB
+            ? this.gBufferTextureB
+            : this.gBufferTextureA;
       if (
         desc.theme?.coloringMode === 'histogram' &&
         !desc.command.skipHistogramDispatch &&
@@ -1054,20 +1242,43 @@ export class PassManager {
       ) {
         this.histogramPass.execute(
           commandEncoder,
-          latestTex!.createView(),
+          commitTex.createView(),
           renderWidth,
           renderHeight,
           desc.context.computeMaxIter,
         );
         this.histogramCdfDirty = false;
       }
-      const resolveBindGroup0 = this.presentPass.getBindGroup0(latestTex!.createView());
-      this.presentPass.execute(
-        commandEncoder,
-        targetView,
-        resolveBindGroup0,
-        !this._hasEverAccumulated,
-      );
+      if (desc.command.commitAccumSample && this._hasEverAccumulated) {
+        const accumBindGroup0 = this.presentPass.getBindGroup0(commitTex.createView());
+        this.presentPass.executeAccumLinear(
+          commandEncoder,
+          this.accumColorTexture.createView(),
+          accumBindGroup0,
+          Boolean(desc.command.clearAccum),
+        );
+      }
+      if (desc.command.presentAccum && desc.context.debugViewMode <= 0.5) {
+        const presentAccumBg0 = this.presentPass.getPresentAccumBindGroup0(
+          this.accumColorTexture.createView(),
+        );
+        this.presentPass.executePresentAccum(
+          commandEncoder,
+          targetView,
+          presentAccumBg0,
+          !this._hasEverAccumulated,
+        );
+      } else {
+        const displayTex =
+          desc.command.commitFromScratch !== undefined ? this.gBufferTextureA : commitTex;
+        const resolveBindGroup0 = this.presentPass.getBindGroup0(displayTex.createView());
+        this.presentPass.execute(
+          commandEncoder,
+          targetView,
+          resolveBindGroup0,
+          !this._hasEverAccumulated,
+        );
+      }
       this.device.queue.submit([commandEncoder.finish()]);
       return;
     }
@@ -1088,16 +1299,55 @@ export class PassManager {
     if (!accumPipeline) {
       // Pipeline is still compiling async, yield accumulation to prevent stutter
       this._didLastFrameDispatch = false;
-      const latestTex = this.pingPongTargetIsB ? this.gBufferTextureB : this.gBufferTextureA;
-      const resolveBindGroup0 = this.presentPass.getBindGroup0(latestTex!.createView());
-      this.presentPass.execute(
-        commandEncoder,
-        targetView,
-        resolveBindGroup0,
-        !this._hasEverAccumulated,
-      );
+      if (
+        desc.command.presentAccum &&
+        desc.context.debugViewMode <= 0.5 &&
+        this._hasEverAccumulated
+      ) {
+        const presentAccumBg0 = this.presentPass.getPresentAccumBindGroup0(
+          this.accumColorTexture.createView(),
+        );
+        this.presentPass.executePresentAccum(commandEncoder, targetView, presentAccumBg0);
+      } else {
+        const latestTex = this.pingPongTargetIsB ? this.gBufferTextureB : this.gBufferTextureA;
+        const resolveBindGroup0 = this.presentPass.getBindGroup0(latestTex.createView());
+        this.presentPass.execute(
+          commandEncoder,
+          targetView,
+          resolveBindGroup0,
+          !this._hasEverAccumulated,
+        );
+      }
       this.device.queue.submit([commandEncoder.finish()]);
       return;
+    }
+
+    // Commit the previously completed G-Buffer BEFORE the next compute pass overwrites it.
+    if (desc.command.commitAccumSample && this._hasEverAccumulated) {
+      const commitTex = desc.command.commitFromScratch
+        ? this.gBufferTextureB
+        : this.gBufferTextureA;
+      if (
+        desc.theme?.coloringMode === 'histogram' &&
+        !desc.command.skipHistogramDispatch &&
+        this.histogramCdfDirty
+      ) {
+        this.histogramPass.execute(
+          commandEncoder,
+          commitTex.createView(),
+          renderWidth,
+          renderHeight,
+          desc.context.computeMaxIter,
+        );
+        this.histogramCdfDirty = false;
+      }
+      const commitBindGroup0 = this.presentPass.getBindGroup0(commitTex.createView());
+      this.presentPass.executeAccumLinear(
+        commandEncoder,
+        this.accumColorTexture.createView(),
+        commitBindGroup0,
+        Boolean(desc.command.clearAccum),
+      );
     }
 
     this._hasEverAccumulated = true;
@@ -1120,7 +1370,9 @@ export class PassManager {
       this.isQueryReady &&
       this.stagingBuffer.mapState === 'unmapped';
 
-    if (desc.command.advancePingPong) {
+    if (desc.command.writeToScratch !== undefined) {
+      this.pingPongTargetIsB = desc.command.writeToScratch;
+    } else if (desc.command.advancePingPong) {
       this.pingPongTargetIsB = !this.pingPongTargetIsB;
     }
     const writeTex = this.pingPongTargetIsB ? this.gBufferTextureB : this.gBufferTextureA;
@@ -1128,10 +1380,10 @@ export class PassManager {
 
     const accumBindGroup = this.accumPass.getBindGroup(
       accumPipeline,
-      readTex!.createView(),
+      readTex.createView(),
       this.checkpointBuffer!,
       this.completionFlagBuffer!,
-      writeTex!.createView(),
+      writeTex.createView(),
       this.primaryOrbitBuffer,
       this.criticalOrbitBuffer,
       this.primaryBlaBuffer,
@@ -1151,7 +1403,9 @@ export class PassManager {
       queryActive,
       this.querySet,
     );
-    this.histogramCdfDirty = true;
+    if (!desc.command.writeToScratch) {
+      this.histogramCdfDirty = true;
+    }
 
     const completionSlot = this.completionStagingSlots.find(
       (slot) => !slot.pending && slot.buffer.mapState === 'unmapped',
@@ -1168,19 +1422,31 @@ export class PassManager {
 
     // Resolve pass: bind group 0 uses the dedicated renderScaleBuffer at binding 1
     // so the resolve shader reads render_scale at offset 0 of that buffer.
-    const latestTex = this.pingPongTargetIsB ? this.gBufferTextureB : this.gBufferTextureA;
-    if (desc.theme?.coloringMode === 'histogram' && !desc.command.skipHistogramDispatch) {
+    if (
+      desc.theme?.coloringMode === 'histogram' &&
+      !desc.command.skipHistogramDispatch &&
+      !desc.command.writeToScratch
+    ) {
       this.histogramPass.execute(
         commandEncoder,
-        latestTex!.createView(),
+        writeTex.createView(),
         renderWidth,
         renderHeight,
         desc.context.computeMaxIter,
       );
       this.histogramCdfDirty = false;
     }
-    const resolveBindGroup0 = this.presentPass.getBindGroup0(latestTex!.createView());
-    this.presentPass.execute(commandEncoder, targetView, resolveBindGroup0);
+    if (desc.command.presentAccum && desc.context.debugViewMode <= 0.5) {
+      const presentAccumBg0 = this.presentPass.getPresentAccumBindGroup0(
+        this.accumColorTexture.createView(),
+      );
+      this.presentPass.executePresentAccum(commandEncoder, targetView, presentAccumBg0);
+    } else {
+      const displayTex =
+        desc.command.writeToScratch !== undefined ? this.gBufferTextureA : writeTex;
+      const resolveBindGroup0 = this.presentPass.getBindGroup0(displayTex.createView());
+      this.presentPass.execute(commandEncoder, targetView, resolveBindGroup0);
+    }
 
     this.device.queue.submit([commandEncoder.finish()]);
 
