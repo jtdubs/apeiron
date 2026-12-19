@@ -3,6 +3,7 @@ use wasm_bindgen::prelude::*;
 pub mod bla;
 pub mod fixed;
 pub mod float_exp;
+pub mod misiurewicz;
 pub mod nucleus;
 pub mod oracle;
 pub mod orbit;
@@ -13,7 +14,8 @@ pub mod layout;
 use crate::bla::{build_bla_table, compute_interior_trap};
 use crate::fixed::{frac_limbs_for_zoom, Fixed};
 use crate::float_exp::FloatExp;
-use crate::nucleus::find_minibrot_nucleus;
+use crate::misiurewicz::find_misiurewicz;
+use crate::nucleus::{find_minibrot_nucleus, refine_minibrot_nucleus};
 use crate::oracle::evaluate_grid_oracle;
 use crate::orbit::{
     compute_max_dc_expmap, compute_max_dc_for_offset, select_smart_reference, ReferenceOrbit,
@@ -339,12 +341,14 @@ pub fn evaluate_grid_oracle_wasm(
     Ok(js_sys::Float32Array::from(&flat[..]))
 }
 
-/// Result of a WASM minibrot nucleus search.
+/// Result of a WASM minibrot nucleus search or refinement.
 #[wasm_bindgen]
 pub struct NucleusResult {
     cr: String,
     ci: String,
     period: u32,
+    size_m: f32,
+    size_exp: i32,
     converged: bool,
 }
 
@@ -363,14 +367,46 @@ impl NucleusResult {
         self.period
     }
     #[wasm_bindgen(getter)]
+    pub fn size_m(&self) -> f32 {
+        self.size_m
+    }
+    #[wasm_bindgen(getter)]
+    pub fn size_exp(&self) -> i32 {
+        self.size_exp
+    }
+    #[wasm_bindgen(getter)]
     pub fn converged(&self) -> bool {
         self.converged
     }
 }
 
+fn decimal_places_for_zoom(zoom: FloatExp) -> usize {
+    let neg_bits = zoom.exp.min(0).unsigned_abs() as f64;
+    (((neg_bits * std::f64::consts::LOG10_2).ceil() as usize) + 16).max(20)
+}
+
+fn compute_search_radius(
+    zoom: FloatExp,
+    aspect: f32,
+    search_radius_scale: Option<f32>,
+) -> FloatExp {
+    let safe_aspect = if aspect.is_finite() && aspect > 0.0 {
+        aspect.max(1.0)
+    } else {
+        1.0
+    };
+    let safe_scale = match search_radius_scale {
+        Some(s) if s.is_finite() && s > 0.0 => s,
+        _ => 1.0,
+    };
+    zoom.mul(FloatExp::from_f32(safe_aspect))
+        .mul(FloatExp::from_f32(safe_scale))
+}
+
 /// Locate the nearest Mandelbrot minibrot nucleus inside the current viewport using
 /// ball-arithmetic period detection and arbitrary-precision `Fixed` + `ComplexExp64` Newton's method.
 #[wasm_bindgen]
+#[allow(clippy::too_many_arguments)]
 pub fn find_minibrot_nucleus_wasm(
     cr_str: &str,
     ci_str: &str,
@@ -378,6 +414,7 @@ pub fn find_minibrot_nucleus_wasm(
     zoom_exp: i32,
     aspect: f32,
     max_iter: u32,
+    search_radius_scale: Option<f32>,
 ) -> Result<NucleusResult, JsValue> {
     let zoom = FloatExp::new(zoom_m, zoom_exp);
     // Add one extra guard limb beyond standard orbit precision so deep Newton residuals vanish cleanly.
@@ -386,28 +423,138 @@ pub fn find_minibrot_nucleus_wasm(
     let cr = Fixed::from_decimal_str(cr_str, frac_limbs).map_err(|e| JsValue::from_str(&e))?;
     let ci = Fixed::from_decimal_str(ci_str, frac_limbs).map_err(|e| JsValue::from_str(&e))?;
 
-    let safe_aspect = if aspect.is_finite() && aspect > 0.0 {
-        aspect.max(1.0)
-    } else {
-        1.0
-    };
-    let search_radius = zoom.mul(FloatExp::from_f32(safe_aspect));
-
+    let search_radius = compute_search_radius(zoom, aspect, search_radius_scale);
     let res = find_minibrot_nucleus(&cr, &ci, search_radius, max_iter);
     if !res.converged {
         return Ok(NucleusResult {
             cr: cr_str.to_string(),
             ci: ci_str.to_string(),
             period: 0,
+            size_m: 0.0,
+            size_exp: 0,
             converged: false,
         });
     }
 
-    let neg_bits = zoom.exp.min(0).unsigned_abs() as f64;
-    let dec_places = (((neg_bits * std::f64::consts::LOG10_2).ceil() as usize) + 16).max(20);
+    let dec_places = decimal_places_for_zoom(zoom);
     Ok(NucleusResult {
         cr: res.cr.to_decimal_str(dec_places),
         ci: res.ci.to_decimal_str(dec_places),
+        period: res.period,
+        size_m: res.size.m,
+        size_exp: res.size.exp,
+        converged: true,
+    })
+}
+
+/// Refine a known period-`period` minibrot nucleus to high precision for `target_zoom` before diving.
+#[wasm_bindgen]
+pub fn refine_minibrot_nucleus_wasm(
+    cr_str: &str,
+    ci_str: &str,
+    period: u32,
+    target_zoom_m: f32,
+    target_zoom_exp: i32,
+) -> Result<NucleusResult, JsValue> {
+    let target_zoom = FloatExp::new(target_zoom_m, target_zoom_exp);
+    let frac_limbs = frac_limbs_for_zoom(target_zoom) + 1;
+
+    let cr = Fixed::from_decimal_str(cr_str, frac_limbs).map_err(|e| JsValue::from_str(&e))?;
+    let ci = Fixed::from_decimal_str(ci_str, frac_limbs).map_err(|e| JsValue::from_str(&e))?;
+
+    let res = refine_minibrot_nucleus(&cr, &ci, period);
+    if !res.converged {
+        return Ok(NucleusResult {
+            cr: cr_str.to_string(),
+            ci: ci_str.to_string(),
+            period: 0,
+            size_m: 0.0,
+            size_exp: 0,
+            converged: false,
+        });
+    }
+
+    let dec_places = decimal_places_for_zoom(target_zoom);
+    Ok(NucleusResult {
+        cr: res.cr.to_decimal_str(dec_places),
+        ci: res.ci.to_decimal_str(dec_places),
+        period: res.period,
+        size_m: res.size.m,
+        size_exp: res.size.exp,
+        converged: true,
+    })
+}
+
+/// Result of a WASM Misiurewicz spiral-center search.
+#[wasm_bindgen]
+pub struct MisiurewiczResult {
+    cr: String,
+    ci: String,
+    preperiod: u32,
+    period: u32,
+    converged: bool,
+}
+
+#[wasm_bindgen]
+impl MisiurewiczResult {
+    #[wasm_bindgen(getter)]
+    pub fn cr(&self) -> String {
+        self.cr.clone()
+    }
+    #[wasm_bindgen(getter)]
+    pub fn ci(&self) -> String {
+        self.ci.clone()
+    }
+    #[wasm_bindgen(getter)]
+    pub fn preperiod(&self) -> u32 {
+        self.preperiod
+    }
+    #[wasm_bindgen(getter)]
+    pub fn period(&self) -> u32 {
+        self.period
+    }
+    #[wasm_bindgen(getter)]
+    pub fn converged(&self) -> bool {
+        self.converged
+    }
+}
+
+/// Locate the nearest Mandelbrot Misiurewicz spiral center (`z_{q+p}(c) = z_q(c)`, `q >= 2, p >= 1`)
+/// inside the current viewport using two-stage ball-arithmetic detection and deflated Newton's method.
+#[wasm_bindgen]
+#[allow(clippy::too_many_arguments)]
+pub fn find_misiurewicz_wasm(
+    cr_str: &str,
+    ci_str: &str,
+    zoom_m: f32,
+    zoom_exp: i32,
+    aspect: f32,
+    max_iter: u32,
+    search_radius_scale: Option<f32>,
+) -> Result<MisiurewiczResult, JsValue> {
+    let zoom = FloatExp::new(zoom_m, zoom_exp);
+    let frac_limbs = frac_limbs_for_zoom(zoom) + 1;
+
+    let cr = Fixed::from_decimal_str(cr_str, frac_limbs).map_err(|e| JsValue::from_str(&e))?;
+    let ci = Fixed::from_decimal_str(ci_str, frac_limbs).map_err(|e| JsValue::from_str(&e))?;
+
+    let search_radius = compute_search_radius(zoom, aspect, search_radius_scale);
+    let res = find_misiurewicz(&cr, &ci, search_radius, max_iter);
+    if !res.converged {
+        return Ok(MisiurewiczResult {
+            cr: cr_str.to_string(),
+            ci: ci_str.to_string(),
+            preperiod: 0,
+            period: 0,
+            converged: false,
+        });
+    }
+
+    let dec_places = decimal_places_for_zoom(zoom);
+    Ok(MisiurewiczResult {
+        cr: res.cr.to_decimal_str(dec_places),
+        ci: res.ci.to_decimal_str(dec_places),
+        preperiod: res.preperiod,
         period: res.period,
         converged: true,
     })

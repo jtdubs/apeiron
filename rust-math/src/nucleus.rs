@@ -337,13 +337,14 @@ pub struct NucleusSearchResult {
     pub cr: Fixed,
     pub ci: Fixed,
     pub period: u32,
+    pub size: FloatExp,
     pub converged: bool,
 }
 
 /// Reusable scratch buffers for zero-allocation `Fixed` complex squaring steps.
-struct FixedIterScratch {
-    zx: Fixed,
-    zy: Fixed,
+pub(crate) struct FixedIterScratch {
+    pub(crate) zx: Fixed,
+    pub(crate) zy: Fixed,
     sum_xy: Fixed,
     diff_xy: Fixed,
     next_x: Fixed,
@@ -352,7 +353,7 @@ struct FixedIterScratch {
 }
 
 impl FixedIterScratch {
-    fn new(frac_limbs: usize) -> Self {
+    pub(crate) fn new(frac_limbs: usize) -> Self {
         let total_limbs = frac_limbs + 1;
         Self {
             zx: Fixed::zero(frac_limbs),
@@ -366,14 +367,14 @@ impl FixedIterScratch {
     }
 
     #[inline]
-    fn reset(&mut self) {
+    pub(crate) fn reset(&mut self) {
         self.zx.set_zero();
         self.zy.set_zero();
     }
 
     /// Advance `(zx, zy) <- (zx, zy)^2 + (c_r, c_i)` with zero heap allocations.
     #[inline]
-    fn step_mandelbrot(&mut self, c_r: &Fixed, c_i: &Fixed) {
+    pub(crate) fn step_mandelbrot(&mut self, c_r: &Fixed, c_i: &Fixed) {
         Fixed::add_into(&self.zx, &self.zy, &mut self.sum_xy);
         Fixed::sub_into(&self.zx, &self.zy, &mut self.diff_xy);
         Fixed::mul_into(
@@ -391,7 +392,7 @@ impl FixedIterScratch {
     }
 
     #[inline]
-    fn escaped_radius_4(&self) -> bool {
+    pub(crate) fn escaped_radius_4(&self) -> bool {
         let xf = self.zx.to_f64_approx();
         let yf = self.zy.to_f64_approx();
         xf * xf + yf * yf > 16.0
@@ -502,6 +503,165 @@ fn is_primitive_period(
     true
 }
 
+/// Estimate the linear renormalization size of a period-`period` minibrot at its nucleus
+/// `(c_r, c_i)`: `r_size = 1 / |b * l|`, where `b = prod_{n=1}^{p-1} (2 * z_n)` (`b = 1` for
+/// `p = 1`) and `l = dz_p / dc`, evaluated in `ComplexExp64` to avoid `f64` overflow/underflow.
+fn estimate_minibrot_size(
+    c_r: &Fixed,
+    c_i: &Fixed,
+    period: u32,
+    scratch: &mut FixedIterScratch,
+) -> FloatExp {
+    if period == 0 {
+        return FloatExp::ZERO;
+    }
+
+    scratch.reset();
+    let mut dz = ComplexExp64::ZERO;
+    let mut b = ComplexExp64::ONE;
+
+    for n in 0..period {
+        let z_fe = ComplexExp64::from_fixed(&scratch.zx, &scratch.zy);
+        if n >= 1 {
+            b = b.mul(z_fe.scale_2(1));
+        }
+        dz = z_fe.mul(dz).scale_2(1).add(ComplexExp64::ONE);
+        scratch.step_mandelbrot(c_r, c_i);
+        if scratch.escaped_radius_4() {
+            return FloatExp::ZERO;
+        }
+    }
+
+    let denom = b.norm().mul(dz.norm());
+    if denom.is_zero() || !denom.m.is_finite() {
+        return FloatExp::ZERO;
+    }
+    let r = FloatExp64::ONE.div(denom);
+    if r.is_zero() || !r.m.is_finite() {
+        return FloatExp::ZERO;
+    }
+    FloatExp::new(r.m as f32, r.exp)
+}
+
+/// Run Newton's method `c <- c - z_p(c) / (dz_p/dc)` in-place on `(cur_cr, cur_ci)` for a fixed
+/// candidate `period`. Returns `(converged, steps_taken)`.
+#[allow(clippy::too_many_arguments)]
+fn run_newton_for_period(
+    cur_cr: &mut Fixed,
+    cur_ci: &mut Fixed,
+    next_cr: &mut Fixed,
+    next_ci: &mut Fixed,
+    period: u32,
+    max_newton_steps: usize,
+    eps_exp: i32,
+    scratch: &mut FixedIterScratch,
+) -> (bool, usize) {
+    let frac_limbs = cur_cr.frac_limbs();
+
+    for step in 0..max_newton_steps {
+        scratch.reset();
+        let mut dz = ComplexExp64::ZERO;
+        let mut escaped = false;
+
+        for _ in 0..period {
+            let z_fe = ComplexExp64::from_fixed(&scratch.zx, &scratch.zy);
+            dz = z_fe.mul(dz).scale_2(1).add(ComplexExp64::ONE);
+            scratch.step_mandelbrot(cur_cr, cur_ci);
+            if scratch.escaped_radius_4() {
+                escaped = true;
+                break;
+            }
+        }
+
+        if escaped || dz.is_zero() {
+            return (false, step + 1);
+        }
+
+        let z_p = ComplexExp64::from_fixed(&scratch.zx, &scratch.zy);
+        let dc = z_p.div(dz);
+        let dc_norm = dc.norm();
+        let z_p_norm = z_p.norm();
+
+        let dc_r = Fixed::from_f64_exp(dc.re.m, dc.re.exp, frac_limbs);
+        let dc_i = Fixed::from_f64_exp(dc.im.m, dc.im.exp, frac_limbs);
+
+        Fixed::sub_into(cur_cr, &dc_r, next_cr);
+        Fixed::sub_into(cur_ci, &dc_i, next_ci);
+        cur_cr.copy_from(next_cr);
+        cur_ci.copy_from(next_ci);
+
+        let step_tiny =
+            dc_norm.is_zero() || dc_norm.exp <= eps_exp || (dc_r.is_zero() && dc_i.is_zero());
+        let residual_small = z_p_norm.is_zero() || z_p_norm.exp <= -10;
+
+        if step_tiny && residual_small {
+            return (true, step + 1);
+        }
+
+        // Abort early if Newton wanders outside the Mandelbrot disk.
+        if cur_cr.to_f64_approx().abs() > 4.0 || cur_ci.to_f64_approx().abs() > 4.0 {
+            return (false, step + 1);
+        }
+    }
+
+    (false, max_newton_steps)
+}
+
+/// Refine a known period-`period` minibrot nucleus `(c_r, c_i)` to the full `Fixed` precision of
+/// `c_r`/`c_i` (typically allocated at `frac_limbs_for_zoom(target_zoom) + 1`) via Newton's method,
+/// without redoing ball-arithmetic period detection.
+pub fn refine_minibrot_nucleus(c_r: &Fixed, c_i: &Fixed, period: u32) -> NucleusSearchResult {
+    if period == 0 {
+        return NucleusSearchResult {
+            cr: c_r.clone(),
+            ci: c_i.clone(),
+            period: 0,
+            size: FloatExp::ZERO,
+            converged: false,
+        };
+    }
+
+    let frac_limbs = c_r.frac_limbs();
+    let eps_exp = -(32 * (frac_limbs as i32) - 16);
+    let max_newton_steps = (frac_limbs * 2).clamp(48, 128);
+
+    let mut scratch = FixedIterScratch::new(frac_limbs);
+    let mut cur_cr = c_r.clone();
+    let mut cur_ci = c_i.clone();
+    let mut next_cr = Fixed::zero(frac_limbs);
+    let mut next_ci = Fixed::zero(frac_limbs);
+
+    let (converged, _) = run_newton_for_period(
+        &mut cur_cr,
+        &mut cur_ci,
+        &mut next_cr,
+        &mut next_ci,
+        period,
+        max_newton_steps,
+        eps_exp,
+        &mut scratch,
+    );
+
+    if !converged || !is_primitive_period(&cur_cr, &cur_ci, period, eps_exp, &mut scratch) {
+        return NucleusSearchResult {
+            cr: c_r.clone(),
+            ci: c_i.clone(),
+            period: 0,
+            size: FloatExp::ZERO,
+            converged: false,
+        };
+    }
+
+    let size = estimate_minibrot_size(&cur_cr, &cur_ci, period, &mut scratch);
+    NucleusSearchResult {
+        cr: cur_cr,
+        ci: cur_ci,
+        period,
+        size,
+        converged: true,
+    }
+}
+
 /// Find the nearest Mandelbrot minibrot nucleus within `2 * search_radius` of `(c_r, c_i)`.
 ///
 /// Uses ball-arithmetic period detection followed by hybrid arbitrary-precision `Fixed` +
@@ -518,6 +678,7 @@ pub fn find_minibrot_nucleus(
             cr: c_r.clone(),
             ci: c_i.clone(),
             period: 0,
+            size: FloatExp::ZERO,
             converged: false,
         };
     }
@@ -539,54 +700,16 @@ pub fn find_minibrot_nucleus(
         cur_cr.copy_from(c_r);
         cur_ci.copy_from(c_i);
 
-        let mut converged = false;
-
-        for _step in 0..max_newton_steps {
-            scratch.reset();
-            let mut dz = ComplexExp64::ZERO;
-            let mut escaped = false;
-
-            for _ in 0..period {
-                let z_fe = ComplexExp64::from_fixed(&scratch.zx, &scratch.zy);
-                dz = z_fe.mul(dz).scale_2(1).add(ComplexExp64::ONE);
-                scratch.step_mandelbrot(&cur_cr, &cur_ci);
-                if scratch.escaped_radius_4() {
-                    escaped = true;
-                    break;
-                }
-            }
-
-            if escaped || dz.is_zero() {
-                break;
-            }
-
-            let z_p = ComplexExp64::from_fixed(&scratch.zx, &scratch.zy);
-            let dc = z_p.div(dz);
-            let dc_norm = dc.norm();
-            let z_p_norm = z_p.norm();
-
-            let dc_r = Fixed::from_f64_exp(dc.re.m, dc.re.exp, frac_limbs);
-            let dc_i = Fixed::from_f64_exp(dc.im.m, dc.im.exp, frac_limbs);
-
-            Fixed::sub_into(&cur_cr, &dc_r, &mut next_cr);
-            Fixed::sub_into(&cur_ci, &dc_i, &mut next_ci);
-            cur_cr.copy_from(&next_cr);
-            cur_ci.copy_from(&next_ci);
-
-            let step_tiny =
-                dc_norm.is_zero() || dc_norm.exp <= eps_exp || (dc_r.is_zero() && dc_i.is_zero());
-            let residual_small = z_p_norm.is_zero() || z_p_norm.exp <= -10;
-
-            if step_tiny && residual_small {
-                converged = true;
-                break;
-            }
-
-            // Abort early if Newton wanders outside the Mandelbrot disk.
-            if cur_cr.to_f64_approx().abs() > 4.0 || cur_ci.to_f64_approx().abs() > 4.0 {
-                break;
-            }
-        }
+        let (converged, _) = run_newton_for_period(
+            &mut cur_cr,
+            &mut cur_ci,
+            &mut next_cr,
+            &mut next_ci,
+            period,
+            max_newton_steps,
+            eps_exp,
+            &mut scratch,
+        );
 
         if !converged {
             continue;
@@ -605,10 +728,12 @@ pub fn find_minibrot_nucleus(
             continue;
         }
 
+        let size = estimate_minibrot_size(&cur_cr, &cur_ci, period, &mut scratch);
         return NucleusSearchResult {
             cr: cur_cr,
             ci: cur_ci,
             period,
+            size,
             converged: true,
         };
     }
@@ -617,6 +742,7 @@ pub fn find_minibrot_nucleus(
         cr: c_r.clone(),
         ci: c_i.clone(),
         period: 0,
+        size: FloatExp::ZERO,
         converged: false,
     }
 }
@@ -859,7 +985,134 @@ mod tests {
         let res = find_minibrot_nucleus(&cr, &ci, FloatExp::from_f32(0.1), 200);
         assert!(!res.converged);
         assert_eq!(res.period, 0);
+        assert!(res.size.is_zero());
         assert_eq!(res.cr, cr);
         assert_eq!(res.ci, ci);
+    }
+
+    #[test]
+    fn estimates_known_minibrot_renormalization_sizes() {
+        let frac_limbs = 5;
+
+        // Period 1 (main cardioid): b = 1, l = 1 => size = 1.0
+        let res_p1 = find_minibrot_nucleus(
+            &Fixed::from_f64(0.1, frac_limbs),
+            &Fixed::from_f64(-0.05, frac_limbs),
+            FloatExp::from_f32(0.3),
+            100,
+        );
+        assert!(res_p1.converged);
+        assert_eq!(res_p1.period, 1);
+        assert!((res_p1.size.to_f64() - 1.0).abs() < 1e-6);
+
+        // Period 2 (main bulb at c = -1): b = -2, l = -1 => size = 0.5
+        let res_p2 = find_minibrot_nucleus(
+            &Fixed::from_f64(-1.001, frac_limbs),
+            &Fixed::from_f64(0.002, frac_limbs),
+            FloatExp::from_f32(0.05),
+            100,
+        );
+        assert!(res_p2.converged);
+        assert_eq!(res_p2.period, 2);
+        assert!((res_p2.size.to_f64() - 0.5).abs() < 1e-6);
+
+        // Period 3 (airplane minibrot at c ≈ -1.7548776662466927): size ≈ 0.019036
+        let res_p3 = find_minibrot_nucleus(
+            &Fixed::from_f64(-1.755, frac_limbs),
+            &Fixed::from_f64(0.001, frac_limbs),
+            FloatExp::from_f32(0.02),
+            100,
+        );
+        assert!(res_p3.converged);
+        assert_eq!(res_p3.period, 3);
+        let p3_size = res_p3.size.to_f64();
+        assert!(
+            (p3_size - 0.019_036).abs() < 1e-4,
+            "expected period-3 airplane size ≈ 0.019036, got {p3_size}"
+        );
+
+        // Period 4 (real-axis antenna minibrot at c ≈ -1.9408): size ≈ 0.00119
+        let res_p4 = find_minibrot_nucleus(
+            &Fixed::from_f64(-1.9408, frac_limbs),
+            &Fixed::from_f64(0.0001, frac_limbs),
+            FloatExp::from_f32(0.01),
+            100,
+        );
+        assert!(res_p4.converged);
+        assert_eq!(res_p4.period, 4);
+        let p4_size = res_p4.size.to_f64();
+        assert!(
+            p4_size > 1e-4 && p4_size < 1e-2,
+            "expected period-4 real-axis minibrot size in (1e-4, 1e-2), got {p4_size}"
+        );
+
+        // Deep high-period antenna minibrot (< 1e-30 scale): size must be positive and < 1e-30
+        // without f64 overflow or underflow.
+        let deep_zoom = FloatExp::from_power_of_10(-32, 1.0);
+        let deep_limbs = frac_limbs_for_zoom(deep_zoom) + 2;
+        let tip_r =
+            Fixed::from_decimal_str("-1.9999999999999999999999999999999", deep_limbs).unwrap();
+        let tip_i = Fixed::zero(deep_limbs);
+        let deep_res =
+            find_minibrot_nucleus(&tip_r, &tip_i, FloatExp::from_power_of_10(-31, 1.0), 500);
+        assert!(deep_res.converged);
+        assert!(
+            !deep_res.size.is_zero(),
+            "deep minibrot size should be non-zero"
+        );
+        assert!(
+            deep_res.size.lt(FloatExp::from_power_of_10(-30, 1.0)),
+            "expected deep minibrot size < 1e-30, got {:?}",
+            deep_res.size
+        );
+    }
+
+    #[test]
+    fn refine_minibrot_nucleus_converges_from_coarse_to_deep_precision() {
+        // Start with a coarse period-3 airplane nucleus accurate to ~1e-10.
+        let target_zoom = FloatExp::from_power_of_10(-35, 1.0);
+        let target_limbs = frac_limbs_for_zoom(target_zoom) + 1;
+        let coarse_r = Fixed::from_decimal_str("-1.7548776662", target_limbs).unwrap();
+        let coarse_i = Fixed::from_decimal_str("0.0000000001", target_limbs).unwrap();
+
+        // Check step count directly via `run_newton_for_period` (must converge in <= 8 steps).
+        let eps_exp = -(32 * (target_limbs as i32) - 16);
+        let mut scratch = FixedIterScratch::new(target_limbs);
+        let mut cur_cr = coarse_r.clone();
+        let mut cur_ci = coarse_i.clone();
+        let mut next_cr = Fixed::zero(target_limbs);
+        let mut next_ci = Fixed::zero(target_limbs);
+        let (conv, steps) = run_newton_for_period(
+            &mut cur_cr,
+            &mut cur_ci,
+            &mut next_cr,
+            &mut next_ci,
+            3,
+            48,
+            eps_exp,
+            &mut scratch,
+        );
+        assert!(conv);
+        assert!(
+            steps <= 8,
+            "expected refinement from 1e-10 to < 1e-35 in <= 8 Newton steps, took {steps}"
+        );
+
+        // Verify public `refine_minibrot_nucleus` returns converged result, residual < 2^-100, and size.
+        let refined = refine_minibrot_nucleus(&coarse_r, &coarse_i, 3);
+        assert!(refined.converged);
+        assert_eq!(refined.period, 3);
+        assert!((refined.size.to_f64() - 0.019_036).abs() < 1e-4);
+        let residual = eval_z_p_norm(&refined.cr, &refined.ci, 3);
+        assert!(
+            residual.is_zero() || residual.exp < -100,
+            "expected refined residual < 2^-100, got {residual:?}"
+        );
+
+        // Degenerate period 0 and non-primitive multiple (P=4 at c = -1) must be rejected.
+        assert!(!refine_minibrot_nucleus(&coarse_r, &coarse_i, 0).converged);
+        let p2_r = Fixed::from_f64(-1.0, 4);
+        let p2_i = Fixed::zero(4);
+        assert!(!refine_minibrot_nucleus(&p2_r, &p2_i, 4).converged);
     }
 }

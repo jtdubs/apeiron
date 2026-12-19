@@ -14,7 +14,7 @@ Operational batch plan for **Track E (Precision Landmark Targeting)**, refined f
 
 ## Batch Sequence
 
-- [ ] **Batch 1: Rust Math & WASM — Minibrot Size Estimation, Dive Refinement & Misiurewicz Solver**
+- [x] **Batch 1: Rust Math & WASM — Minibrot Size Estimation, Dive Refinement & Misiurewicz Solver**
   - **Scope & Primary Files:**
     - `rust-math/src/nucleus.rs` — Make `FixedIterScratch` (and `FloatExp64` / `ComplexExp64`) `pub(crate)` for reuse; extend `NucleusSearchResult` with `size: FloatExp` computed via renormalization scale $r_{\text{size}} = 1 / |b \cdot l|$ where $b = \prod_{n=1}^{p-1} 2 z_n$ ($b = 1$ for $p = 1$) and $l = \partial z_p / \partial c$ in `ComplexExp64`; add `refine_minibrot_nucleus(c_r, c_i, period, target_zoom)` to perform fast high-precision Newton refinement at `frac_limbs_for_zoom(target_zoom) + 1` before diving.
     - `rust-math/src/misiurewicz.rs` *(new cohesive module)* — Implement arbitrary-precision Misiurewicz spiral-center finder ($f^{q+p}(0; c) = f^q(0; c)$, strictly **$q \ge 2, p \ge 1$**, since $q = 1 \implies z_p = 0$ is a periodic nucleus):
