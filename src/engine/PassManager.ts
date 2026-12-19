@@ -1212,6 +1212,7 @@ export class PassManager {
       const zoomExp = desc.context.zoomExp ?? floatExpFromNumber(desc.context.zoom);
       const panX = desc.context.panOffsetX ?? FLOAT_EXP_ZERO;
       const panY = desc.context.panOffsetY ?? FLOAT_EXP_ZERO;
+      const roll = desc.context.roll ?? 0;
       const cameraData = packCameraParams({
         exponent: desc.context.exponent,
         zr: desc.context.zr,
@@ -1261,10 +1262,10 @@ export class PassManager {
         critical_cycle_start: this.criticalCycleStart,
         critical_cycle_period: this.criticalCyclePeriod,
         pad: 0,
-        roll_cos: 1.0,
-        roll_sin: 0.0,
-        roll_angle: 0.0,
-        projection_mode: 0,
+        roll_cos: Math.cos(roll),
+        roll_sin: Math.sin(roll),
+        roll_angle: roll,
+        projection_mode: desc.context.projectionMode === 'expmap' ? 1 : 0,
       });
       this.device.queue.writeBuffer(
         this.accumPass.uniformsBuffer,

@@ -19,6 +19,10 @@ export interface MathContext {
   paletteMaxIter: number; // The target static max iteration cap (used for consistent palette mapping)
   sliceAngle: number;
   exponent: number;
+  /** Optional 2D viewport roll angle in radians (default 0). */
+  roll?: number;
+  /** Optional screen-to-plane projection mode (default 'planar'). */
+  projectionMode?: 'planar' | 'expmap';
 
   effectiveMathMode: number;
   /** Compute-pass coloring specialization: 1 for 'stripe' (TIA), 0 for standard smooth iteration. */

@@ -4,6 +4,7 @@
 // #import "../math/double_single.wgsl"
 // #import "../math/f64_decode.wgsl"
 // #import "../math/complex_exp.wgsl"
+// #import "../math/projection.wgsl"
 // #import "./standard_iteration.wgsl"
 // #import "./perturbation_exp.wgsl"
 // #import "./perturbation_f32.wgsl"
@@ -87,32 +88,19 @@ fn main_compute(@builtin(global_invocation_id) global_id: vec3<u32>) {
   let uv_x = (f32(global_id.x) + camera.tile_offset_x + 0.5) / full_w * 2.0 - 1.0;
   let uv_y = 1.0 - (f32(global_id.y) + camera.tile_offset_y + 0.5) / full_h * 2.0;
 
-  let uv_mapped = vec2<f32>((uv_x + camera.jitter_x) * camera.scale * camera.aspect, (uv_y + camera.jitter_y) * camera.scale);
-  
+  let uv_x_j = uv_x + camera.jitter_x;
+  let uv_y_j = uv_y + camera.jitter_y;
+  let proj = project_screen_to_plane(uv_x_j, uv_y_j, camera);
+  let uv_mapped = proj.uv_mapped;
+
   let cos_theta = cos(camera.slice_angle);
   let sin_theta = sin(camera.slice_angle);
-  
-  let delta_z = vec2<f32>(camera.zr, camera.zi) + uv_mapped * sin_theta;
-  let delta_c = vec2<f32>(camera.cr, camera.ci) + uv_mapped * cos_theta;
-  
+
   var output_color: vec4<f32>;
   if (math_compute_mode == 3u) {
-      let scale_f32 = fe_to_f32(fe_normalize(camera.scale_mantissa, camera.scale_exp));
-      let pan_x_f32 = fe_to_f32(fe_normalize(camera.pan_x_m, camera.pan_x_exp));
-      let pan_y_f32 = fe_to_f32(fe_normalize(camera.pan_y_m, camera.pan_y_exp));
-      let pixel_delta_f32 = vec2<f32>(
-          pan_x_f32 + (uv_x + camera.jitter_x) * camera.aspect * scale_f32,
-          pan_y_f32 + (uv_y + camera.jitter_y) * scale_f32,
-      );
-      output_color = calculate_perturbation_f32(pixel_delta_f32, camera.compute_max_iter, pixel_id);
+      output_color = calculate_perturbation_f32(proj.perturb_delta_f32, camera.compute_max_iter, pixel_id);
   } else if (math_compute_mode == 2u) {
-      let scale_fe = fe_normalize(camera.scale_mantissa, camera.scale_exp);
-      let pan_x = fe_normalize(camera.pan_x_m, camera.pan_x_exp);
-      let pan_y = fe_normalize(camera.pan_y_m, camera.pan_y_exp);
-      let dx_fe = fe_add(pan_x, fe_mul(scale_fe, fe_from_f32((uv_x + camera.jitter_x) * camera.aspect)));
-      let dy_fe = fe_add(pan_y, fe_mul(scale_fe, fe_from_f32(uv_y + camera.jitter_y)));
-      let pixel_delta = ce_from_float_exps(dx_fe, dy_fe);
-      output_color = calculate_perturbation_exp(pixel_delta, camera.compute_max_iter, pixel_id);
+      output_color = calculate_perturbation_exp(proj.perturb_delta_ce, camera.compute_max_iter, pixel_id);
   } else if (math_compute_mode == 1u) {
       let start_c_ds = complex_add_ds(
           vec4<f32>(camera.dc_high_x, camera.dc_low_x, camera.dc_high_y, camera.dc_low_y),
@@ -131,6 +119,22 @@ fn main_compute(@builtin(global_invocation_id) global_id: vec3<u32>) {
       
       let ret = calculate_mandelbrot_iterations(start_z, start_c, camera.compute_max_iter, pixel_id);
       output_color = ret;
+  }
+
+  // Apply conformal projection transform (DE rescaling + normal rotation) once on newly finalized
+  // escaped pixels and write the transformed value back into the terminal checkpoint so subsequent
+  // deepening slices hitting the terminal fast-path (cp.iter < 0.0) never double-transform.
+  if (output_color.x >= 0.0 && output_color.x < camera.compute_max_iter) {
+      let is_perturb_tia = coloring_mode > 0.5 && (math_compute_mode == 2u || math_compute_mode == 3u);
+      output_color = apply_projection_escape_transform(
+          output_color,
+          proj,
+          camera.compute_max_iter,
+          is_perturb_tia,
+      );
+      checkpoint[pixel_id] = CheckpointState(
+          output_color.x, 0.0, output_color.y, 0.0, output_color.z, output_color.w, -1.0, 0.0, 0, 0, 0u, 0u
+      );
   }
   let ret = output_color;
   

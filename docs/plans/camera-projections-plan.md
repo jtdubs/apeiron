@@ -32,7 +32,7 @@ Operational implementation plan for **Track C** of [docs/backlog/feature-analysi
   - **Verification Tier:** Tier 1 (`npm run presubmit:tier1`) + `npm run presubmit`.
   - **Suggested Worktree Name:** `.worktrees/camera-proj-schema-rust`
 
-- [ ] **Batch 2: Modular WGSL Conformal Projection & Headless WebGPU Verification**
+- [x] **Batch 2: Modular WGSL Conformal Projection & Headless WebGPU Verification**
   - **Scope & Primary Files:**
     - `src/engine/shaders/math/projection.wgsl` *(new)*: Standalone WGSL module defining `ProjectionSample`, `project_screen_to_plane(uv_x, uv_y, camera)`, and `apply_projection_escape_transform(ret, proj, max_iter, is_perturb_tia)`:
       - Zero-init guard: if `camera.roll_cos == 0.0 && camera.roll_sin == 0.0`, treat as `(1.0, 0.0)`; if `camera.scale_mantissa == 0.0`, fall back to `fe_from_f32(camera.scale)`.
