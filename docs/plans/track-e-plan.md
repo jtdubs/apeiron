@@ -32,7 +32,7 @@ Operational batch plan for **Track E (Precision Landmark Targeting)**, refined f
   - **Verification Tier:** Tier 1: Pure Host (verified with full `npm run presubmit`).
   - **Suggested Worktree Name:** `.worktrees/track-e-rust-landmarks`
 
-- [ ] **Batch 2: Worker, Orchestrator, Store & Bridge — Unified Landmark Targeting Plumbing**
+- [x] **Batch 2: Worker, Orchestrator, Store & Bridge — Unified Landmark Targeting Plumbing**
   - **Scope & Primary Files:**
     - `src/util/projection.ts` & `src/util/__tests__/projection.spec.ts` — Add a pure helper `screenNdcToComplexOffset(ndcX, ndcY, aspect, roll, zoomExp)` using Apeiron's canonical NDC convention (`ndcX` in `[-1, 1]` left→right, `ndcY` in `[-1, 1]` bottom→top, i.e., `ndcY = -(((clientY - rect.top) / rect.height) * 2 - 1)`), delegating rotation to `rotateScreenNdcToWorld(ndcX * aspect, ndcY, roll)` and scaling by `zoomExp` in `FloatExp`.
     - `src/engine/math-workers/deepZoom.worker.ts` — Extend `FindNucleusRequest`/`Response` with `sizeExp: FloatExp`, `targetOffsetX?: FloatExp`, `targetOffsetY?: FloatExp`, and `searchRadiusScale?: number` (folding `panOffset` then `targetOffset` sequentially via `rebase_anchor` before calling WASM); add `RefineNucleusRequest`/`Response` and `FindMisiurewiczRequest`/`Response` handlers (always calling `.free()` on WASM result structs).

@@ -45,6 +45,8 @@ describe('ExportPanel', () => {
       .mockReturnValue({ width: 1440, height: 900 });
     engineBridge.register({
       findNucleus: vi.fn<() => Promise<void>>().mockResolvedValue(undefined),
+      findMisiurewicz: vi.fn<() => Promise<void>>().mockResolvedValue(undefined),
+      diveToMinibrot: vi.fn<() => Promise<void>>().mockResolvedValue(undefined),
       exportStill: exportStillMock,
       getViewportResolution: getViewportResolutionMock,
     });

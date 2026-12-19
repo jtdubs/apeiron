@@ -130,7 +130,7 @@ describe('ApeironViewport Orchestration', () => {
       paletteMaxIter: 150,
       interactionState: 'STATIC',
       interactionTool: 'pan',
-      lastNucleusResult: null,
+      lastLandmarkResult: null,
       engineError: null,
       isTelemetryOpen: false,
       roll: 0,
@@ -587,6 +587,7 @@ describe('ApeironViewport Orchestration', () => {
     expect(req1.type).toBe('find-nucleus');
 
     // Worker replies with converged period-3 nucleus
+    const sizeExp3 = floatExpFromNumber(0.019);
     await act(async () => {
       createdWorker!.onmessage!({
         data: {
@@ -595,6 +596,7 @@ describe('ApeironViewport Orchestration', () => {
           cr: '-1.75487766624669276',
           ci: '0.0',
           period: 3,
+          sizeExp: sizeExp3,
           converged: true,
         },
       } as MessageEvent);
@@ -603,7 +605,15 @@ describe('ApeironViewport Orchestration', () => {
 
     expect(viewportStore.getState().anchorCr).toBe('-1.75487766624669276');
     expect(viewportStore.getState().anchorCi).toBe('0.0');
-    expect(viewportStore.getState().lastNucleusResult).toEqual({ period: 3, converged: true });
+    expect(viewportStore.getState().lastLandmarkResult).toEqual({
+      kind: 'nucleus',
+      period: 3,
+      preperiod: 0,
+      sizeExp: sizeExp3,
+      converged: true,
+      cr: '-1.75487766624669276',
+      ci: '0.0',
+    });
 
     // 2) Start another search, then pan before worker replies -> stale reply must NOT snap back
     const search2 = engineBridge.findNucleus();
@@ -624,6 +634,7 @@ describe('ApeironViewport Orchestration', () => {
           cr: '-1.0',
           ci: '0.0',
           period: 2,
+          sizeExp: floatExpFromNumber(0.5),
           converged: true,
         },
       } as MessageEvent);
@@ -633,7 +644,96 @@ describe('ApeironViewport Orchestration', () => {
     // Anchor must remain untouched at the panned position
     expect(viewportStore.getState().anchorCr).toBe('-1.75487766624669276');
     expect(viewportStore.getState().deltaCr).toBe(deltaAfterPan);
-    expect(viewportStore.getState().lastNucleusResult).toBeNull();
+    expect(viewportStore.getState().lastLandmarkResult).toBeNull();
+  });
+
+  it('wires findNucleus(targetNdc), findMisiurewicz(targetNdc), and diveToMinibrot with async refineNucleus', async () => {
+    render(<ApeironViewport />);
+
+    // 1) Click-targeted findMisiurewicz sends targetOffset and searchRadiusScale=0.25
+    const misPromise = engineBridge.findMisiurewicz({ x: 0.5, y: -0.25 });
+    expect(workerPostMessage).toHaveBeenCalledTimes(1);
+    const misReq = workerPostMessage.mock.calls[0][0] as {
+      type: string;
+      requestId: number;
+      targetOffsetX?: { mantissa: number; exp: number };
+      targetOffsetY?: { mantissa: number; exp: number };
+      searchRadiusScale?: number;
+    };
+    expect(misReq.type).toBe('find-misiurewicz');
+    expect(misReq.searchRadiusScale).toBe(0.25);
+    expect(misReq.targetOffsetX?.mantissa).not.toBe(0);
+    expect(misReq.targetOffsetY?.mantissa).not.toBe(0);
+
+    await act(async () => {
+      createdWorker!.onmessage!({
+        data: {
+          type: 'find-misiurewicz',
+          requestId: misReq.requestId,
+          cr: '-1.54368901269207636',
+          ci: '0.0',
+          preperiod: 3,
+          period: 1,
+          converged: true,
+        },
+      } as MessageEvent);
+      await misPromise;
+    });
+
+    expect(viewportStore.getState().anchorCr).toBe('-1.54368901269207636');
+    expect(viewportStore.getState().lastLandmarkResult).toEqual({
+      kind: 'misiurewicz',
+      period: 1,
+      preperiod: 3,
+      sizeExp: null,
+      converged: true,
+      cr: '-1.54368901269207636',
+      ci: '0.0',
+    });
+
+    // 2) Snap to a deep minibrot nucleus, then dive -> dispatches refine-nucleus before jumping
+    const deepSize = floatExpFromPowerOf10(-20);
+    act(() => {
+      viewportStore.getState().snapToLandmark('-1.75487766624669276', '0.0', {
+        kind: 'nucleus',
+        period: 3,
+        preperiod: 0,
+        sizeExp: deepSize,
+      });
+      viewportStore.getState().recordNavigationSnapshot();
+    });
+
+    const divePromise = engineBridge.diveToMinibrot();
+    expect(workerPostMessage).toHaveBeenCalledTimes(2);
+    const refineReq = workerPostMessage.mock.calls[1][0] as {
+      type: string;
+      requestId: number;
+      period: number;
+      targetZoomExp: { mantissa: number; exp: number };
+    };
+    expect(refineReq.type).toBe('refine-nucleus');
+    expect(refineReq.period).toBe(3);
+
+    await act(async () => {
+      createdWorker!.onmessage!({
+        data: {
+          type: 'refine-nucleus',
+          requestId: refineReq.requestId,
+          cr: '-1.75487766624669276004950889',
+          ci: '0.0',
+          period: 3,
+          sizeExp: deepSize,
+          converged: true,
+        },
+      } as MessageEvent);
+      await divePromise;
+    });
+
+    expect(viewportStore.getState().anchorCr).toBe('-1.75487766624669276004950889');
+    expect(floatExpLog10(viewportStore.getState().zoomExp)).toBeCloseTo(-20 + Math.log10(4), 5);
+    // Navigating back restores pre-dive zoom
+    expect(viewportStore.getState().navigateBack()).toBe(true);
+    expect(viewportStore.getState().zoom).toBeCloseTo(1.5, 5);
   });
 
   it('sets engineError in viewportStore when initEngine rejects', async () => {
@@ -1054,6 +1154,7 @@ describe('ApeironViewport Orchestration', () => {
           cr: '-1.75487766624669276',
           ci: '0.0',
           period: 3,
+          sizeExp: floatExpFromNumber(0.019),
           converged: true,
         },
       } as MessageEvent);

@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import { buildMathContext } from '../mathContextAdapter';
 import { calculateMaxIter, viewportStore, type ViewportState } from '../viewportStore';
 import { renderStore, type RenderState } from '../renderStore';
+import { floatExpFromNumber } from '../../../util/floatExp';
 
 describe('mathContextAdapter', () => {
   let mockState: ViewportState;
@@ -94,7 +95,15 @@ describe('viewportStore roll and projectionMode state', () => {
   it('invalidates deep orbit and resets box-zoom tool when toggling projectionMode', () => {
     viewportStore.setState({
       hasDeepOrbit: true,
-      lastNucleusResult: { period: 3, converged: true },
+      lastLandmarkResult: {
+        kind: 'nucleus',
+        period: 3,
+        preperiod: 0,
+        sizeExp: floatExpFromNumber(0.019),
+        converged: true,
+        cr: '-1.75487766624669276',
+        ci: '0.0',
+      },
       interactionTool: 'box-zoom',
     });
 
@@ -103,11 +112,11 @@ describe('viewportStore roll and projectionMode state', () => {
     expect(viewportStore.getState().hasDeepOrbit).toBe(true);
     expect(viewportStore.getState().interactionTool).toBe('box-zoom');
 
-    // Switching to expmap invalidates deep orbit, clears nucleus result, and resets tool to pan
+    // Switching to expmap invalidates deep orbit, clears landmark result, and resets tool to pan
     viewportStore.getState().setProjectionMode('expmap');
     expect(viewportStore.getState().projectionMode).toBe('expmap');
     expect(viewportStore.getState().hasDeepOrbit).toBe(false);
-    expect(viewportStore.getState().lastNucleusResult).toBeNull();
+    expect(viewportStore.getState().lastLandmarkResult).toBeNull();
     expect(viewportStore.getState().interactionTool).toBe('pan');
 
     // Switching back to planar invalidates deep orbit again

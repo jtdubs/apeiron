@@ -680,7 +680,7 @@ export const ApeironHUD: React.FC = () => {
     projectionMode,
     exponent,
     sliceAngle,
-    lastNucleusResult,
+    lastLandmarkResult,
     isHudHidden,
   } = useStore(
     viewportStore,
@@ -690,13 +690,13 @@ export const ApeironHUD: React.FC = () => {
       projectionMode: s.projectionMode,
       exponent: s.exponent,
       sliceAngle: s.sliceAngle,
-      lastNucleusResult: s.lastNucleusResult,
+      lastLandmarkResult: s.lastLandmarkResult,
       isHudHidden: s.isHudHidden,
     })),
   );
   const deepLocked = isDeepZoomLocked(zoomExp);
   const isExpmap = projectionMode === 'expmap';
-  const canFindNucleus = isPureMandelbrotPlane(exponent, sliceAngle);
+  const canFindNucleus = isPureMandelbrotPlane(exponent, sliceAngle) && projectionMode === 'planar';
 
   useEffect(() => {
     const isEditableTarget = (target: EventTarget | null): boolean => {
@@ -1044,24 +1044,28 @@ export const ApeironHUD: React.FC = () => {
           </div>
         </div>
 
-        {(lastNucleusResult || (deepLocked && showFullPrecision)) && (
+        {(lastLandmarkResult || (deepLocked && showFullPrecision)) && (
           <div className="hud-overlay-tray">
-            {lastNucleusResult && (
+            {lastLandmarkResult && (
               <div
-                className={`hud-nucleus-status ${lastNucleusResult.converged ? 'is-found' : 'is-not-found'}`}
+                className={`hud-nucleus-status ${lastLandmarkResult.converged ? 'is-found' : 'is-not-found'}`}
                 data-testid="hud-nucleus-status"
                 role="status"
               >
                 <span>
-                  {lastNucleusResult.converged
-                    ? `Nucleus P=${lastNucleusResult.period}`
-                    : 'No nucleus in view'}
+                  {lastLandmarkResult.converged
+                    ? lastLandmarkResult.kind === 'misiurewicz'
+                      ? `Spiral q=${lastLandmarkResult.preperiod}, p=${lastLandmarkResult.period}`
+                      : `Nucleus P=${lastLandmarkResult.period}`
+                    : lastLandmarkResult.kind === 'misiurewicz'
+                      ? 'No spiral center in view'
+                      : 'No nucleus in view'}
                 </span>
                 <button
                   type="button"
                   className="hud-nucleus-dismiss"
-                  onClick={() => viewportStore.getState().setLastNucleusResult(null)}
-                  aria-label="Dismiss nucleus status"
+                  onClick={() => viewportStore.getState().setLastLandmarkResult(null)}
+                  aria-label="Dismiss landmark status"
                   data-testid="hud-nucleus-status-dismiss"
                 >
                   ✕

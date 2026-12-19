@@ -15,6 +15,7 @@ import {
 } from '../../util/floatExp';
 import { normalizeRoll } from '../../util/projection';
 import { NavigationHistory, type ViewportHistoryEntry } from './navigationHistory';
+import { promoteRenderModeForDeepZoom } from './renderModeHelper';
 
 export type ProjectionMode = 'planar' | 'expmap';
 
@@ -58,9 +59,34 @@ export function calculateMaxIter(zoom: FloatExp | number): number {
 
 export type InteractionTool = 'pan' | 'box-zoom';
 
-export interface NucleusStatus {
+export type LandmarkKind = 'nucleus' | 'misiurewicz';
+
+export interface LandmarkResult {
+  kind: LandmarkKind;
   period: number;
+  preperiod: number;
+  sizeExp: FloatExp | null;
   converged: boolean;
+  cr: string | null;
+  ci: string | null;
+}
+
+/**
+ * Computes the framing zoom for diving to a minibrot of estimated `sizeExp`
+ * (`~4 * sizeExp` places the minibrot at ~25% viewport width), clamped to
+ * `[MIN_DEEP_ZOOM_EXP, MAX_ZOOM_EXP]`. Returns `null` when `sizeExp` is missing,
+ * non-positive, or non-finite.
+ */
+export function computeDiveTargetZoom(sizeExp: FloatExp | null): FloatExp | null {
+  if (
+    !sizeExp ||
+    !Number.isFinite(sizeExp.mantissa) ||
+    !Number.isFinite(sizeExp.exp) ||
+    sizeExp.mantissa <= 0
+  ) {
+    return null;
+  }
+  return floatExpClamp(floatExpMulScalar(sizeExp, 4.0), MIN_DEEP_ZOOM_EXP, MAX_ZOOM_EXP);
 }
 
 export interface ViewportState {
@@ -104,7 +130,7 @@ export interface ViewportState {
   telemetryDock: 'bottom' | 'right' | 'left';
   isHudHidden: boolean;
   isWorkerBusy: boolean;
-  lastNucleusResult: NucleusStatus | null;
+  lastLandmarkResult: LandmarkResult | null;
   engineError: WebGPUErrorInfo | null;
   canGoBack: boolean;
   canGoForward: boolean;
@@ -116,7 +142,7 @@ export interface ViewportState {
   setTelemetryDock: (dock: 'bottom' | 'right' | 'left') => void;
   setIsHudHidden: (hidden: boolean) => void;
   setIsWorkerBusy: (busy: boolean) => void;
-  setLastNucleusResult: (result: NucleusStatus | null) => void;
+  setLastLandmarkResult: (result: LandmarkResult | null) => void;
   setEngineError: (error: WebGPUErrorInfo | null) => void;
   recordNavigationSnapshot: () => void;
   resetHistoryToCurrent: () => void;
@@ -126,7 +152,18 @@ export interface ViewportState {
   adjustRoll: (deltaRad: number) => void;
   resetRoll: () => void;
   setProjectionMode: (mode: ProjectionMode) => void;
-  snapToNucleus: (cr: string, ci: string, period: number) => void;
+  snapToLandmark: (
+    cr: string,
+    ci: string,
+    landmark: Omit<LandmarkResult, 'cr' | 'ci' | 'converged'>,
+  ) => void;
+  diveToMinibrot: (
+    cr: string,
+    ci: string,
+    targetZoomExp: FloatExp,
+    period: number,
+    sizeExp: FloatExp | null,
+  ) => void;
   applyDeepOrbitAnchor: (
     newCr: string,
     newCi: string,
@@ -240,7 +277,7 @@ function buildRestoredViewportPatch(entry: ViewportHistoryEntry) {
     projectionMode: entry.projectionMode,
     ...(entry.projectionMode === 'expmap' ? { interactionTool: 'pan' as const } : {}),
     paletteMaxIter: calculateMaxIter(entry.zoomExp),
-    lastNucleusResult: null,
+    lastLandmarkResult: null,
     canGoBack: navigationHistory.canGoBack,
     canGoForward: navigationHistory.canGoForward,
   };
@@ -283,7 +320,7 @@ export const viewportStore = createStore<ViewportState>((set) => ({
     'bottom',
   isHudHidden: false,
   isWorkerBusy: false,
-  lastNucleusResult: null,
+  lastLandmarkResult: null,
   engineError: null,
   canGoBack: false,
   canGoForward: false,
@@ -305,7 +342,7 @@ export const viewportStore = createStore<ViewportState>((set) => ({
   },
   setIsHudHidden: (isHudHidden) => set({ isHudHidden }),
   setIsWorkerBusy: (isWorkerBusy) => set({ isWorkerBusy }),
-  setLastNucleusResult: (lastNucleusResult) => set({ lastNucleusResult }),
+  setLastLandmarkResult: (lastLandmarkResult) => set({ lastLandmarkResult }),
   setEngineError: (engineError) => set({ engineError }),
   recordNavigationSnapshot: () =>
     set((state) => {
@@ -355,11 +392,11 @@ export const viewportStore = createStore<ViewportState>((set) => ({
       return {
         projectionMode: mode,
         hasDeepOrbit: false,
-        lastNucleusResult: null,
+        lastLandmarkResult: null,
         ...(mode === 'expmap' ? { interactionTool: 'pan' as const } : {}),
       };
     }),
-  snapToNucleus: (cr, ci, period) =>
+  snapToLandmark: (cr, ci, landmark) =>
     set({
       anchorCr: cr,
       anchorCi: ci,
@@ -370,8 +407,40 @@ export const viewportStore = createStore<ViewportState>((set) => ({
       refOffsetX: FLOAT_EXP_ZERO,
       refOffsetY: FLOAT_EXP_ZERO,
       hasDeepOrbit: false,
-      lastNucleusResult: { period, converged: true },
+      lastLandmarkResult: {
+        ...landmark,
+        converged: true,
+        cr,
+        ci,
+      },
     }),
+  diveToMinibrot: (cr, ci, targetZoomExp, period, sizeExp) => {
+    const clampedZoomExp = floatExpClamp(targetZoomExp, MIN_DEEP_ZOOM_EXP, MAX_ZOOM_EXP);
+    promoteRenderModeForDeepZoom(clampedZoomExp, 'planar');
+    set({
+      anchorCr: cr,
+      anchorCi: ci,
+      deltaCr: 0.0,
+      deltaCi: 0.0,
+      panOffsetX: FLOAT_EXP_ZERO,
+      panOffsetY: FLOAT_EXP_ZERO,
+      refOffsetX: FLOAT_EXP_ZERO,
+      refOffsetY: FLOAT_EXP_ZERO,
+      hasDeepOrbit: false,
+      zoomExp: clampedZoomExp,
+      zoom: floatExpToNumber(clampedZoomExp),
+      paletteMaxIter: calculateMaxIter(clampedZoomExp),
+      lastLandmarkResult: {
+        kind: 'nucleus',
+        period,
+        preperiod: 0,
+        sizeExp,
+        converged: true,
+        cr,
+        ci,
+      },
+    });
+  },
 
   applyDeepOrbitAnchor: (
     newCr,
@@ -462,7 +531,7 @@ export const viewportStore = createStore<ViewportState>((set) => ({
       projectionMode: projectionMode !== undefined ? projectionMode : state.projectionMode,
       ...(projectionMode === 'expmap' ? { interactionTool: 'pan' as const } : {}),
       paletteMaxIter: calculateMaxIter(zoomExp),
-      lastNucleusResult: null,
+      lastLandmarkResult: null,
     }));
   },
 
@@ -507,7 +576,7 @@ export const viewportStore = createStore<ViewportState>((set) => ({
         zoomExp: newZoomExp,
         zoom: newZoom,
         paletteMaxIter: calculateMaxIter(newZoomExp),
-        lastNucleusResult: null,
+        lastLandmarkResult: null,
       };
     }),
 
@@ -544,7 +613,7 @@ export const viewportStore = createStore<ViewportState>((set) => ({
         zoomExp: newZoomExp,
         zoom: newZoom,
         paletteMaxIter: calculateMaxIter(newZoomExp),
-        lastNucleusResult: null,
+        lastLandmarkResult: null,
       };
     }),
 }));

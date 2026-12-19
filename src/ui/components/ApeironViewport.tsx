@@ -8,6 +8,7 @@ import mathAccumWgsl from '../../engine/generated/core_compute.bundled.wgsl?raw'
 import resolvePresentWgsl from '../../engine/generated/core_render.bundled.wgsl?raw';
 import histogramComputeWgsl from '../../engine/generated/histogram.bundled.wgsl?raw';
 import {
+  computeDiveTargetZoom,
   DEEP_ZOOM_PERTURB_THRESHOLD,
   EXPMAP_PERTURB_THRESHOLD,
   isPureMandelbrotPlane,
@@ -18,7 +19,11 @@ import { renderStore } from '../stores/renderStore';
 import { buildMathContext } from '../stores/mathContextAdapter';
 import { RenderOrchestrator } from '../../engine/RenderOrchestrator';
 import { DeepZoomOrchestrator } from '../../engine/DeepZoomOrchestrator';
-import { engineBridge, type ExportStillRequest } from '../../engine/engineBridge';
+import {
+  engineBridge,
+  type ExportStillRequest,
+  type LandmarkTargetNdc,
+} from '../../engine/engineBridge';
 import type { DeepZoomOrbitPayload } from '../../engine/PassManager';
 import { isPerturbationMathMode, resolveEffectiveMathMode } from '../../engine/mathTier';
 
@@ -37,6 +42,7 @@ import {
   expMapDragToZoomAndRoll,
   normalizeRoll,
   rotateScreenNdcToWorld,
+  screenNdcToComplexOffset,
 } from '../../util/projection';
 
 const KEY_ROLL_SPEED_RAD_PER_SEC = (60 * Math.PI) / 180;
@@ -806,13 +812,16 @@ export const ApeironViewport: React.FC = () => {
     let prevNavSnapshot = captureNavSnapshot();
 
     const bridgeHandlers = {
-      findNucleus: async () => {
+      findNucleus: async (targetNdc?: LandmarkTargetNdc) => {
         const s = viewportStore.getState();
-        if (!isPureMandelbrotPlane(s.exponent, s.sliceAngle)) {
+        if (!isPureMandelbrotPlane(s.exponent, s.sliceAngle) || s.projectionMode !== 'planar') {
           return;
         }
         const startGen = navigationGeneration;
         const aspect = cssHeight > 0 ? cssWidth / cssHeight : 1.0;
+        const targetOffset = targetNdc
+          ? screenNdcToComplexOffset(targetNdc.x, targetNdc.y, aspect, s.roll, s.zoomExp)
+          : null;
 
         try {
           const result = await deepZoomOrchestrator.findNucleus({
@@ -820,9 +829,12 @@ export const ApeironViewport: React.FC = () => {
             anchorCi: s.anchorCi,
             panOffsetX: s.panOffsetX,
             panOffsetY: s.panOffsetY,
+            targetOffsetX: targetOffset?.offsetX,
+            targetOffsetY: targetOffset?.offsetY,
             zoomExp: s.zoomExp,
             aspect,
             maxIter: s.paletteMaxIter,
+            searchRadiusScale: targetNdc ? 0.25 : undefined,
           });
 
           if (!isMounted || !result || navigationGeneration !== startGen) {
@@ -831,18 +843,169 @@ export const ApeironViewport: React.FC = () => {
 
           if (result.converged) {
             const store = viewportStore.getState();
-            store.snapToNucleus(result.cr, result.ci, result.period);
+            const sizeExp = result.sizeExp.mantissa > 0 ? result.sizeExp : null;
+            store.snapToLandmark(result.cr, result.ci, {
+              kind: 'nucleus',
+              period: result.period,
+              preperiod: 0,
+              sizeExp,
+            });
             store.recordNavigationSnapshot();
           } else {
-            viewportStore.getState().setLastNucleusResult({ period: 0, converged: false });
+            viewportStore.getState().setLastLandmarkResult({
+              kind: 'nucleus',
+              period: 0,
+              preperiod: 0,
+              sizeExp: null,
+              converged: false,
+              cr: null,
+              ci: null,
+            });
           }
         } catch (err) {
           if (!isMounted || navigationGeneration !== startGen) {
             return;
           }
           console.error('[ApeironViewport] Nucleus search failed:', err);
-          viewportStore.getState().setLastNucleusResult({ period: 0, converged: false });
+          viewportStore.getState().setLastLandmarkResult({
+            kind: 'nucleus',
+            period: 0,
+            preperiod: 0,
+            sizeExp: null,
+            converged: false,
+            cr: null,
+            ci: null,
+          });
         }
+      },
+
+      findMisiurewicz: async (targetNdc?: LandmarkTargetNdc) => {
+        const s = viewportStore.getState();
+        if (!isPureMandelbrotPlane(s.exponent, s.sliceAngle) || s.projectionMode !== 'planar') {
+          return;
+        }
+        const startGen = navigationGeneration;
+        const aspect = cssHeight > 0 ? cssWidth / cssHeight : 1.0;
+        const targetOffset = targetNdc
+          ? screenNdcToComplexOffset(targetNdc.x, targetNdc.y, aspect, s.roll, s.zoomExp)
+          : null;
+
+        try {
+          const result = await deepZoomOrchestrator.findMisiurewicz({
+            anchorCr: s.anchorCr,
+            anchorCi: s.anchorCi,
+            panOffsetX: s.panOffsetX,
+            panOffsetY: s.panOffsetY,
+            targetOffsetX: targetOffset?.offsetX,
+            targetOffsetY: targetOffset?.offsetY,
+            zoomExp: s.zoomExp,
+            aspect,
+            maxIter: s.paletteMaxIter,
+            searchRadiusScale: targetNdc ? 0.25 : undefined,
+          });
+
+          if (!isMounted || !result || navigationGeneration !== startGen) {
+            return;
+          }
+
+          if (result.converged) {
+            const store = viewportStore.getState();
+            store.snapToLandmark(result.cr, result.ci, {
+              kind: 'misiurewicz',
+              period: result.period,
+              preperiod: result.preperiod,
+              sizeExp: null,
+            });
+            store.recordNavigationSnapshot();
+          } else {
+            viewportStore.getState().setLastLandmarkResult({
+              kind: 'misiurewicz',
+              period: 0,
+              preperiod: 0,
+              sizeExp: null,
+              converged: false,
+              cr: null,
+              ci: null,
+            });
+          }
+        } catch (err) {
+          if (!isMounted || navigationGeneration !== startGen) {
+            return;
+          }
+          console.error('[ApeironViewport] Misiurewicz search failed:', err);
+          viewportStore.getState().setLastLandmarkResult({
+            kind: 'misiurewicz',
+            period: 0,
+            preperiod: 0,
+            sizeExp: null,
+            converged: false,
+            cr: null,
+            ci: null,
+          });
+        }
+      },
+
+      diveToMinibrot: async () => {
+        const s = viewportStore.getState();
+        if (!isPureMandelbrotPlane(s.exponent, s.sliceAngle) || s.projectionMode !== 'planar') {
+          return;
+        }
+        const landmark = s.lastLandmarkResult;
+        if (
+          !landmark ||
+          landmark.kind !== 'nucleus' ||
+          !landmark.converged ||
+          landmark.period <= 0 ||
+          !landmark.cr ||
+          !landmark.ci
+        ) {
+          return;
+        }
+
+        const targetZoomExp = computeDiveTargetZoom(landmark.sizeExp);
+        if (!targetZoomExp) {
+          return;
+        }
+
+        let finalCr = landmark.cr;
+        let finalCi = landmark.ci;
+        let finalPeriod = landmark.period;
+        let finalSizeExp = landmark.sizeExp;
+
+        if (floatExpCompare(targetZoomExp, s.zoomExp) < 0) {
+          const startGen = navigationGeneration;
+          try {
+            const refined = await deepZoomOrchestrator.refineNucleus({
+              cr: landmark.cr,
+              ci: landmark.ci,
+              period: landmark.period,
+              targetZoomExp,
+            });
+
+            if (!isMounted || !refined || navigationGeneration !== startGen) {
+              return;
+            }
+
+            if (refined.converged) {
+              finalCr = refined.cr;
+              finalCi = refined.ci;
+              finalPeriod = refined.period;
+              if (refined.sizeExp.mantissa > 0) {
+                finalSizeExp = refined.sizeExp;
+              }
+            }
+          } catch (err) {
+            if (!isMounted || navigationGeneration !== startGen) {
+              return;
+            }
+            console.error('[ApeironViewport] Nucleus dive refinement failed:', err);
+            return;
+          }
+        }
+
+        const store = viewportStore.getState();
+        store.diveToMinibrot(finalCr, finalCi, targetZoomExp, finalPeriod, finalSizeExp);
+        store.recordNavigationSnapshot();
       },
 
       getViewportResolution: () => ({
@@ -1042,7 +1205,7 @@ export const ApeironViewport: React.FC = () => {
           next.projectionMode !== prevNavSnapshot.projectionMode;
         if (navChanged) {
           navigationGeneration++;
-          deepZoomOrchestrator.cancelPendingNucleus();
+          deepZoomOrchestrator.cancelPendingLandmark();
         }
       }
       prevNavSnapshot = next;

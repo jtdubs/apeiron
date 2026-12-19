@@ -76,7 +76,7 @@ function resetStores() {
     interactionTool: 'pan',
     isHudHidden: false,
     isWorkerBusy: false,
-    lastNucleusResult: null,
+    lastLandmarkResult: null,
     engineError: null,
     isTelemetryOpen: false,
   });
@@ -521,16 +521,24 @@ describe('ApeironViewport Camera Gestures & Worker Wiring', () => {
     expect(orbitReq.type).toBe('deep-zoom');
     expect(orbitReq.isExpmap).toBe(true);
 
-    // Start nucleus search, then toggle projectionMode -> stale reply must be ignored
+    // Landmark search is gated out in expmap mode (no-op)
+    await engineBridge.findNucleus();
+    expect(workerPostMessage).toHaveBeenCalledTimes(1);
+
+    // Switch to planar, start nucleus search, then toggle projectionMode -> stale reply must be ignored
+    act(() => {
+      viewportStore.getState().setProjectionMode('planar');
+    });
+    const callsBeforeSearch = workerPostMessage.mock.calls.length;
     const searchPromise = engineBridge.findNucleus();
-    const nucleusReq = workerPostMessage.mock.calls[1][0] as {
+    const nucleusReq = workerPostMessage.mock.calls[callsBeforeSearch][0] as {
       type: string;
       requestId: number;
     };
     expect(nucleusReq.type).toBe('find-nucleus');
 
     act(() => {
-      viewportStore.getState().setProjectionMode('planar');
+      viewportStore.getState().setProjectionMode('expmap');
     });
 
     await act(async () => {
@@ -541,6 +549,7 @@ describe('ApeironViewport Camera Gestures & Worker Wiring', () => {
           cr: '-1.75',
           ci: '0.0',
           period: 3,
+          sizeExp: floatExpFromNumber(0.019),
           converged: true,
         },
       } as MessageEvent);

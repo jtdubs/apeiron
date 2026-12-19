@@ -303,6 +303,7 @@ describe('DeepZoomOrchestrator (Latest-Only Dispatch)', () => {
     expect(busyTransitions).toEqual([true]);
 
     // Nucleus completes -> now transitions to idle
+    const sizeExp = floatExpFromNumber(0.019);
     worker.onmessage!({
       data: {
         type: 'find-nucleus',
@@ -310,6 +311,7 @@ describe('DeepZoomOrchestrator (Latest-Only Dispatch)', () => {
         cr: '-1.75487766624669276',
         ci: '0.0',
         period: 3,
+        sizeExp,
         converged: true,
       },
     } as MessageEvent);
@@ -319,6 +321,7 @@ describe('DeepZoomOrchestrator (Latest-Only Dispatch)', () => {
       cr: '-1.75487766624669276',
       ci: '0.0',
       period: 3,
+      sizeExp,
       converged: true,
     });
     expect(orch.busy).toBe(false);
@@ -367,12 +370,14 @@ describe('DeepZoomOrchestrator (Latest-Only Dispatch)', () => {
         cr: '-1.0',
         ci: '0.0',
         period: 2,
+        sizeExp: floatExpFromNumber(0.5),
         converged: true,
       },
     } as MessageEvent);
     expect(orch.busy).toBe(true);
 
     // Response for active request #2 resolves p2
+    const sizeExp3 = floatExpFromNumber(0.019);
     worker.onmessage!({
       data: {
         type: 'find-nucleus',
@@ -380,6 +385,7 @@ describe('DeepZoomOrchestrator (Latest-Only Dispatch)', () => {
         cr: '-1.75487766624669276',
         ci: '0.0',
         period: 3,
+        sizeExp: sizeExp3,
         converged: true,
       },
     } as MessageEvent);
@@ -388,6 +394,7 @@ describe('DeepZoomOrchestrator (Latest-Only Dispatch)', () => {
       cr: '-1.75487766624669276',
       ci: '0.0',
       period: 3,
+      sizeExp: sizeExp3,
       converged: true,
     });
     expect(orch.busy).toBe(false);
@@ -415,7 +422,7 @@ describe('DeepZoomOrchestrator (Latest-Only Dispatch)', () => {
     });
     expect(orch.busy).toBe(true);
 
-    orch.cancelPendingNucleus();
+    orch.cancelPendingLandmark();
     expect(await p).toBeNull();
     expect(orch.busy).toBe(false);
     expect(busyTransitions).toEqual([true, false]);
@@ -428,10 +435,109 @@ describe('DeepZoomOrchestrator (Latest-Only Dispatch)', () => {
         cr: '-1.75487766624669276',
         ci: '0.0',
         period: 3,
+        sizeExp: floatExpFromNumber(0.019),
         converged: true,
       },
     } as MessageEvent);
     expect(orch.busy).toBe(false);
+    orch.destroy();
+  });
+
+  it('multiplexes findMisiurewicz and refineNucleus over the shared landmark slot with cross-method superseding', async () => {
+    const { worker, posted } = createMockWorker();
+    const orch = new DeepZoomOrchestrator(
+      () => {},
+      () => null,
+      undefined,
+      () => worker,
+    );
+
+    // 1) Start a nucleus search, then supersede it with findMisiurewicz
+    const pNucleus = orch.findNucleus({
+      anchorCr: '-1.75',
+      anchorCi: '0.0',
+      panOffsetX: FLOAT_EXP_ZERO,
+      panOffsetY: FLOAT_EXP_ZERO,
+      zoomExp: floatExpFromNumber(0.1),
+      aspect: 1.5,
+      maxIter: 1000,
+    });
+    const pMis = orch.findMisiurewicz({
+      anchorCr: '-1.543689',
+      anchorCi: '0.0',
+      panOffsetX: FLOAT_EXP_ZERO,
+      panOffsetY: FLOAT_EXP_ZERO,
+      targetOffsetX: floatExpFromNumber(0.01),
+      targetOffsetY: FLOAT_EXP_ZERO,
+      zoomExp: floatExpFromNumber(0.1),
+      aspect: 1.5,
+      maxIter: 1000,
+      searchRadiusScale: 0.25,
+    });
+
+    expect(await pNucleus).toBeNull();
+    expect(posted.length).toBe(2);
+    expect((posted[1] as { type: string; searchRadiusScale?: number }).type).toBe(
+      'find-misiurewicz',
+    );
+    expect((posted[1] as { searchRadiusScale?: number }).searchRadiusScale).toBe(0.25);
+
+    worker.onmessage!({
+      data: {
+        type: 'find-misiurewicz',
+        requestId: 2,
+        cr: '-1.54368901269207636157',
+        ci: '0.0',
+        preperiod: 3,
+        period: 1,
+        converged: true,
+      },
+    } as MessageEvent);
+
+    expect(await pMis).toEqual({
+      cr: '-1.54368901269207636157',
+      ci: '0.0',
+      preperiod: 3,
+      period: 1,
+      converged: true,
+    });
+    expect(orch.busy).toBe(false);
+
+    // 2) refineNucleus propagates targetZoomExp and returns refined sizeExp
+    const targetZoomExp = floatExpFromPowerOf10(-35);
+    const refinedSize = floatExpFromPowerOf10(-36, 2.5);
+    const pRefine = orch.refineNucleus({
+      cr: '-1.75487766624669276',
+      ci: '0.0',
+      period: 3,
+      targetZoomExp,
+    });
+    expect(posted.length).toBe(3);
+    expect((posted[2] as { type: string; period: number }).type).toBe('refine-nucleus');
+    expect((posted[2] as { period: number }).period).toBe(3);
+    expect(orch.busy).toBe(true);
+
+    worker.onmessage!({
+      data: {
+        type: 'refine-nucleus',
+        requestId: 3,
+        cr: '-1.75487766624669276004950889635852869',
+        ci: '0.0',
+        period: 3,
+        sizeExp: refinedSize,
+        converged: true,
+      },
+    } as MessageEvent);
+
+    expect(await pRefine).toEqual({
+      cr: '-1.75487766624669276004950889635852869',
+      ci: '0.0',
+      period: 3,
+      sizeExp: refinedSize,
+      converged: true,
+    });
+    expect(orch.busy).toBe(false);
+
     orch.destroy();
   });
 
@@ -462,6 +568,7 @@ describe('DeepZoomOrchestrator (Latest-Only Dispatch)', () => {
         cr: 'bad',
         ci: '0.0',
         period: 0,
+        sizeExp: FLOAT_EXP_ZERO,
         converged: false,
         error: 'invalid decimal',
       },
@@ -843,8 +950,9 @@ describe('viewportStore Deep Zoom & UX Locking', () => {
     expect(ctx.panOffsetY!.exp).toBe(refOffsetY.exp);
   });
 
-  it('snapToNucleus centers anchors, clears offsets, invalidates deep orbit, and clears status on navigation', () => {
+  it('snapToLandmark centers anchors, clears offsets, invalidates deep orbit, and clears status on navigation', () => {
     const zoom = floatExpFromPowerOf10(-40);
+    const sizeExp = floatExpFromPowerOf10(-42, 1.9);
     viewportStore
       .getState()
       .setAnchorsAndDeltas('0.0', '0.0', '-1.75', '0.0', 0, 0, 0.01, -0.02, zoom, 0.0, 2.0);
@@ -862,7 +970,12 @@ describe('viewportStore Deep Zoom & UX Locking', () => {
       );
     viewportStore.getState().panAndZoom(0.1, -0.1, 1.0, 0.0);
 
-    viewportStore.getState().snapToNucleus('-1.75487766624669276', '0.0', 3);
+    viewportStore.getState().snapToLandmark('-1.75487766624669276', '0.0', {
+      kind: 'nucleus',
+      period: 3,
+      preperiod: 0,
+      sizeExp,
+    });
 
     const s = viewportStore.getState();
     expect(s.anchorCr).toBe('-1.75487766624669276');
@@ -875,10 +988,18 @@ describe('viewportStore Deep Zoom & UX Locking', () => {
     expect(s.refOffsetY.mantissa).toBe(0);
     expect(s.hasDeepOrbit).toBe(false);
     expect(s.zoomExp).toEqual(zoom);
-    expect(s.lastNucleusResult).toEqual({ period: 3, converged: true });
+    expect(s.lastLandmarkResult).toEqual({
+      kind: 'nucleus',
+      period: 3,
+      preperiod: 0,
+      sizeExp,
+      converged: true,
+      cr: '-1.75487766624669276',
+      ci: '0.0',
+    });
 
-    // Manual navigation clears transient nucleus status
+    // Manual navigation clears transient landmark status
     viewportStore.getState().panAndZoom(0.05, 0, 1.0, 0);
-    expect(viewportStore.getState().lastNucleusResult).toBeNull();
+    expect(viewportStore.getState().lastLandmarkResult).toBeNull();
   });
 });

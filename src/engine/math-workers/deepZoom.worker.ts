@@ -2,9 +2,11 @@
 import initWasm, {
   compute_deep_zoom_payload,
   find_minibrot_nucleus_wasm,
+  find_misiurewicz_wasm,
   rebase_anchor,
+  refine_minibrot_nucleus_wasm,
 } from './wasm/rust_math.js';
-import type { FloatExp } from '../../util/floatExp';
+import { FLOAT_EXP_ZERO, type FloatExp, normalizeFloatExp } from '../../util/floatExp';
 import { OrbitLruCache } from './OrbitLruCache';
 
 export interface DeepZoomOrbitRequest {
@@ -31,12 +33,43 @@ export interface FindNucleusRequest {
   anchorCi: string;
   panOffsetX: FloatExp;
   panOffsetY: FloatExp;
+  targetOffsetX?: FloatExp;
+  targetOffsetY?: FloatExp;
   zoomExp: FloatExp;
   aspect: number;
   maxIter: number;
+  searchRadiusScale?: number;
 }
 
-export type DeepZoomWorkerRequest = DeepZoomOrbitRequest | FindNucleusRequest;
+export interface RefineNucleusRequest {
+  type: 'refine-nucleus';
+  requestId: number;
+  cr: string;
+  ci: string;
+  period: number;
+  targetZoomExp: FloatExp;
+}
+
+export interface FindMisiurewiczRequest {
+  type: 'find-misiurewicz';
+  requestId: number;
+  anchorCr: string;
+  anchorCi: string;
+  panOffsetX: FloatExp;
+  panOffsetY: FloatExp;
+  targetOffsetX?: FloatExp;
+  targetOffsetY?: FloatExp;
+  zoomExp: FloatExp;
+  aspect: number;
+  maxIter: number;
+  searchRadiusScale?: number;
+}
+
+export type DeepZoomWorkerRequest =
+  | DeepZoomOrbitRequest
+  | FindNucleusRequest
+  | RefineNucleusRequest
+  | FindMisiurewiczRequest;
 
 export interface DeepZoomOrbitResponse {
   type: 'deep-zoom';
@@ -82,11 +115,38 @@ export interface FindNucleusResponse {
   cr: string;
   ci: string;
   period: number;
+  sizeExp: FloatExp;
   converged: boolean;
   error?: string;
 }
 
-export type DeepZoomWorkerResponse = DeepZoomOrbitResponse | FindNucleusResponse;
+export interface RefineNucleusResponse {
+  type: 'refine-nucleus';
+  requestId: number;
+  cr: string;
+  ci: string;
+  period: number;
+  sizeExp: FloatExp;
+  converged: boolean;
+  error?: string;
+}
+
+export interface FindMisiurewiczResponse {
+  type: 'find-misiurewicz';
+  requestId: number;
+  cr: string;
+  ci: string;
+  preperiod: number;
+  period: number;
+  converged: boolean;
+  error?: string;
+}
+
+export type DeepZoomWorkerResponse =
+  | DeepZoomOrbitResponse
+  | FindNucleusResponse
+  | RefineNucleusResponse
+  | FindMisiurewiczResponse;
 
 let wasmInitPromise: Promise<unknown> | null = null;
 const orbitCache = new OrbitLruCache();
@@ -320,19 +380,47 @@ async function handleDeepZoomOrbit(req: DeepZoomOrbitRequest): Promise<void> {
   self.postMessage(response, transferables);
 }
 
+function foldLandmarkTargetAnchor(
+  anchorCr: string,
+  anchorCi: string,
+  panOffsetX: FloatExp,
+  panOffsetY: FloatExp,
+  targetOffsetX: FloatExp | undefined,
+  targetOffsetY: FloatExp | undefined,
+  zoomExp: FloatExp,
+): { cr: string; ci: string } {
+  let cr = anchorCr;
+  let ci = anchorCi;
+
+  // Fold residual panOffset first, then any click-target complex offset sequentially.
+  if (panOffsetX.mantissa !== 0) {
+    cr = rebase_anchor(cr, panOffsetX.mantissa, panOffsetX.exp, zoomExp.exp);
+  }
+  if (panOffsetY.mantissa !== 0) {
+    ci = rebase_anchor(ci, panOffsetY.mantissa, panOffsetY.exp, zoomExp.exp);
+  }
+  if (targetOffsetX && targetOffsetX.mantissa !== 0) {
+    cr = rebase_anchor(cr, targetOffsetX.mantissa, targetOffsetX.exp, zoomExp.exp);
+  }
+  if (targetOffsetY && targetOffsetY.mantissa !== 0) {
+    ci = rebase_anchor(ci, targetOffsetY.mantissa, targetOffsetY.exp, zoomExp.exp);
+  }
+
+  return { cr, ci };
+}
+
 async function handleFindNucleus(req: FindNucleusRequest): Promise<void> {
   await ensureWasmReady();
 
-  let cr = req.anchorCr;
-  let ci = req.anchorCi;
-
-  // Fold any residual FloatExp pan offset into the arbitrary-precision anchor before Newton search.
-  if (req.panOffsetX.mantissa !== 0) {
-    cr = rebase_anchor(cr, req.panOffsetX.mantissa, req.panOffsetX.exp, req.zoomExp.exp);
-  }
-  if (req.panOffsetY.mantissa !== 0) {
-    ci = rebase_anchor(ci, req.panOffsetY.mantissa, req.panOffsetY.exp, req.zoomExp.exp);
-  }
+  const { cr, ci } = foldLandmarkTargetAnchor(
+    req.anchorCr,
+    req.anchorCi,
+    req.panOffsetX,
+    req.panOffsetY,
+    req.targetOffsetX,
+    req.targetOffsetY,
+    req.zoomExp,
+  );
 
   const result = find_minibrot_nucleus_wasm(
     cr,
@@ -341,18 +429,94 @@ async function handleFindNucleus(req: FindNucleusRequest): Promise<void> {
     req.zoomExp.exp,
     req.aspect,
     req.maxIter,
+    req.searchRadiusScale,
   );
 
-  const response: FindNucleusResponse = {
-    type: 'find-nucleus',
-    requestId: req.requestId,
-    cr: result.cr,
-    ci: result.ci,
-    period: result.period,
-    converged: result.converged,
-  };
+  let response: FindNucleusResponse;
+  try {
+    response = {
+      type: 'find-nucleus',
+      requestId: req.requestId,
+      cr: result.cr,
+      ci: result.ci,
+      period: result.period,
+      sizeExp: normalizeFloatExp(result.size_m, result.size_exp),
+      converged: result.converged,
+    };
+  } finally {
+    result.free();
+  }
 
-  result.free();
+  self.postMessage(response);
+}
+
+async function handleRefineNucleus(req: RefineNucleusRequest): Promise<void> {
+  await ensureWasmReady();
+
+  const result = refine_minibrot_nucleus_wasm(
+    req.cr,
+    req.ci,
+    req.period,
+    req.targetZoomExp.mantissa,
+    req.targetZoomExp.exp,
+  );
+
+  let response: RefineNucleusResponse;
+  try {
+    response = {
+      type: 'refine-nucleus',
+      requestId: req.requestId,
+      cr: result.cr,
+      ci: result.ci,
+      period: result.period,
+      sizeExp: normalizeFloatExp(result.size_m, result.size_exp),
+      converged: result.converged,
+    };
+  } finally {
+    result.free();
+  }
+
+  self.postMessage(response);
+}
+
+async function handleFindMisiurewicz(req: FindMisiurewiczRequest): Promise<void> {
+  await ensureWasmReady();
+
+  const { cr, ci } = foldLandmarkTargetAnchor(
+    req.anchorCr,
+    req.anchorCi,
+    req.panOffsetX,
+    req.panOffsetY,
+    req.targetOffsetX,
+    req.targetOffsetY,
+    req.zoomExp,
+  );
+
+  const result = find_misiurewicz_wasm(
+    cr,
+    ci,
+    req.zoomExp.mantissa,
+    req.zoomExp.exp,
+    req.aspect,
+    req.maxIter,
+    req.searchRadiusScale,
+  );
+
+  let response: FindMisiurewiczResponse;
+  try {
+    response = {
+      type: 'find-misiurewicz',
+      requestId: req.requestId,
+      cr: result.cr,
+      ci: result.ci,
+      preperiod: result.preperiod,
+      period: result.period,
+      converged: result.converged,
+    };
+  } finally {
+    result.free();
+  }
+
   self.postMessage(response);
 }
 
@@ -361,6 +525,10 @@ self.onmessage = async (event: MessageEvent<DeepZoomWorkerRequest>) => {
   try {
     if (req.type === 'find-nucleus') {
       await handleFindNucleus(req);
+    } else if (req.type === 'refine-nucleus') {
+      await handleRefineNucleus(req);
+    } else if (req.type === 'find-misiurewicz') {
+      await handleFindMisiurewicz(req);
     } else {
       await handleDeepZoomOrbit(req);
     }
@@ -372,6 +540,31 @@ self.onmessage = async (event: MessageEvent<DeepZoomWorkerRequest>) => {
         requestId: req.requestId,
         cr: req.anchorCr,
         ci: req.anchorCi,
+        period: 0,
+        sizeExp: FLOAT_EXP_ZERO,
+        converged: false,
+        error,
+      };
+      self.postMessage(response);
+    } else if (req.type === 'refine-nucleus') {
+      const response: RefineNucleusResponse = {
+        type: 'refine-nucleus',
+        requestId: req.requestId,
+        cr: req.cr,
+        ci: req.ci,
+        period: 0,
+        sizeExp: FLOAT_EXP_ZERO,
+        converged: false,
+        error,
+      };
+      self.postMessage(response);
+    } else if (req.type === 'find-misiurewicz') {
+      const response: FindMisiurewiczResponse = {
+        type: 'find-misiurewicz',
+        requestId: req.requestId,
+        cr: req.anchorCr,
+        ci: req.anchorCi,
+        preperiod: 0,
         period: 0,
         converged: false,
         error,

@@ -37,7 +37,7 @@ describe('ApeironHUD Deep-Zoom Controls & Bookmarks', () => {
       isHudHidden: false,
       isWorkerBusy: false,
       interactionTool: 'pan',
-      lastNucleusResult: null,
+      lastLandmarkResult: null,
       roll: 0,
       projectionMode: 'planar',
     });
@@ -336,6 +336,8 @@ describe('ApeironHUD Deep-Zoom Controls & Bookmarks', () => {
     const findNucleusSpy = vi.fn().mockResolvedValue(undefined);
     engineBridge.register({
       findNucleus: findNucleusSpy,
+      findMisiurewicz: vi.fn().mockResolvedValue(undefined),
+      diveToMinibrot: vi.fn().mockResolvedValue(undefined),
       exportStill: vi.fn().mockResolvedValue({ filename: 'test.png' }),
       getViewportResolution: vi.fn().mockReturnValue({ width: 1920, height: 1080 }),
     });
@@ -380,7 +382,12 @@ describe('ApeironHUD Deep-Zoom Controls & Bookmarks', () => {
 
     // Converged nucleus
     act(() => {
-      viewportStore.getState().snapToNucleus('-1.75487766624669276', '0.0', 37);
+      viewportStore.getState().snapToLandmark('-1.75487766624669276', '0.0', {
+        kind: 'nucleus',
+        period: 37,
+        preperiod: 0,
+        sizeExp: floatExpFromNumber(0.001),
+      });
     });
     const status = getByTestId('hud-nucleus-status');
     expect(status.textContent).toContain('Nucleus P=37');
@@ -392,7 +399,15 @@ describe('ApeironHUD Deep-Zoom Controls & Bookmarks', () => {
 
     // Non-converged result
     act(() => {
-      viewportStore.getState().setLastNucleusResult({ period: 0, converged: false });
+      viewportStore.getState().setLastLandmarkResult({
+        kind: 'nucleus',
+        period: 0,
+        preperiod: 0,
+        sizeExp: null,
+        converged: false,
+        cr: null,
+        ci: null,
+      });
     });
     const notFound = getByTestId('hud-nucleus-status');
     expect(notFound.textContent).toContain('No nucleus in view');

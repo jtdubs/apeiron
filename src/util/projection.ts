@@ -1,3 +1,5 @@
+import { type FloatExp, floatExpMulScalar } from './floatExp';
+
 const TWO_PI = 2 * Math.PI;
 
 /**
@@ -50,5 +52,26 @@ export function expMapDragToZoomAndRoll(
   return {
     zoomFactor: Math.exp(-scale * dxPx),
     deltaRoll: scale * dyPx,
+  };
+}
+
+/**
+ * Converts a screen-space NDC coordinate `(ndcX, ndcY)` (canonical Apeiron convention:
+ * `ndcX` in `[-1, 1]` left->right, `ndcY` in `[-1, 1]` bottom->top) into a world-space
+ * complex-plane `FloatExp` offset relative to the viewport center, accounting for viewport
+ * `aspect`, 2D camera `roll`, and extended-exponent `zoomExp`.
+ */
+export function screenNdcToComplexOffset(
+  ndcX: number,
+  ndcY: number,
+  aspect: number,
+  roll: number,
+  zoomExp: FloatExp,
+): { offsetX: FloatExp; offsetY: FloatExp } {
+  const safeAspect = Number.isFinite(aspect) && aspect > 0 ? aspect : 1;
+  const { dx, dy } = rotateScreenNdcToWorld(ndcX * safeAspect, ndcY, roll);
+  return {
+    offsetX: floatExpMulScalar(zoomExp, dx),
+    offsetY: floatExpMulScalar(zoomExp, dy),
   };
 }

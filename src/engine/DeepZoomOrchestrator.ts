@@ -2,8 +2,11 @@ import type {
   DeepZoomOrbitRequest,
   DeepZoomOrbitResponse,
   DeepZoomWorkerResponse,
+  FindMisiurewiczRequest,
   FindNucleusRequest,
+  RefineNucleusRequest,
 } from './math-workers/deepZoom.worker';
+import type { FloatExp } from '../util/floatExp';
 
 export interface WorkerLike {
   postMessage(message: unknown, transfer?: Transferable[]): void;
@@ -14,13 +17,28 @@ export interface WorkerLike {
 
 export type DeepZoomRequestInput = Omit<DeepZoomOrbitRequest, 'type' | 'requestId' | 'exportOnly'>;
 export type FindNucleusInput = Omit<FindNucleusRequest, 'type' | 'requestId'>;
+export type RefineNucleusInput = Omit<RefineNucleusRequest, 'type' | 'requestId'>;
+export type FindMisiurewiczInput = Omit<FindMisiurewiczRequest, 'type' | 'requestId'>;
 
 export interface FindNucleusResult {
   cr: string;
   ci: string;
   period: number;
+  sizeExp: FloatExp;
   converged: boolean;
 }
+
+export type RefineNucleusResult = FindNucleusResult;
+
+export interface FindMisiurewiczResult {
+  cr: string;
+  ci: string;
+  preperiod: number;
+  period: number;
+  converged: boolean;
+}
+
+type LandmarkWorkerRequest = FindNucleusRequest | RefineNucleusRequest | FindMisiurewiczRequest;
 
 /**
  * Latest-Only Dispatch Buffer orchestrating the Rust/WASM deep-zoom WebWorker.
@@ -30,20 +48,21 @@ export interface FindNucleusResult {
  * - Never caches stale `(anchor, panOffset)` snapshots while busy: instead records a
  *   `hasPendingOrbit` flag and queries `getLatestRequest()` *after* `onPayloadReady` has folded
  *   the completed anchor and subtracted `appliedPan`, eliminating stale-delta feedback loops.
- * - Multiplexes promise-based minibrot nucleus searches independently over the same WASM worker,
- *   superseding stale nucleus requests on repeated calls or user navigation.
+ * - Multiplexes promise-based landmark searches (`findNucleus`, `refineNucleus`, `findMisiurewicz`)
+ *   independently over the same WASM worker, superseding stale landmark requests on repeated calls
+ *   or user navigation.
  * - Zero GPU->CPU glitch readbacks and zero `REBASING_WAIT` stalls.
  */
 export class DeepZoomOrchestrator {
   private worker: WorkerLike | null = null;
   private orbitInFlight = false;
-  private nucleusInFlight = false;
+  private landmarkInFlight = false;
   private reportedBusy = false;
   private nextRequestId = 1;
   private hasPendingOrbit = false;
-  private activeNucleusRequestId: number | null = null;
-  private pendingNucleusResolve: ((result: FindNucleusResult | null) => void) | null = null;
-  private pendingNucleusReject: ((reason: Error) => void) | null = null;
+  private activeLandmarkRequestId: number | null = null;
+  private pendingLandmarkResolve: ((result: unknown) => void) | null = null;
+  private pendingLandmarkReject: ((reason: Error) => void) | null = null;
   private pendingExportOrbits = new Map<
     number,
     {
@@ -76,7 +95,7 @@ export class DeepZoomOrchestrator {
 
   private syncBusy(): void {
     const nextBusy =
-      this.orbitInFlight || this.nucleusInFlight || this.pendingExportOrbits.size > 0;
+      this.orbitInFlight || this.landmarkInFlight || this.pendingExportOrbits.size > 0;
     if (nextBusy !== this.reportedBusy) {
       this.reportedBusy = nextBusy;
       this.onBusyChange?.(nextBusy);
@@ -89,28 +108,41 @@ export class DeepZoomOrchestrator {
       this.worker.onmessage = (event: MessageEvent) => {
         const data = event.data as DeepZoomWorkerResponse;
 
-        if (data.type === 'find-nucleus') {
-          if (data.requestId !== this.activeNucleusRequestId) {
+        if (
+          data.type === 'find-nucleus' ||
+          data.type === 'refine-nucleus' ||
+          data.type === 'find-misiurewicz'
+        ) {
+          if (data.requestId !== this.activeLandmarkRequestId) {
             return;
           }
-          const resolve = this.pendingNucleusResolve;
-          const reject = this.pendingNucleusReject;
-          this.activeNucleusRequestId = null;
-          this.pendingNucleusResolve = null;
-          this.pendingNucleusReject = null;
-          this.nucleusInFlight = false;
+          const resolve = this.pendingLandmarkResolve;
+          const reject = this.pendingLandmarkReject;
+          this.activeLandmarkRequestId = null;
+          this.pendingLandmarkResolve = null;
+          this.pendingLandmarkReject = null;
+          this.landmarkInFlight = false;
           this.syncBusy();
 
           if (data.error) {
-            console.error('[DeepZoomOrchestrator] Nucleus search error:', data.error);
+            console.error(`[DeepZoomOrchestrator] Landmark (${data.type}) error:`, data.error);
             reject?.(new Error(data.error));
+          } else if (data.type === 'find-misiurewicz') {
+            resolve?.({
+              cr: data.cr,
+              ci: data.ci,
+              preperiod: data.preperiod,
+              period: data.period,
+              converged: data.converged,
+            } satisfies FindMisiurewiczResult);
           } else {
             resolve?.({
               cr: data.cr,
               ci: data.ci,
               period: data.period,
+              sizeExp: data.sizeExp,
               converged: data.converged,
-            });
+            } satisfies FindNucleusResult);
           }
           return;
         }
@@ -159,15 +191,15 @@ export class DeepZoomOrchestrator {
       this.worker.onerror = (err: ErrorEvent) => {
         console.error('[DeepZoomOrchestrator] Worker fatal error:', err.message);
         const fatalError = new Error(err.message || 'Worker fatal error');
-        const reject = this.pendingNucleusReject;
+        const reject = this.pendingLandmarkReject;
         const exportEntries = Array.from(this.pendingExportOrbits.values());
         this.pendingExportOrbits.clear();
         this.orbitInFlight = false;
         this.hasPendingOrbit = false;
-        this.nucleusInFlight = false;
-        this.activeNucleusRequestId = null;
-        this.pendingNucleusResolve = null;
-        this.pendingNucleusReject = null;
+        this.landmarkInFlight = false;
+        this.activeLandmarkRequestId = null;
+        this.pendingLandmarkResolve = null;
+        this.pendingLandmarkReject = null;
         this.syncBusy();
         reject?.(fatalError);
         for (const entry of exportEntries) {
@@ -207,51 +239,81 @@ export class DeepZoomOrchestrator {
     worker.postMessage(req);
   }
 
-  /**
-   * Dispatch an arbitrary-precision minibrot nucleus search over the shared WASM worker.
-   * Repeated calls supersede any earlier in-flight request (resolving superseded requests to `null`).
-   */
-  public findNucleus(input: FindNucleusInput): Promise<FindNucleusResult | null> {
-    if (this.pendingNucleusResolve) {
-      const supersededResolve = this.pendingNucleusResolve;
-      this.pendingNucleusResolve = null;
-      this.pendingNucleusReject = null;
-      this.activeNucleusRequestId = null;
+  private dispatchLandmark<TResult>(
+    buildRequest: (requestId: number) => LandmarkWorkerRequest,
+  ): Promise<TResult | null> {
+    if (this.pendingLandmarkResolve) {
+      const supersededResolve = this.pendingLandmarkResolve;
+      this.pendingLandmarkResolve = null;
+      this.pendingLandmarkReject = null;
+      this.activeLandmarkRequestId = null;
       supersededResolve(null);
     }
 
     const worker = this.ensureWorker();
     const requestId = this.nextRequestId++;
-    this.activeNucleusRequestId = requestId;
-    this.nucleusInFlight = true;
+    this.activeLandmarkRequestId = requestId;
+    this.landmarkInFlight = true;
     this.syncBusy();
 
-    const req: FindNucleusRequest = {
-      ...input,
-      type: 'find-nucleus',
-      requestId,
-    };
+    const req = buildRequest(requestId);
 
-    return new Promise<FindNucleusResult | null>((resolve, reject) => {
-      this.pendingNucleusResolve = resolve;
-      this.pendingNucleusReject = reject;
+    return new Promise<TResult | null>((resolve, reject) => {
+      this.pendingLandmarkResolve = resolve as (result: unknown) => void;
+      this.pendingLandmarkReject = reject;
       worker.postMessage(req);
     });
   }
 
   /**
-   * Cancel any pending nucleus search (e.g., when the user starts panning or zooming).
+   * Dispatch an arbitrary-precision minibrot nucleus search over the shared WASM worker.
+   * Repeated calls supersede any earlier in-flight landmark request (resolving superseded requests to `null`).
+   */
+  public findNucleus(input: FindNucleusInput): Promise<FindNucleusResult | null> {
+    return this.dispatchLandmark<FindNucleusResult>((requestId) => ({
+      ...input,
+      type: 'find-nucleus',
+      requestId,
+    }));
+  }
+
+  /**
+   * Refine a known minibrot nucleus to high precision for a deeper target zoom before diving.
+   * Supersedes any earlier in-flight landmark request.
+   */
+  public refineNucleus(input: RefineNucleusInput): Promise<RefineNucleusResult | null> {
+    return this.dispatchLandmark<RefineNucleusResult>((requestId) => ({
+      ...input,
+      type: 'refine-nucleus',
+      requestId,
+    }));
+  }
+
+  /**
+   * Dispatch an arbitrary-precision Misiurewicz spiral-center search over the shared WASM worker.
+   * Supersedes any earlier in-flight landmark request.
+   */
+  public findMisiurewicz(input: FindMisiurewiczInput): Promise<FindMisiurewiczResult | null> {
+    return this.dispatchLandmark<FindMisiurewiczResult>((requestId) => ({
+      ...input,
+      type: 'find-misiurewicz',
+      requestId,
+    }));
+  }
+
+  /**
+   * Cancel any pending landmark request (e.g., when the user starts panning or zooming).
    * Resolves the pending promise to `null` and ignores any late worker reply.
    */
-  public cancelPendingNucleus(): void {
-    if (this.activeNucleusRequestId === null && !this.pendingNucleusResolve) {
+  public cancelPendingLandmark(): void {
+    if (this.activeLandmarkRequestId === null && !this.pendingLandmarkResolve) {
       return;
     }
-    const resolve = this.pendingNucleusResolve;
-    this.activeNucleusRequestId = null;
-    this.pendingNucleusResolve = null;
-    this.pendingNucleusReject = null;
-    this.nucleusInFlight = false;
+    const resolve = this.pendingLandmarkResolve;
+    this.activeLandmarkRequestId = null;
+    this.pendingLandmarkResolve = null;
+    this.pendingLandmarkReject = null;
+    this.landmarkInFlight = false;
     this.syncBusy();
     resolve?.(null);
   }
@@ -309,7 +371,7 @@ export class DeepZoomOrchestrator {
   }
 
   public get busy(): boolean {
-    return this.orbitInFlight || this.nucleusInFlight || this.pendingExportOrbits.size > 0;
+    return this.orbitInFlight || this.landmarkInFlight || this.pendingExportOrbits.size > 0;
   }
 
   public destroy(): void {
@@ -317,15 +379,15 @@ export class DeepZoomOrchestrator {
       this.worker.terminate();
       this.worker = null;
     }
-    const resolve = this.pendingNucleusResolve;
+    const resolve = this.pendingLandmarkResolve;
     const exportEntries = Array.from(this.pendingExportOrbits.values());
     this.pendingExportOrbits.clear();
     this.orbitInFlight = false;
     this.hasPendingOrbit = false;
-    this.nucleusInFlight = false;
-    this.activeNucleusRequestId = null;
-    this.pendingNucleusResolve = null;
-    this.pendingNucleusReject = null;
+    this.landmarkInFlight = false;
+    this.activeLandmarkRequestId = null;
+    this.pendingLandmarkResolve = null;
+    this.pendingLandmarkReject = null;
     this.syncBusy();
     resolve?.(null);
     const destroyError = new Error('DeepZoomOrchestrator destroyed');

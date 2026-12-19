@@ -20,8 +20,15 @@ export interface ExportStillResponse {
   filename: string;
 }
 
+export interface LandmarkTargetNdc {
+  x: number;
+  y: number;
+}
+
 export interface EngineBridgeHandlers {
-  findNucleus: () => Promise<void>;
+  findNucleus: (targetNdc?: LandmarkTargetNdc) => Promise<void>;
+  findMisiurewicz: (targetNdc?: LandmarkTargetNdc) => Promise<void>;
+  diveToMinibrot: () => Promise<void>;
   exportStill: (req: ExportStillRequest) => Promise<ExportStillResponse>;
   getViewportResolution: () => { width: number; height: number } | null;
 }
@@ -43,11 +50,25 @@ export const engineBridge = {
     }
   },
 
-  findNucleus(): Promise<void> {
+  findNucleus(targetNdc?: LandmarkTargetNdc): Promise<void> {
     if (!activeHandlers) {
       return Promise.resolve();
     }
-    return activeHandlers.findNucleus();
+    return activeHandlers.findNucleus(targetNdc);
+  },
+
+  findMisiurewicz(targetNdc?: LandmarkTargetNdc): Promise<void> {
+    if (!activeHandlers) {
+      return Promise.resolve();
+    }
+    return activeHandlers.findMisiurewicz(targetNdc);
+  },
+
+  diveToMinibrot(): Promise<void> {
+    if (!activeHandlers) {
+      return Promise.resolve();
+    }
+    return activeHandlers.diveToMinibrot();
   },
 
   exportStill(req: ExportStillRequest): Promise<ExportStillResponse> {

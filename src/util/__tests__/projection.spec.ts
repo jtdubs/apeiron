@@ -1,5 +1,17 @@
 import { describe, it, expect } from 'vitest';
-import { expMapDragToZoomAndRoll, normalizeRoll, rotateScreenNdcToWorld } from '../projection';
+import {
+  expMapDragToZoomAndRoll,
+  normalizeRoll,
+  rotateScreenNdcToWorld,
+  screenNdcToComplexOffset,
+} from '../projection';
+import {
+  FLOAT_EXP_ZERO,
+  floatExpFromNumber,
+  floatExpFromPowerOf10,
+  floatExpLog10,
+  floatExpToNumber,
+} from '../floatExp';
 
 describe('projection helpers', () => {
   describe('normalizeRoll', () => {
@@ -87,6 +99,44 @@ describe('projection helpers', () => {
       expect(expMapDragToZoomAndRoll(100, 50, 0)).toEqual({ zoomFactor: 1, deltaRoll: 0 });
       expect(expMapDragToZoomAndRoll(100, 50, -500)).toEqual({ zoomFactor: 1, deltaRoll: 0 });
       expect(expMapDragToZoomAndRoll(100, 50, Number.NaN)).toEqual({ zoomFactor: 1, deltaRoll: 0 });
+    });
+  });
+
+  describe('screenNdcToComplexOffset', () => {
+    it('maps screen center (0, 0) to zero FloatExp offsets', () => {
+      const res = screenNdcToComplexOffset(0, 0, 16 / 9, 0.7, floatExpFromNumber(1.5));
+      expect(res.offsetX).toEqual(FLOAT_EXP_ZERO);
+      expect(res.offsetY).toEqual(FLOAT_EXP_ZERO);
+    });
+
+    it('applies aspect ratio and roll matching rotateScreenNdcToWorld', () => {
+      const aspect = 16 / 9;
+      const roll = Math.PI / 2;
+      const zoom = floatExpFromNumber(2.0);
+      // Screen (+0.5, +0.25) -> aspect-scaled (+8/9, +0.25) -> +90deg roll -> (-0.25, +8/9) -> *2
+      const res = screenNdcToComplexOffset(0.5, 0.25, aspect, roll, zoom);
+      expect(floatExpToNumber(res.offsetX)).toBeCloseTo(-0.5, 12);
+      expect(floatExpToNumber(res.offsetY)).toBeCloseTo(16 / 9, 12);
+    });
+
+    it('preserves extended-exponent precision at deep zoom (1e-400) without f64 underflow', () => {
+      const deepZoom = floatExpFromPowerOf10(-400);
+      const res = screenNdcToComplexOffset(0.5, -0.5, 2.0, 0, deepZoom);
+      // offsetX = 0.5 * 2.0 * 1e-400 = 1e-400
+      // offsetY = -0.5 * 1e-400 = -5e-401
+      expect(res.offsetX.mantissa).toBeGreaterThan(0);
+      expect(floatExpLog10(res.offsetX)).toBeCloseTo(-400, 6);
+      expect(res.offsetY.mantissa).toBeLessThan(0);
+      expect(
+        floatExpLog10({ mantissa: Math.abs(res.offsetY.mantissa), exp: res.offsetY.exp }),
+      ).toBeCloseTo(-400 + Math.log10(0.5), 6);
+    });
+
+    it('falls back to aspect=1 for non-positive or non-finite aspect', () => {
+      const zoom = floatExpFromNumber(1.0);
+      const res = screenNdcToComplexOffset(0.5, -0.25, 0, 0, zoom);
+      expect(floatExpToNumber(res.offsetX)).toBeCloseTo(0.5, 12);
+      expect(floatExpToNumber(res.offsetY)).toBeCloseTo(-0.25, 12);
     });
   });
 });
