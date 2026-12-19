@@ -15,6 +15,7 @@ Welcome to the Apeiron documentation! This index serves as the entry point for a
 - [WebGPU Passes](design/engine/webgpu-passes.md): The headless-capable WebGPU compute and rasterization pipelines.
 - [Telemetry Architecture](design/telemetry/architecture.md): The zero-overhead metric accumulation and dashboarding system.
 - [Animation Design](backlog/animation.md): (Backlogged) The interpolation framework governing cinematic playback.
+- [Feature Analysis & Enhancement Tracks](backlog/feature-analysis.md): (Backlogged) Track-by-track evaluation of candidate visual, mathematical, interop, and engine enhancements.
 
 ## Product & Requirements
 
