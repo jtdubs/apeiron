@@ -698,6 +698,12 @@ export const ApeironHUD: React.FC = () => {
           state.setInteractionTool(state.interactionTool === 'box-zoom' ? 'pan' : 'box-zoom');
           return;
         }
+        if (e.key === 'c' || e.key === 'C') {
+          e.preventDefault();
+          const state = renderStore.getState();
+          state.setColorCycleEnabled(!state.colorCycleEnabled);
+          return;
+        }
         if (e.key === 'h' || e.key === 'H') {
           e.preventDefault();
           const state = viewportStore.getState();

@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { useStore } from 'zustand';
 import { renderStore, THEMES, type ColoringMode } from '../stores/renderStore';
 import { viewportStore } from '../stores/viewportStore';
+import { generateRandomPalette } from '../../util/paletteRandomizer';
 import { ScrubbableNumber } from './ScrubbableNumber';
 import { ExportPanel } from './ExportPanel';
 
@@ -64,6 +65,7 @@ export const ApeironSettingsPanel: React.FC<{
           <div className="hud-settings-section">
             <div className="hud-settings-label">Color Palette</div>
             <select
+              aria-label="Color Palette"
               value={state.paletteName}
               onChange={(e) => {
                 const key = e.target.value as keyof typeof THEMES;
@@ -71,8 +73,11 @@ export const ApeironSettingsPanel: React.FC<{
                 if (theme) state.setPalette(theme.a, theme.b, theme.c, theme.d, key);
               }}
               className="hud-settings-select"
-              style={{ marginBottom: 12 }}
+              style={{ marginBottom: 8 }}
             >
+              {state.paletteName === 'custom' && (
+                <option value="custom">Custom (Randomized)</option>
+              )}
               <option value="monochrome">Monochrome</option>
               <option value="midnight">Midnight</option>
               <option value="neon">Neon</option>
@@ -81,8 +86,40 @@ export const ApeironSettingsPanel: React.FC<{
               <option value="cyberpunk">Cyberpunk</option>
             </select>
 
+            <div className="hud-settings-palette-controls">
+              <div className="hud-settings-segmented" role="group" aria-label="Color Space">
+                <button
+                  type="button"
+                  aria-pressed={state.colorSpace === 'srgb'}
+                  className={`hud-settings-seg-btn ${state.colorSpace === 'srgb' ? 'is-active' : ''}`}
+                  onClick={() => state.setColorSpace('srgb')}
+                >
+                  sRGB
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={state.colorSpace === 'oklch'}
+                  className={`hud-settings-seg-btn ${state.colorSpace === 'oklch' ? 'is-active' : ''}`}
+                  onClick={() => state.setColorSpace('oklch')}
+                >
+                  OKLCH
+                </button>
+              </div>
+              <button
+                type="button"
+                className="hud-settings-action-btn"
+                onClick={() => {
+                  const p = generateRandomPalette(state.colorSpace);
+                  state.setPalette(p.a, p.b, p.c, p.d, 'custom');
+                }}
+              >
+                Randomize
+              </button>
+            </div>
+
             <div className="hud-settings-label">Mapping Mode</div>
             <select
+              aria-label="Mapping Mode"
               value={state.coloringMode}
               onChange={(e) => state.setColoringMode(e.target.value as ColoringMode)}
               className="hud-settings-select"
@@ -92,6 +129,7 @@ export const ApeironSettingsPanel: React.FC<{
               <option value="histogram">Histogram (Auto-Normalized)</option>
               <option value="banded">Banded (Integer Steps)</option>
               <option value="stripe">Triangle Inequality Average (Stripe)</option>
+              <option value="log-de">Log Distance Estimate (DE)</option>
             </select>
 
             <div className="hud-settings-flex-row">
@@ -111,6 +149,27 @@ export const ApeironSettingsPanel: React.FC<{
                 value={state.colorPhase}
                 onChange={(val) => state.setColorPhase(val)}
                 step={0.1}
+              />
+            </div>
+
+            <button
+              type="button"
+              aria-pressed={state.colorCycleEnabled}
+              className={`hud-settings-action-btn hud-settings-cycle-btn ${
+                state.colorCycleEnabled ? 'is-active' : ''
+              }`}
+              onClick={() => state.setColorCycleEnabled(!state.colorCycleEnabled)}
+            >
+              {state.colorCycleEnabled ? 'Pause Cycle (C)' : 'Cycle Colors (C)'}
+            </button>
+            <div className="hud-settings-flex-row">
+              <span>Cycle Speed</span>
+              <ScrubbableNumber
+                value={state.colorCycleSpeed}
+                onChange={state.setColorCycleSpeed}
+                min={-2.0}
+                max={2.0}
+                step={0.05}
               />
             </div>
           </div>
@@ -263,6 +322,28 @@ export const ApeironSettingsPanel: React.FC<{
                     step={0.05}
                     min={0}
                     max={1.0}
+                  />
+                </div>
+
+                <div className="hud-settings-flex-row">
+                  <span>Crevice AO</span>
+                  <ScrubbableNumber
+                    value={state.aoStrength}
+                    onChange={state.setAoStrength}
+                    step={0.05}
+                    min={0}
+                    max={1}
+                  />
+                </div>
+
+                <div className="hud-settings-flex-row">
+                  <span>Rim Light</span>
+                  <ScrubbableNumber
+                    value={state.rimIntensity}
+                    onChange={state.setRimIntensity}
+                    step={0.05}
+                    min={0}
+                    max={1}
                   />
                 </div>
               </>

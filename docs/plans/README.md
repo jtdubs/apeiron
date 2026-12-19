@@ -6,4 +6,4 @@ Once 100% of a plan's batches are checked off (`- [x]`) and landed on `main`, th
 
 | Plan | Target Phase / Scope | Status |
 | :--- | :--- | :--- |
-| [track-a-visual-craft-plan.md](track-a-visual-craft-plan.md) | Track A: Resolve-Only Visual Craft | In progress (3/4 batches) |
+| [track-a-visual-craft-plan.md](track-a-visual-craft-plan.md) | Track A: Resolve-Only Visual Craft | Complete (4/4 batches) |

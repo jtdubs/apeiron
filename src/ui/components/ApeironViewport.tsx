@@ -340,6 +340,8 @@ export const ApeironViewport: React.FC = () => {
     canvas.addEventListener('wheel', onWheel, { passive: false });
     window.addEventListener('keydown', onKeyDown, true);
 
+    const orchestrator = new RenderOrchestrator();
+
     const initialize = async () => {
       try {
         const compiledMathShader = mathAccumWgsl;
@@ -377,7 +379,6 @@ export const ApeironViewport: React.FC = () => {
         deepZoomOrchestrator.notifyStateChanged();
 
         // ── Render Orchestration Loop ───────────────────────────────────────
-        const orchestrator = new RenderOrchestrator();
         let lastFrameTime = performance.now();
 
         const registry = TelemetryRegistry.getInstance();
@@ -433,7 +434,13 @@ export const ApeironViewport: React.FC = () => {
             canvas?.height ?? 1,
             canvasSizeVersion,
             engine.didLastFrameDispatch(),
+            dt,
           );
+
+          const pausedPhase = orchestrator.consumePausedColorPhase();
+          if (pausedPhase !== null) {
+            renderStore.getState().setColorPhase(pausedPhase);
+          }
 
           if (!descriptor) {
             registry.commitFrame();
@@ -709,11 +716,14 @@ export const ApeironViewport: React.FC = () => {
           }
         }
 
+        const effectivePhase = orchestrator.getEffectiveColorPhase(theme);
+        const exportTheme = { ...theme, colorPhase: effectivePhase };
+
         const rendered = await engine.exportStill(
           req.width,
           req.height,
           exportContext,
-          theme,
+          exportTheme,
           exportOrbits,
           {
             samplesPerPixel: req.samplesPerPixel,

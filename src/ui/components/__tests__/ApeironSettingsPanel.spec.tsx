@@ -1,0 +1,148 @@
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { render, fireEvent, cleanup } from '@testing-library/react';
+import { ApeironSettingsPanel } from '../ApeironSettingsPanel';
+import { renderStore, THEMES } from '../../stores/renderStore';
+
+describe('ApeironSettingsPanel Visual Craft Controls', () => {
+  beforeEach(() => {
+    renderStore.setState({
+      paletteA: THEMES.watermelon.a,
+      paletteB: THEMES.watermelon.b,
+      paletteC: THEMES.watermelon.c,
+      paletteD: THEMES.watermelon.d,
+      paletteName: 'watermelon',
+      colorSpace: 'srgb',
+      coloringMode: 'iteration',
+      surfaceMode: '3d-topography',
+      aoStrength: 0.35,
+      rimIntensity: 0.25,
+      colorCycleEnabled: false,
+      colorCycleSpeed: 0.15,
+      colorPhase: 0.0,
+    });
+  });
+
+  afterEach(() => {
+    cleanup();
+  });
+
+  it('selects Log Distance Estimate (DE) in Mapping Mode', () => {
+    const { getByLabelText } = render(<ApeironSettingsPanel />);
+    const mappingSelect = getByLabelText('Mapping Mode') as HTMLSelectElement;
+
+    expect(mappingSelect.value).toBe('iteration');
+    fireEvent.change(mappingSelect, { target: { value: 'log-de' } });
+
+    expect(renderStore.getState().coloringMode).toBe('log-de');
+    expect(mappingSelect.value).toBe('log-de');
+  });
+
+  it('toggles sRGB / OKLCH color space with aria-pressed state', () => {
+    const { getByRole } = render(<ApeironSettingsPanel />);
+    const srgbBtn = getByRole('button', { name: 'sRGB' });
+    const oklchBtn = getByRole('button', { name: 'OKLCH' });
+
+    expect(srgbBtn.getAttribute('aria-pressed')).toBe('true');
+    expect(oklchBtn.getAttribute('aria-pressed')).toBe('false');
+
+    fireEvent.click(oklchBtn);
+    expect(renderStore.getState().colorSpace).toBe('oklch');
+    expect(srgbBtn.getAttribute('aria-pressed')).toBe('false');
+    expect(oklchBtn.getAttribute('aria-pressed')).toBe('true');
+
+    fireEvent.click(srgbBtn);
+    expect(renderStore.getState().colorSpace).toBe('srgb');
+    expect(srgbBtn.getAttribute('aria-pressed')).toBe('true');
+    expect(oklchBtn.getAttribute('aria-pressed')).toBe('false');
+  });
+
+  it('randomizes the palette into Custom (Randomized) and updates (a, b, c, d)', () => {
+    const { getByRole, getByLabelText } = render(<ApeironSettingsPanel />);
+    const paletteSelect = getByLabelText('Color Palette') as HTMLSelectElement;
+    const randomizeBtn = getByRole('button', { name: 'Randomize' });
+
+    expect(paletteSelect.value).toBe('watermelon');
+    expect(paletteSelect.querySelector('option[value="custom"]')).toBeNull();
+
+    const prevD = [...renderStore.getState().paletteD];
+    fireEvent.click(randomizeBtn);
+
+    const next = renderStore.getState();
+    expect(next.paletteName).toBe('custom');
+    expect(paletteSelect.value).toBe('custom');
+    expect(paletteSelect.querySelector('option[value="custom"]')?.textContent).toBe(
+      'Custom (Randomized)',
+    );
+    expect(next.paletteA).toHaveLength(3);
+    expect(next.paletteB).toHaveLength(3);
+    expect(next.paletteC).toHaveLength(3);
+    expect(next.paletteD).toHaveLength(3);
+    // At least one channel vector should differ from the initial watermelon preset
+    const unchanged =
+      next.paletteA.every((v, i) => v === THEMES.watermelon.a[i]) &&
+      next.paletteB.every((v, i) => v === THEMES.watermelon.b[i]) &&
+      next.paletteD.every((v, i) => v === prevD[i]);
+    expect(unchanged).toBe(false);
+  });
+
+  it('renders and updates Crevice AO and Rim Light controls in 3D Topography mode', () => {
+    const { getByText, queryByText } = render(<ApeironSettingsPanel />);
+
+    const aoRow = getByText('Crevice AO').parentElement!;
+    const rimRow = getByText('Rim Light').parentElement!;
+    const aoScrubber = aoRow.querySelector('[title*="Drag to adjust"]')!;
+    const rimScrubber = rimRow.querySelector('[title*="Drag to adjust"]')!;
+
+    // Double-click inline edit to verify exact min/max clamping and store updates
+    fireEvent.doubleClick(aoScrubber);
+    const aoInput = aoRow.querySelector('input')!;
+    fireEvent.change(aoInput, { target: { value: '0.75' } });
+    fireEvent.keyDown(aoInput, { key: 'Enter' });
+    expect(renderStore.getState().aoStrength).toBeCloseTo(0.75, 5);
+
+    fireEvent.doubleClick(rimScrubber);
+    const rimInput = rimRow.querySelector('input')!;
+    fireEvent.change(rimInput, { target: { value: '0.8' } });
+    fireEvent.keyDown(rimInput, { key: 'Enter' });
+    expect(renderStore.getState().rimIntensity).toBeCloseTo(0.8, 5);
+
+    // Switching surface mode away from 3d-topography hides Crevice AO and Rim Light
+    fireEvent.change(getByText('Surface Mode').nextElementSibling as HTMLSelectElement, {
+      target: { value: 'off' },
+    });
+    expect(queryByText('Crevice AO')).toBeNull();
+    expect(queryByText('Rim Light')).toBeNull();
+  });
+
+  it('toggles Color Cycling and adjusts Cycle Speed within [-2.0, 2.0]', () => {
+    const { getByRole, getByText } = render(<ApeironSettingsPanel />);
+
+    const cycleBtn = getByRole('button', { name: 'Cycle Colors (C)' });
+    expect(cycleBtn.getAttribute('aria-pressed')).toBe('false');
+
+    fireEvent.click(cycleBtn);
+    expect(renderStore.getState().colorCycleEnabled).toBe(true);
+    const pauseBtn = getByRole('button', { name: 'Pause Cycle (C)' });
+    expect(pauseBtn.getAttribute('aria-pressed')).toBe('true');
+
+    fireEvent.click(pauseBtn);
+    expect(renderStore.getState().colorCycleEnabled).toBe(false);
+
+    // Edit Cycle Speed via inline text entry, including negative reverse speed
+    const speedRow = getByText('Cycle Speed').parentElement!;
+    const speedScrubber = speedRow.querySelector('[title*="Drag to adjust"]')!;
+    fireEvent.doubleClick(speedScrubber);
+    const speedInput = speedRow.querySelector('input')!;
+    fireEvent.change(speedInput, { target: { value: '-0.5' } });
+    fireEvent.keyDown(speedInput, { key: 'Enter' });
+    expect(renderStore.getState().colorCycleSpeed).toBeCloseTo(-0.5, 5);
+
+    // Clamps above max 2.0
+    const speedScrubber2 = speedRow.querySelector('[title*="Drag to adjust"]')!;
+    fireEvent.doubleClick(speedScrubber2);
+    const speedInput2 = speedRow.querySelector('input')!;
+    fireEvent.change(speedInput2, { target: { value: '5.0' } });
+    fireEvent.keyDown(speedInput2, { key: 'Enter' });
+    expect(renderStore.getState().colorCycleSpeed).toBeCloseTo(2.0, 5);
+  });
+});

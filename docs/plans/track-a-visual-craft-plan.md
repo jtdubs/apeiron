@@ -62,7 +62,7 @@
   - **Verification Tier:** `Tier 2: Headless WebGPU / Deno` (`npm run presubmit`)
   - **Suggested Worktree Name:** `.worktrees/track-a-color-cycling`
 
-- [ ] **Batch 4: Settings Drawer UI, Palette Randomizer & Keyboard Shortcut**
+- [x] **Batch 4: Settings Drawer UI, Palette Randomizer & Keyboard Shortcut**
   - **Scope & Primary Files:**
     - `src/ui/components/ApeironSettingsPanel.tsx` —
       - Add `Log Distance Estimate (DE)` option to `Mapping Mode`.

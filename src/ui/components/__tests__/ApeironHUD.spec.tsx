@@ -40,6 +40,7 @@ describe('ApeironHUD Deep-Zoom Controls & Bookmarks', () => {
       lastNucleusResult: null,
     });
     renderStore.getState().setRenderMode('auto');
+    renderStore.getState().setColorCycleEnabled(false);
   });
 
   afterEach(() => {
@@ -434,5 +435,34 @@ describe('ApeironHUD Deep-Zoom Controls & Bookmarks', () => {
     } finally {
       document.body.removeChild(input);
     }
+  });
+
+  it('toggles Color Cycling via C shortcut while ignoring inputs and modifier combos', () => {
+    render(<ApeironHUD />);
+
+    expect(renderStore.getState().colorCycleEnabled).toBe(false);
+
+    fireEvent.keyDown(window, { key: 'c' });
+    expect(renderStore.getState().colorCycleEnabled).toBe(true);
+
+    // Modifier combos (Ctrl+C, Meta+C, Alt+C) must not toggle
+    fireEvent.keyDown(window, { key: 'c', ctrlKey: true });
+    fireEvent.keyDown(window, { key: 'c', metaKey: true });
+    fireEvent.keyDown(window, { key: 'c', altKey: true });
+    expect(renderStore.getState().colorCycleEnabled).toBe(true);
+
+    // Typing 'c' inside an <input> must not toggle
+    const input = document.createElement('input');
+    document.body.appendChild(input);
+    try {
+      fireEvent.keyDown(input, { key: 'c' });
+      expect(renderStore.getState().colorCycleEnabled).toBe(true);
+    } finally {
+      document.body.removeChild(input);
+    }
+
+    // Uppercase C toggles back off
+    fireEvent.keyDown(window, { key: 'C' });
+    expect(renderStore.getState().colorCycleEnabled).toBe(false);
   });
 });

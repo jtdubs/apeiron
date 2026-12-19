@@ -8,6 +8,7 @@ import { engineBridge } from '../../../engine/engineBridge';
 import type { InitEngineOptions } from '../../../engine/initEngine';
 import { WebGPUInitError, createWebGPUErrorInfo } from '../../../engine/webgpuSupport';
 import type { RenderFrameDescriptor } from '../../../engine/RenderFrameDescriptor';
+import * as imageEncode from '../../../util/imageEncode';
 import {
   FLOAT_EXP_ZERO,
   floatExpFromNumber,
@@ -16,14 +17,21 @@ import {
 } from '../../../util/floatExp';
 
 // Mock the WebGPU engine initialization since it crashes in JSDOM (no virtual GPU adapter)
-const { renderFrameMock, initEngineMock } = vi.hoisted(() => {
+const { renderFrameMock, exportStillMock, initEngineMock } = vi.hoisted(() => {
   const renderFrameMock = vi.fn();
+  const exportStillMock = vi.fn().mockResolvedValue({
+    pixels: new Uint8ClampedArray(16),
+    width: 2,
+    height: 2,
+    tilesRendered: 1,
+  });
   return {
     renderFrameMock,
+    exportStillMock,
     initEngineMock: vi.fn().mockResolvedValue({
       renderFrame: renderFrameMock,
       setDeepZoomOrbits: vi.fn(),
-      exportStill: vi.fn(),
+      exportStill: exportStillMock,
       resize: vi.fn(),
       destroy: vi.fn(),
       getMathPassMs: vi.fn().mockReturnValue(14),
@@ -777,5 +785,102 @@ describe('ApeironViewport Orchestration', () => {
     // Second Escape exits Zen Mode
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(viewportStore.getState().isHudHidden).toBe(false);
+  });
+
+  it('drives 60fps resolveOnly color cycling without store writes, freezes once on pause, and snapshots live phase on exportStill', async () => {
+    const encodeSpy = vi
+      .spyOn(imageEncode, 'encodeRgbaToBlob')
+      .mockResolvedValue(new Blob(['png'], { type: 'image/png' }));
+    const downloadSpy = vi.spyOn(imageEncode, 'triggerBlobDownload').mockImplementation(() => {});
+
+    act(() => {
+      viewportStore.setState({ zoom: 1.5, interactionState: 'STATIC', anchorCr: '-0.8' });
+      renderStore.setState({
+        colorPhase: 0.1,
+        colorCycleEnabled: false,
+        colorCycleSpeed: 0.5, // 0.5 cycles/sec -> +0.008 per 16ms frame
+      });
+    });
+
+    render(<ApeironViewport />);
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    // Advance enough frames for accumulation to converge to IDLE (MAX_ACCUM_FRAMES = 32)
+    act(() => {
+      vi.advanceTimersByTime(640);
+    });
+
+    // Confirm scheduler is now IDLE (no further renderFrame calls while static and not cycling)
+    renderFrameMock.mockClear();
+    act(() => {
+      vi.advanceTimersByTime(64);
+    });
+    expect(renderFrameMock).not.toHaveBeenCalled();
+
+    // Enable color cycling and advance several rAF ticks
+    const themeVersionBeforeCycle = renderStore.getState().themeVersion;
+    act(() => {
+      renderStore.getState().setColorCycleEnabled(true);
+    });
+
+    act(() => {
+      vi.advanceTimersByTime(160); // ~10 frames
+    });
+
+    // Must have emitted resolveOnly frames with strictly advancing colorPhaseOverride
+    expect(renderFrameMock.mock.calls.length).toBeGreaterThanOrEqual(3);
+    const cyclingDescriptors = renderFrameMock.mock.calls.map(
+      (call) => call[0] as RenderFrameDescriptor,
+    );
+    for (const desc of cyclingDescriptors) {
+      expect(desc.command.resolveOnly).toBe(true);
+      expect(desc.command.colorPhaseOverride).toBeTypeOf('number');
+    }
+    const firstPhase = cyclingDescriptors[0].command.colorPhaseOverride!;
+    const lastPhase = cyclingDescriptors[cyclingDescriptors.length - 1].command.colorPhaseOverride!;
+    expect(lastPhase).toBeGreaterThan(firstPhase);
+
+    // Zero renderStore.colorPhase / themeVersion writes while actively cycling
+    expect(renderStore.getState().colorPhase).toBeCloseTo(0.1, 6);
+    expect(renderStore.getState().themeVersion).toBe(themeVersionBeforeCycle);
+
+    // Snapshot live effective phase via engineBridge.exportStill while cycling
+    exportStillMock.mockClear();
+    await act(async () => {
+      await engineBridge.exportStill({
+        width: 2,
+        height: 2,
+        format: 'png',
+        samplesPerPixel: 1,
+      });
+    });
+    expect(exportStillMock).toHaveBeenCalledTimes(1);
+    const exportedTheme = exportStillMock.mock.calls[0][3] as { colorPhase: number };
+    expect(exportedTheme.colorPhase).toBeCloseTo(lastPhase, 5);
+
+    // Pause cycling -> commits frozen phase ONCE into renderStore.colorPhase
+    act(() => {
+      renderStore.getState().setColorCycleEnabled(false);
+    });
+    act(() => {
+      vi.advanceTimersByTime(16);
+    });
+
+    const frozenPhase = renderStore.getState().colorPhase;
+    expect(frozenPhase).toBeCloseTo(lastPhase, 5);
+    expect(renderStore.getState().themeVersion).toBe(themeVersionBeforeCycle + 1);
+
+    // Subsequent frames must not write to renderStore again
+    act(() => {
+      vi.advanceTimersByTime(64);
+    });
+    expect(renderStore.getState().colorPhase).toBe(frozenPhase);
+    expect(renderStore.getState().themeVersion).toBe(themeVersionBeforeCycle + 1);
+
+    encodeSpy.mockRestore();
+    downloadSpy.mockRestore();
   });
 });
