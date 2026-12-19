@@ -30,7 +30,7 @@
   - **Verification Tier:** `Tier 1: Pure Host` (`npm run presubmit:tier1`)
   - **Suggested Worktree Name:** `.worktrees/track-a-schema-store`
 
-- [ ] **Batch 2: Modular Resolve Shaders — Log-DE, OKLCH, Sculpted 3D Relief & AA Contours**
+- [x] **Batch 2: Modular Resolve Shaders — Log-DE, OKLCH, Sculpted 3D Relief & AA Contours**
   - **Scope & Primary Files:**
     - `src/engine/shaders/resolve/color_space.wgsl` — Standalone WGSL module (no duplicate `layout.wgsl` import, matching `core_compute.wgsl` convention since `scripts/lintWgsl.ts` does not deduplicate imports) implementing `eval_cosine_srgb(...)`, `oklch_to_srgb(...)` (OKLCH → OKLab → linear sRGB → soft gamut clamp → sRGB transfer function), and `eval_palette_color(t, a, b, c, d, color_space)`.
     - `src/engine/shaders/resolve/surface_shading.wgsl` — Standalone WGSL module (no duplicate `layout.wgsl` import) implementing `shade_3d_topography(base_color, de, nx, ny, params)` (Blinn-Phong + DE crevice ambient occlusion + cool/warm secondary rim light), `shade_soft_glow(...)`, and `shade_aa_contours(base_color, de, de_fwidth, params)` using strictly positive clamped filter width (`clamp(de_fwidth * 0.75, 1e-5, 0.45)`) to avoid WGSL `smoothstep` UB when `fwidth == 0` under ADRS, and symmetric wrap-seam AA (`abs(fract(x + 0.5) - 0.5)`).

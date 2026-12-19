@@ -1,4 +1,6 @@
 // #import "./generated/layout.wgsl"
+// #import "../resolve/color_space.wgsl"
+// #import "../resolve/surface_shading.wgsl"
 // Minimal view into the camera uniform to read render_scale without
 // duplicating the full CameraParams layout here.
 struct CameraScaleParams { 
@@ -37,10 +39,6 @@ fn vs_main(@builtin(vertex_index) VertexIndex : u32) -> VertexOutput {
 }
 
 
-fn palette_func(t: f32, a: vec3<f32>, b: vec3<f32>, c: vec3<f32>, d: vec3<f32>) -> vec3<f32> {
-  return a + b * cos(6.28318530718 * (c * t + d));
-}
-
 fn sample_histogram_cdf(iter: f32) -> f32 {
   if (hist_cdf.header.total_escaped == 0u) {
     return iter / max(params.palette_max_iter, 1.0);
@@ -74,6 +72,11 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
   let nx = tex_color.b;
   let ny = tex_color.a;
 
+  // Hoist sentinel-guarded screen-space derivative into uniform control flow
+  // before any non-uniform early returns (required by WGSL/Naga validation).
+  let de_safe = select(0.0, de, iter >= 0.0 && iter < params.max_iter);
+  let de_fwidth = fwidth(de_safe * params.surface_param_a);
+
   if (camera_scale.debug_view_mode > 0.5) {
     return vec4<f32>(tex_color.rgb, 1.0);
   }
@@ -101,7 +104,9 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     return vec4<f32>(0.0, 0.0, 0.0, 1.0);
   } else {
     var t: f32;
-    if (params.coloring_mode > 2.5) {
+    if (params.coloring_mode > 3.5) {
+      t = -0.05 * log(max(de, 1e-12)); // Log-DE Coloring
+    } else if (params.coloring_mode > 2.5) {
       t = sample_histogram_cdf(iter); // Histogram Auto-Normalized CDF
     } else if (params.coloring_mode > 1.5) {
       t = floor(iter) / params.palette_max_iter; // Banded
@@ -110,36 +115,24 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     } else {
       t = iter / params.palette_max_iter; // Continuous
     }
-    
-    // We scale t slightly so colors cycle nicely
-    let base_color = palette_func(t * params.color_density + params.color_phase, params.a.xyz, params.b.xyz, params.c.xyz, params.d.xyz);
-    
+
+    let base_color = eval_palette_color(
+      t * params.color_density + params.color_phase,
+      params.a.xyz,
+      params.b.xyz,
+      params.c.xyz,
+      params.d.xyz,
+      params.color_space,
+    );
+
     var final_col = base_color;
-    
+
     if (params.surface_mode == 1.0) {
-      let N = normalize(vec3<f32>(nx, ny, params.height_scale));
-      let az = radians(params.light_azimuth);
-      let el = radians(params.light_elevation);
-      let L = normalize(vec3<f32>(cos(az)*cos(el), sin(az)*cos(el), sin(el)));
-      let V = vec3<f32>(0.0, 0.0, 1.0);
-      let diff = max(dot(N, L), 0.0) * params.diffuse;
-      let H = normalize(L + V);
-      let spec = pow(max(dot(N, H), 0.0), params.shininess);
-      final_col = base_color * (params.ambient + diff) + vec3<f32>(spec);
+      final_col = shade_3d_topography(base_color, de, nx, ny, params);
     } else if (params.surface_mode == 2.0) {
-      // Soft Glow
-      // param_a = glow falloff, param_b = glow scatter/intensity
-      let glow = clamp(pow(de * params.surface_param_a, 0.5), 0.0, 1.0);
-      final_col = base_color * (params.ambient + glow * params.surface_param_b);
+      final_col = shade_soft_glow(base_color, de, params);
     } else if (params.surface_mode == 3.0) {
-      // Contours
-      // param_a = contour frequency, param_b = contour thickness
-      let contour = fract(de * params.surface_param_a);
-      let edge = step(params.surface_param_b, contour);
-      final_col = base_color * (params.ambient + 1.0) * (1.0 - edge * 0.5);
-    } else {
-      // Off
-      final_col = base_color;
+      final_col = shade_aa_contours(base_color, de, de_fwidth, params);
     }
     
     // Smoothly fade out the absolute boundary to Black to prevent sub-pixel accumulation artifacts
