@@ -7,4 +7,4 @@ Once 100% of a plan's batches are checked off (`- [x]`) and landed on `main`, th
 | Plan | Target Phase / Scope | Status |
 | :--- | :--- | :--- |
 | [phase-22-plan.md](phase-22-plan.md) | Phase 22: Exploration Power-Tools & High-Res Export | Completed (pending cleanup) |
-| [phase-24-plan.md](phase-24-plan.md) | Phase 24: Launch Readiness & Test Hygiene | Planned (0/2 batches) |
+| [phase-24-plan.md](phase-24-plan.md) | Phase 24: Launch Readiness & Test Hygiene | In progress (1/2 batches) |

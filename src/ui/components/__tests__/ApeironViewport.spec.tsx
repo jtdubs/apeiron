@@ -1,9 +1,12 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, act, fireEvent, cleanup } from '@testing-library/react';
 import { ApeironViewport } from '../ApeironViewport';
+import App from '../../App';
 import { viewportStore } from '../../stores/viewportStore';
 import { renderStore } from '../../stores/renderStore';
 import { engineBridge } from '../../../engine/engineBridge';
+import type { InitEngineOptions } from '../../../engine/initEngine';
+import { WebGPUInitError, createWebGPUErrorInfo } from '../../../engine/webgpuSupport';
 import type { RenderFrameDescriptor } from '../../../engine/RenderFrameDescriptor';
 import {
   FLOAT_EXP_ZERO,
@@ -102,6 +105,8 @@ describe('ApeironViewport Orchestration', () => {
       interactionState: 'STATIC',
       interactionTool: 'pan',
       lastNucleusResult: null,
+      engineError: null,
+      isTelemetryOpen: false,
     });
   });
 
@@ -588,5 +593,138 @@ describe('ApeironViewport Orchestration', () => {
     expect(viewportStore.getState().anchorCr).toBe('-1.75487766624669276');
     expect(viewportStore.getState().deltaCr).toBe(deltaAfterPan);
     expect(viewportStore.getState().lastNucleusResult).toBeNull();
+  });
+
+  it('sets engineError in viewportStore when initEngine rejects', async () => {
+    const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    initEngineMock.mockRejectedValueOnce(
+      new WebGPUInitError(createWebGPUErrorInfo('no-adapter', 'No GPU found')),
+    );
+
+    render(<ApeironViewport />);
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    const err = viewportStore.getState().engineError;
+    expect(err).not.toBeNull();
+    expect(err?.code).toBe('no-adapter');
+    expect(err?.technicalDetails).toBe('No GPU found');
+    consoleErrorSpy.mockRestore();
+  });
+
+  it('wires onDeviceLost to stop the render loop and record device-lost error', async () => {
+    render(<ApeironViewport />);
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    const options = initEngineMock.mock.calls[0]?.[4] as InitEngineOptions | undefined;
+    expect(options?.onDeviceLost).toBeTypeOf('function');
+
+    renderFrameMock.mockClear();
+    act(() => {
+      options!.onDeviceLost!(createWebGPUErrorInfo('device-lost', 'GPU reset'));
+    });
+
+    expect(viewportStore.getState().engineError?.code).toBe('device-lost');
+
+    // Advancing timers after device loss must not invoke renderFrame again
+    act(() => {
+      vi.advanceTimersByTime(64);
+    });
+    expect(renderFrameMock).not.toHaveBeenCalled();
+  });
+
+  it('preserves device-lost error and destroys engine when device.lost fires before initEngine resolves', async () => {
+    const lostEngineDestroy = vi.fn();
+    const lostEngineRenderFrame = vi.fn();
+
+    initEngineMock.mockImplementationOnce(
+      async (
+        _canvas?: HTMLCanvasElement,
+        _math?: string,
+        _resolve?: string,
+        _hist?: string,
+        options?: InitEngineOptions,
+      ) => {
+        options?.onDeviceLost?.(createWebGPUErrorInfo('device-lost', 'Lost during init'));
+        return {
+          renderFrame: lostEngineRenderFrame,
+          setDeepZoomOrbits: vi.fn(),
+          exportStill: vi.fn(),
+          resize: vi.fn(),
+          destroy: lostEngineDestroy,
+          getMathPassMs: vi.fn().mockReturnValue(14),
+          getMathPassTiming: vi.fn().mockReturnValue({
+            sampleId: 1,
+            gpuMs: 14,
+            stepLimit: 1000,
+            isFirstSlice: false,
+          }),
+          isIterationTargetMet: vi.fn().mockReturnValue(true),
+          didLastFrameDispatch: vi.fn().mockReturnValue(true),
+        };
+      },
+    );
+
+    render(<ApeironViewport />);
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(viewportStore.getState().engineError?.code).toBe('device-lost');
+    expect(lostEngineDestroy).toHaveBeenCalledTimes(1);
+
+    act(() => {
+      vi.advanceTimersByTime(64);
+    });
+    expect(lostEngineRenderFrame).not.toHaveBeenCalled();
+  });
+
+  it('renders WebGPUFallback instead of HUD/Telemetry on init failure and retries cleanly', async () => {
+    const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    initEngineMock.mockRejectedValueOnce(
+      new WebGPUInitError(createWebGPUErrorInfo('no-adapter', 'Adapter unavailable')),
+    );
+
+    const { getByTestId, queryByTestId, container } = render(<App />);
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    // Even if telemetry is enabled, it must stay suppressed while engineError is set
+    act(() => {
+      viewportStore.setState({ isTelemetryOpen: true });
+    });
+
+    // Fallback is shown; HUD and Telemetry are suppressed
+    expect(getByTestId('webgpu-fallback')).toBeTruthy();
+    expect(queryByTestId('hud-settings-btn')).toBeNull();
+    expect(container.querySelector('.telemetry-dashboard')).toBeNull();
+
+    // Disable telemetry before retry (JSDOM lacks 2D canvas context for TelemetryRenderer)
+    act(() => {
+      viewportStore.setState({ isTelemetryOpen: false });
+    });
+
+    // Clicking Retry clears engineError and remounts ApeironViewport to re-invoke initEngine
+    const callsBeforeRetry = initEngineMock.mock.calls.length;
+    await act(async () => {
+      fireEvent.click(getByTestId('webgpu-fallback-retry'));
+      await Promise.resolve();
+    });
+
+    expect(initEngineMock.mock.calls.length).toBe(callsBeforeRetry + 1);
+    expect(viewportStore.getState().engineError).toBeNull();
+    expect(queryByTestId('webgpu-fallback')).toBeNull();
+    expect(getByTestId('hud-settings-btn')).toBeTruthy();
+
+    consoleErrorSpy.mockRestore();
   });
 });

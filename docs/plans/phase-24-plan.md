@@ -9,7 +9,7 @@ Operational batch plan for **Phase 24** of [docs/roadmap.md](../roadmap.md):
 
 ## Batches
 
-- [ ] **Batch 1: Non-WebGPU Browser Fallback UX**
+- [x] **Batch 1: Non-WebGPU Browser Fallback UX**
   - **Scope & Primary Files**:
     - Create `src/engine/webgpuSupport.ts` — pure, DOM-independent WebGPU capability and error classification module:
       - Discriminated error codes: `'insecure-context' | 'unsupported-browser' | 'no-adapter' | 'insufficient-limits' | 'device-request-failed' | 'context-failed' | 'device-lost'`.

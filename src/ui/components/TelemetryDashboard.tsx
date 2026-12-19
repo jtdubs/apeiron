@@ -237,8 +237,8 @@ export const TelemetryDashboard: React.FC = () => {
       return;
     }
     isScrolling.current = true;
-    if (scrollTimeout.current) clearTimeout(scrollTimeout.current);
-    scrollTimeout.current = setTimeout(() => {
+    if (scrollTimeout.current) window.clearTimeout(scrollTimeout.current);
+    scrollTimeout.current = window.setTimeout(() => {
       isScrolling.current = false;
     }, 100);
 

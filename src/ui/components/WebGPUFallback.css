@@ -1,0 +1,247 @@
+.webgpu-fallback {
+  position: absolute;
+  inset: 0;
+  z-index: 3000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: clamp(16px, 4vw, 36px);
+  overflow-y: auto;
+  box-sizing: border-box;
+  background:
+    radial-gradient(circle at 22% 18%, rgba(99, 102, 241, 0.18), transparent 48%),
+    radial-gradient(circle at 80% 82%, rgba(56, 189, 248, 0.12), transparent 52%),
+    rgba(8, 9, 13, 0.94);
+  color: #f9fafb;
+  font-family:
+    system-ui,
+    -apple-system,
+    sans-serif;
+}
+
+.webgpu-fallback-card {
+  width: min(100%, 640px);
+  margin: auto;
+  padding: clamp(20px, 4vw, 34px);
+  border-radius: 14px;
+  background-color: rgba(20, 20, 25, 0.85);
+  backdrop-filter: blur(14px);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.65);
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: clamp(14px, 2.4vw, 20px);
+}
+
+.webgpu-fallback-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.webgpu-fallback-brand {
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.2em;
+  color: #9ca3af;
+}
+
+.webgpu-fallback-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #c7d2fe;
+  background-color: rgba(99, 102, 241, 0.16);
+  border: 1px solid rgba(129, 140, 248, 0.35);
+}
+
+.webgpu-fallback-title {
+  margin: 0;
+  font-size: clamp(20px, 3.2vw, 26px);
+  font-weight: 600;
+  line-height: 1.25;
+  color: #ffffff;
+}
+
+.webgpu-fallback-summary {
+  margin: 0;
+  font-size: clamp(14px, 1.8vw, 15px);
+  line-height: 1.55;
+  color: #d1d5db;
+}
+
+.webgpu-fallback-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.webgpu-fallback-section-title {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #9ca3af;
+}
+
+.webgpu-fallback-steps {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 14px;
+  line-height: 1.5;
+  color: #e5e7eb;
+}
+
+.webgpu-fallback-browsers {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+  gap: 10px;
+}
+
+.webgpu-fallback-browser-item {
+  padding: 10px 12px;
+  border-radius: 8px;
+  background-color: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.webgpu-fallback-browser-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: #f3f4f6;
+}
+
+.webgpu-fallback-browser-detail {
+  font-size: 12px;
+  line-height: 1.45;
+  color: #9ca3af;
+}
+
+.webgpu-fallback-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding-top: 2px;
+}
+
+.webgpu-fallback-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 9px 16px;
+  border-radius: 8px;
+  font-size: 14px;
+  font-weight: 500;
+  text-decoration: none;
+  cursor: pointer;
+  transition:
+    background-color 0.15s ease,
+    border-color 0.15s ease,
+    transform 0.1s ease;
+}
+
+.webgpu-fallback-btn:active {
+  transform: translateY(1px);
+}
+
+.webgpu-fallback-btn:focus-visible {
+  outline: 2px solid #818cf8;
+  outline-offset: 2px;
+}
+
+.webgpu-fallback-btn-primary {
+  background-color: rgba(99, 102, 241, 0.9);
+  border: 1px solid rgba(129, 140, 248, 0.9);
+  color: #ffffff;
+}
+
+.webgpu-fallback-btn-primary:hover {
+  background-color: rgba(79, 70, 229, 1);
+}
+
+.webgpu-fallback-btn-secondary {
+  background-color: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  color: #e5e7eb;
+}
+
+.webgpu-fallback-btn-secondary:hover {
+  background-color: rgba(255, 255, 255, 0.12);
+  border-color: rgba(255, 255, 255, 0.28);
+}
+
+.webgpu-fallback-details {
+  border-top: 1px solid rgba(255, 255, 255, 0.1);
+  padding-top: 12px;
+}
+
+.webgpu-fallback-details-summary {
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 500;
+  color: #9ca3af;
+  user-select: none;
+}
+
+.webgpu-fallback-details-summary:hover {
+  color: #e5e7eb;
+}
+
+.webgpu-fallback-details-summary:focus-visible {
+  outline: 2px solid #818cf8;
+  outline-offset: 3px;
+  border-radius: 4px;
+}
+
+.webgpu-fallback-diag-list {
+  margin: 12px 0 0;
+  padding: 12px;
+  border-radius: 8px;
+  background-color: rgba(0, 0, 0, 0.4);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12px;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 6px 14px;
+}
+
+.webgpu-fallback-diag-list dt {
+  color: #9ca3af;
+  white-space: nowrap;
+}
+
+.webgpu-fallback-diag-list dd {
+  margin: 0;
+  color: #e5e7eb;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 480px) {
+  .webgpu-fallback-diag-list {
+    grid-template-columns: 1fr;
+    gap: 2px;
+  }
+
+  .webgpu-fallback-diag-list dd {
+    margin-bottom: 8px;
+  }
+
+  .webgpu-fallback-btn {
+    width: 100%;
+  }
+}

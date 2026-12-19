@@ -6,6 +6,18 @@ import {
   type OffscreenExportOptions,
   type OffscreenExportResult,
 } from './OffscreenExporter';
+import {
+  checkAdapterLimits,
+  checkWebGPUEnvironment,
+  createWebGPUErrorInfo,
+  readRuntimeWebGPUEnvironment,
+  WebGPUInitError,
+  type WebGPUErrorInfo,
+} from './webgpuSupport';
+
+export interface InitEngineOptions {
+  onDeviceLost?: (info: WebGPUErrorInfo) => void;
+}
 
 export interface ApeironEngine {
   device: GPUDevice;
@@ -35,14 +47,35 @@ export async function initEngine(
   compiledMathShaderCode: string = '',
   resolveShaderCode: string = '',
   histogramShaderCode: string = '',
+  options?: InitEngineOptions,
 ): Promise<ApeironEngine> {
-  if (!navigator.gpu) {
-    throw new Error('WebGPU is not supported in this environment');
+  const envError = checkWebGPUEnvironment(readRuntimeWebGPUEnvironment());
+  if (envError) {
+    throw new WebGPUInitError(envError);
   }
 
-  const adapter = await navigator.gpu.requestAdapter();
+  let adapter: GPUAdapter | null;
+  try {
+    adapter = await navigator.gpu.requestAdapter();
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : String(err);
+    throw new WebGPUInitError(
+      createWebGPUErrorInfo('no-adapter', `navigator.gpu.requestAdapter() failed: ${detail}`),
+      err,
+    );
+  }
   if (!adapter) {
-    throw new Error('Failed to acquire WebGPU adapter. Hardware may not support WebGPU.');
+    throw new WebGPUInitError(
+      createWebGPUErrorInfo(
+        'no-adapter',
+        'Failed to acquire WebGPU adapter. Hardware acceleration may be disabled or unsupported.',
+      ),
+    );
+  }
+
+  const limitsError = checkAdapterLimits(adapter.limits);
+  if (limitsError) {
+    throw new WebGPUInitError(limitsError);
   }
 
   const requiredFeatures: GPUFeatureName[] = [];
@@ -50,27 +83,59 @@ export async function initEngine(
     requiredFeatures.push('timestamp-query');
   }
 
-  const device = await adapter.requestDevice({
-    requiredFeatures,
-    requiredLimits: {
-      maxStorageBufferBindingSize: adapter.limits.maxStorageBufferBindingSize,
-      maxBufferSize: adapter.limits.maxBufferSize,
-      maxStorageBuffersPerShaderStage: adapter.limits.maxStorageBuffersPerShaderStage,
-    },
-  });
+  let device: GPUDevice;
+  try {
+    device = await adapter.requestDevice({
+      requiredFeatures,
+      requiredLimits: {
+        maxStorageBufferBindingSize: adapter.limits.maxStorageBufferBindingSize,
+        maxBufferSize: adapter.limits.maxBufferSize,
+        maxStorageBuffersPerShaderStage: adapter.limits.maxStorageBuffersPerShaderStage,
+      },
+    });
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : String(err);
+    throw new WebGPUInitError(
+      createWebGPUErrorInfo('device-request-failed', `adapter.requestDevice() failed: ${detail}`),
+      err,
+    );
+  }
 
   let context: GPUCanvasContext | null = null;
   const canvasFormat: GPUTextureFormat = navigator.gpu.getPreferredCanvasFormat();
 
   if (canvas) {
-    context = canvas.getContext('webgpu') as GPUCanvasContext;
+    context = canvas.getContext('webgpu') as GPUCanvasContext | null;
     if (!context) {
-      throw new Error('Failed to get webgpu context from canvas');
+      throw new WebGPUInitError(
+        createWebGPUErrorInfo('context-failed', 'Failed to get webgpu context from canvas.'),
+      );
     }
-    context.configure({
-      device,
-      format: canvasFormat,
-      alphaMode: 'opaque',
+    try {
+      context.configure({
+        device,
+        format: canvasFormat,
+        alphaMode: 'opaque',
+      });
+    } catch (err) {
+      const detail = err instanceof Error ? err.message : String(err);
+      throw new WebGPUInitError(
+        createWebGPUErrorInfo('context-failed', `context.configure() failed: ${detail}`),
+        err,
+      );
+    }
+  }
+
+  let destroyed = false;
+  if (options?.onDeviceLost && device.lost) {
+    void device.lost.then((lostInfo) => {
+      if (destroyed || lostInfo.reason === 'destroyed') {
+        return;
+      }
+      const detail = lostInfo.message
+        ? `GPU device lost (${lostInfo.reason}): ${lostInfo.message}`
+        : `GPU device lost (${lostInfo.reason}).`;
+      options.onDeviceLost?.(createWebGPUErrorInfo('device-lost', detail));
     });
   }
 
@@ -139,6 +204,7 @@ export async function initEngine(
   };
 
   const destroy = () => {
+    destroyed = true;
     passManager?.destroy();
     passManager = null;
     cachedOrbits = undefined;

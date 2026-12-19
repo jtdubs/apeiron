@@ -1,4 +1,5 @@
 import { createStore } from 'zustand/vanilla';
+import type { WebGPUErrorInfo } from '../../engine/webgpuSupport';
 import {
   FLOAT_EXP_ZERO,
   type FloatExp,
@@ -93,6 +94,7 @@ export interface ViewportState {
   telemetryDock: 'bottom' | 'right' | 'left';
   isWorkerBusy: boolean;
   lastNucleusResult: NucleusStatus | null;
+  engineError: WebGPUErrorInfo | null;
 
   setInteractionState: (state: 'STATIC' | 'INTERACT_SAFE' | 'INTERACT_FAST') => void;
   setInteractionTool: (tool: InteractionTool) => void;
@@ -101,6 +103,7 @@ export interface ViewportState {
   setTelemetryDock: (dock: 'bottom' | 'right' | 'left') => void;
   setIsWorkerBusy: (busy: boolean) => void;
   setLastNucleusResult: (result: NucleusStatus | null) => void;
+  setEngineError: (error: WebGPUErrorInfo | null) => void;
   snapToNucleus: (cr: string, ci: string, period: number) => void;
   applyDeepOrbitAnchor: (
     newCr: string,
@@ -166,6 +169,7 @@ export const viewportStore = createStore<ViewportState>((set) => ({
     'bottom',
   isWorkerBusy: false,
   lastNucleusResult: null,
+  engineError: null,
 
   setInteractionState: (interactionState) => set({ interactionState }),
   setInteractionTool: (interactionTool) => set({ interactionTool }),
@@ -184,6 +188,7 @@ export const viewportStore = createStore<ViewportState>((set) => ({
   },
   setIsWorkerBusy: (isWorkerBusy) => set({ isWorkerBusy }),
   setLastNucleusResult: (lastNucleusResult) => set({ lastNucleusResult }),
+  setEngineError: (engineError) => set({ engineError }),
   snapToNucleus: (cr, ci, period) =>
     set({
       anchorCr: cr,

@@ -1,7 +1,7 @@
 import React, { useEffect, useRef } from 'react';
 import { initEngine } from '../../engine/initEngine';
 import type { ApeironEngine } from '../../engine/initEngine';
-// Import removed
+import { classifyWebGPUError } from '../../engine/webgpuSupport';
 
 import mathAccumWgsl from '../../engine/generated/core_compute.bundled.wgsl?raw';
 import resolvePresentWgsl from '../../engine/generated/core_render.bundled.wgsl?raw';
@@ -342,18 +342,35 @@ export const ApeironViewport: React.FC = () => {
     const initialize = async () => {
       try {
         const compiledMathShader = mathAccumWgsl;
+        let isDeviceLost = false;
 
         const engine = await initEngine(
           canvas,
           compiledMathShader,
           resolvePresentWgsl,
           histogramComputeWgsl,
+          {
+            onDeviceLost: (info) => {
+              if (!isMounted) return;
+              isDeviceLost = true;
+              if (requestRef.current !== null) {
+                cancelAnimationFrame(requestRef.current);
+                requestRef.current = null;
+              }
+              engineRef.current?.destroy();
+              engineRef.current = null;
+              viewportStore.getState().setEngineError(info);
+            },
+          },
         );
-        if (!isMounted) {
+        if (!isMounted || isDeviceLost) {
           engine.destroy();
           return;
         }
         engineRef.current = engine;
+        if (viewportStore.getState().engineError !== null) {
+          viewportStore.getState().setEngineError(null);
+        }
 
         // Kick off immediately now that engineRef is ready (handles initial deep-zoom URLs).
         deepZoomOrchestrator.notifyStateChanged();
@@ -435,7 +452,9 @@ export const ApeironViewport: React.FC = () => {
         };
         requestRef.current = requestAnimationFrame(loop);
       } catch (err) {
+        if (!isMounted) return;
         console.error('Failed to initialize WebGPU engine:', err);
+        viewportStore.getState().setEngineError(classifyWebGPUError(err));
       }
     };
 
