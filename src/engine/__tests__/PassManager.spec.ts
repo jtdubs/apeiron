@@ -1,5 +1,12 @@
 import { describe, it, expect, vi } from 'vitest';
-import { packCameraParams, unpackCameraParams, type CameraParams } from '../generated/MemoryLayout';
+import {
+  packCameraParams,
+  unpackCameraParams,
+  unpackResolveUniforms,
+  ResolveUniforms_SIZE,
+  type CameraParams,
+  type ResolveUniforms,
+} from '../generated/MemoryLayout';
 import { AccumulationPass, PassManager } from '../PassManager';
 import type { RenderFrameDescriptor } from '../RenderFrameDescriptor';
 import type { RenderState } from '../../ui/stores/renderStore';
@@ -537,5 +544,85 @@ describe('PassManager Completion Epoch Isolation', () => {
 
     expect(pm.isIterationTargetMet).toBe(false);
     expect(await pm.waitForCompletion()).toBe(false);
+  });
+});
+
+describe('PassManager ResolveUniforms Packing', () => {
+  it('keeps ResolveUniforms at 32 words (128 bytes) and packs log-de, oklch, and 3d-topography AO/rim params', async () => {
+    expect(ResolveUniforms_SIZE).toBe(32);
+
+    const { pm, device, targetView, makeDesc } = createPassManagerTestEnv();
+    await Promise.resolve();
+
+    const writeBufferMock = device.queue.writeBuffer as ReturnType<typeof vi.fn>;
+
+    const renderWithTheme = (themeOverrides: Partial<RenderState>, version: number) => {
+      writeBufferMock.mockClear();
+      const desc = makeDesc(false);
+      desc.command.resolveOnly = true;
+      desc.theme = {
+        themeVersion: version,
+        paletteA: [0.5, 0.5, 0.5],
+        paletteB: [0.5, 0.5, 0.5],
+        paletteC: [1.0, 1.0, 1.0],
+        paletteD: [0.0, 0.33, 0.67],
+        coloringMode: 'iteration',
+        colorSpace: 'srgb',
+        surfaceMode: '3d-topography',
+        aoStrength: 0.35,
+        rimIntensity: 0.25,
+        ...themeOverrides,
+      } as RenderState;
+
+      pm.render(targetView, 16, 16, desc);
+
+      const fullResolveWrite = writeBufferMock.mock.calls.find(
+        (call) =>
+          call[1] === 0 &&
+          call[2] instanceof ArrayBuffer &&
+          call[2].byteLength === ResolveUniforms_SIZE * 4,
+      );
+      expect(fullResolveWrite).toBeDefined();
+      const unpacked: ResolveUniforms = {};
+      unpackResolveUniforms(new Float32Array(fullResolveWrite![2] as ArrayBuffer), 0, unpacked);
+      return unpacked;
+    };
+
+    const u1 = renderWithTheme(
+      {
+        coloringMode: 'log-de',
+        colorSpace: 'oklch',
+        surfaceMode: '3d-topography',
+        aoStrength: 0.72,
+        rimIntensity: 0.48,
+      },
+      10,
+    );
+    expect(u1.coloring_mode).toBe(4.0);
+    expect(u1.color_space).toBe(1.0);
+    expect(u1.surface_mode).toBe(1.0);
+    expect(u1.surface_param_a).toBeCloseTo(0.72, 6);
+    expect(u1.surface_param_b).toBeCloseTo(0.48, 6);
+
+    const u2 = renderWithTheme(
+      {
+        coloringMode: 'histogram',
+        colorSpace: 'srgb',
+        surfaceMode: '3d-topography',
+        aoStrength: undefined,
+        rimIntensity: undefined,
+      },
+      11,
+    );
+    expect(u2.coloring_mode).toBe(3.0);
+    expect(u2.color_space).toBe(0.0);
+    expect(u2.surface_param_a).toBeCloseTo(0.35, 6);
+    expect(u2.surface_param_b).toBeCloseTo(0.25, 6);
+
+    expect(renderWithTheme({ coloringMode: 'banded' }, 12).coloring_mode).toBe(2.0);
+    expect(renderWithTheme({ coloringMode: 'stripe' }, 13).coloring_mode).toBe(1.0);
+    expect(renderWithTheme({ coloringMode: 'iteration' }, 14).coloring_mode).toBe(0.0);
+
+    pm.destroy();
   });
 });

@@ -40,7 +40,8 @@ export const THEMES = {
   },
 };
 
-export type ColoringMode = 'iteration' | 'stripe' | 'banded' | 'histogram';
+export type ColoringMode = 'iteration' | 'stripe' | 'banded' | 'histogram' | 'log-de';
+export type ColorSpace = 'srgb' | 'oklch';
 
 export interface RenderState {
   // palettes: a, b, c, d
@@ -49,6 +50,8 @@ export interface RenderState {
   paletteC: [number, number, number];
   paletteD: [number, number, number];
   paletteName: string;
+  colorSpace: ColorSpace;
+  setColorSpace: (space: ColorSpace) => void;
 
   // lighting config
   lightAzimuth: number;
@@ -57,6 +60,10 @@ export interface RenderState {
   shininess: number;
   heightScale: number;
   ambient: number;
+  aoStrength: number;
+  rimIntensity: number;
+  setAoStrength: (val: number) => void;
+  setRimIntensity: (val: number) => void;
 
   // modes
   renderMode: 'auto' | 'f32' | 'ds' | 'perturbation';
@@ -81,6 +88,12 @@ export interface RenderState {
   colorPhase: number;
   setColorDensity: (val: number) => void;
   setColorPhase: (val: number) => void;
+
+  // color cycling (declarative intent; live phase offset stays in engine rAF loop)
+  colorCycleEnabled: boolean;
+  colorCycleSpeed: number;
+  setColorCycleEnabled: (enabled: boolean) => void;
+  setColorCycleSpeed: (speed: number) => void;
 
   themeVersion: number;
 
@@ -111,6 +124,9 @@ export const renderStore = createStore<RenderState>()(
       paletteC: [1.0, 1.0, 1.0],
       paletteD: [0.0, 0.33, 0.67],
       paletteName: 'watermelon',
+      colorSpace: 'srgb',
+      setColorSpace: (space) =>
+        set((state) => ({ colorSpace: space, themeVersion: state.themeVersion + 1 })),
 
       lightAzimuth: 45.0,
       lightElevation: 45.0,
@@ -118,6 +134,12 @@ export const renderStore = createStore<RenderState>()(
       shininess: 32.0,
       heightScale: 0.1,
       ambient: 0.2,
+      aoStrength: 0.35,
+      rimIntensity: 0.25,
+      setAoStrength: (val) =>
+        set((state) => ({ aoStrength: val, themeVersion: state.themeVersion + 1 })),
+      setRimIntensity: (val) =>
+        set((state) => ({ rimIntensity: val, themeVersion: state.themeVersion + 1 })),
 
       renderMode: 'auto',
       coloringMode: 'iteration',
@@ -128,6 +150,10 @@ export const renderStore = createStore<RenderState>()(
       contourThickness: 0.8,
       colorDensity: 3.0,
       colorPhase: 0.0,
+      colorCycleEnabled: false,
+      colorCycleSpeed: 0.15,
+      setColorCycleEnabled: (enabled) => set({ colorCycleEnabled: enabled }),
+      setColorCycleSpeed: (speed) => set({ colorCycleSpeed: speed }),
       setRenderMode: (mode) =>
         set((state) => ({ renderMode: mode, themeVersion: state.themeVersion + 1 })),
       setColoringMode: (mode) =>
@@ -169,7 +195,34 @@ export const renderStore = createStore<RenderState>()(
     }),
     {
       name: 'apeiron-render-store',
-      // Ensure functions aren't persisted and non-serializable states are handled
+      // Persist visual settings (excluding transient colorCycleEnabled and action functions)
+      partialize: (state) => ({
+        themeVersion: state.themeVersion,
+        paletteA: state.paletteA,
+        paletteB: state.paletteB,
+        paletteC: state.paletteC,
+        paletteD: state.paletteD,
+        paletteName: state.paletteName,
+        colorSpace: state.colorSpace,
+        lightAzimuth: state.lightAzimuth,
+        lightElevation: state.lightElevation,
+        diffuse: state.diffuse,
+        shininess: state.shininess,
+        heightScale: state.heightScale,
+        ambient: state.ambient,
+        aoStrength: state.aoStrength,
+        rimIntensity: state.rimIntensity,
+        renderMode: state.renderMode,
+        coloringMode: state.coloringMode,
+        surfaceMode: state.surfaceMode,
+        glowFalloff: state.glowFalloff,
+        glowScatter: state.glowScatter,
+        contourFrequency: state.contourFrequency,
+        contourThickness: state.contourThickness,
+        colorDensity: state.colorDensity,
+        colorPhase: state.colorPhase,
+        colorCycleSpeed: state.colorCycleSpeed,
+      }),
     },
   ),
 );

@@ -14,7 +14,7 @@
 
 ## Execution Batches
 
-- [ ] **Batch 1: Resolve Schema, Store State, Palette Randomizer & URL Sync**
+- [x] **Batch 1: Resolve Schema, Store State, Palette Randomizer & URL Sync**
   - **Scope & Primary Files:**
     - `schema/MemoryLayout.json` — Repurpose `ResolveUniforms.pad1` → `color_space` (`f32`); keep `ResolveUniforms` at 128 bytes. Regenerate via `npm run build:schema` (`src/engine/generated/MemoryLayout.ts`, `src/engine/shaders/escape/generated/layout.wgsl`, `rust-math/src/generated/layout.rs`).
     - `src/util/paletteRandomizer.ts` & `src/util/__tests__/paletteRandomizer.spec.ts` — Pure, seedable `generateRandomPalette(colorSpace, rng?)` returning balanced `(a, b, c, d)` cosine vectors tuned for both `oklch` and `srgb`.

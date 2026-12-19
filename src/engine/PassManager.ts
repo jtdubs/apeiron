@@ -951,6 +951,9 @@ export class PassManager {
         } else if (t.surfaceMode === 'contours') {
           surfaceParamA = t.contourFrequency ?? 20.0;
           surfaceParamB = t.contourThickness ?? 0.8;
+        } else if (t.surfaceMode === '3d-topography') {
+          surfaceParamA = t.aoStrength ?? 0.35;
+          surfaceParamB = t.rimIntensity ?? 0.25;
         }
 
         paletteData = packResolveUniforms({
@@ -966,13 +969,15 @@ export class PassManager {
           height_scale: t.heightScale ?? 0,
           ambient: t.ambient ?? 0,
           coloring_mode:
-            t.coloringMode === 'histogram'
-              ? 3.0
-              : t.coloringMode === 'banded'
-                ? 2.0
-                : t.coloringMode === 'stripe'
-                  ? 1.0
-                  : 0.0,
+            t.coloringMode === 'log-de'
+              ? 4.0
+              : t.coloringMode === 'histogram'
+                ? 3.0
+                : t.coloringMode === 'banded'
+                  ? 2.0
+                  : t.coloringMode === 'stripe'
+                    ? 1.0
+                    : 0.0,
           color_density: t.colorDensity ?? 3.0,
           color_phase: t.colorPhase ?? 0.0,
           surface_mode:
@@ -986,6 +991,7 @@ export class PassManager {
           surface_param_a: surfaceParamA,
           surface_param_b: surfaceParamB,
           palette_max_iter: desc.context.paletteMaxIter,
+          color_space: t.colorSpace === 'oklch' ? 1.0 : 0.0,
         });
       }
       this.device.queue.writeBuffer(

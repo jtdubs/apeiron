@@ -1,5 +1,5 @@
 import { viewportStore } from '../ui/stores/viewportStore';
-import { renderStore, THEMES, type ColoringMode } from '../ui/stores/renderStore';
+import { renderStore, THEMES, type ColoringMode, type ColorSpace } from '../ui/stores/renderStore';
 import { normalizeFloatExp } from './floatExp';
 
 let syncTimeout: number | null = null;
@@ -38,7 +38,27 @@ export interface SerializedState {
     s: number;
     hs: number;
     a: number;
+    cs?: ColorSpace;
+    ao?: number;
+    rim?: number;
+    pa?: [number, number, number];
+    pb?: [number, number, number];
+    pc?: [number, number, number];
+    pd?: [number, number, number];
   };
+}
+
+function isFiniteVec3(val: unknown): val is [number, number, number] {
+  return (
+    Array.isArray(val) &&
+    val.length === 3 &&
+    typeof val[0] === 'number' &&
+    typeof val[1] === 'number' &&
+    typeof val[2] === 'number' &&
+    Number.isFinite(val[0]) &&
+    Number.isFinite(val[1]) &&
+    Number.isFinite(val[2])
+  );
 }
 
 export function serializeState(): string {
@@ -77,6 +97,15 @@ export function serializeState(): string {
       s: r.shininess,
       hs: r.heightScale,
       a: r.ambient,
+      cs: r.colorSpace,
+      ao: r.aoStrength,
+      rim: r.rimIntensity,
+      ...(r.paletteName === 'custom' && {
+        pa: r.paletteA,
+        pb: r.paletteB,
+        pc: r.paletteC,
+        pd: r.paletteD,
+      }),
     },
   };
 
@@ -131,7 +160,26 @@ export function deserializeState(hash: string): boolean {
         rs.setLighting(state.r.la, state.r.le, state.r.d, state.r.s, state.r.hs, state.r.a);
       }
 
-      if (state.r.pn) {
+      if (state.r.cs === 'srgb' || state.r.cs === 'oklch') {
+        rs.setColorSpace(state.r.cs);
+      }
+      if (typeof state.r.ao === 'number' && Number.isFinite(state.r.ao)) {
+        rs.setAoStrength(state.r.ao);
+      }
+      if (typeof state.r.rim === 'number' && Number.isFinite(state.r.rim)) {
+        rs.setRimIntensity(state.r.rim);
+      }
+
+      if (state.r.pn === 'custom') {
+        if (
+          isFiniteVec3(state.r.pa) &&
+          isFiniteVec3(state.r.pb) &&
+          isFiniteVec3(state.r.pc) &&
+          isFiniteVec3(state.r.pd)
+        ) {
+          rs.setPalette(state.r.pa, state.r.pb, state.r.pc, state.r.pd, 'custom');
+        }
+      } else if (state.r.pn) {
         const theme = THEMES[state.r.pn as keyof typeof THEMES];
         if (theme) {
           rs.setPalette(theme.a, theme.b, theme.c, theme.d, state.r.pn);

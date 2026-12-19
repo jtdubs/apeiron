@@ -21,6 +21,9 @@ describe('urlSync', () => {
     rs.setRenderMode('ds');
     rs.setColoringMode('iteration');
     rs.setSurfaceMode('3d-topography');
+    rs.setColorSpace('srgb');
+    rs.setAoStrength(0.35);
+    rs.setRimIntensity(0.25);
   });
 
   it('compresses and returns a valid base64 string', () => {
@@ -162,5 +165,149 @@ describe('urlSync', () => {
 
     expect(deserializeState(hash)).toBe(true);
     expect(renderStore.getState().coloringMode).toBe('histogram');
+  });
+
+  it('round-trips log-de, oklch colorSpace, aoStrength, rimIntensity, and custom palette vectors', () => {
+    const rs = renderStore.getState();
+    const customA: [number, number, number] = [0.61, 0.55, 0.42];
+    const customB: [number, number, number] = [0.28, 0.21, 0.45];
+    const customC: [number, number, number] = [1.0, 2.0, 1.0];
+    const customD: [number, number, number] = [0.12, 0.48, 0.83];
+
+    rs.setColoringMode('log-de');
+    rs.setColorSpace('oklch');
+    rs.setAoStrength(0.75);
+    rs.setRimIntensity(0.6);
+    rs.setPalette(customA, customB, customC, customD, 'custom');
+
+    const hash = serializeState();
+    const parsed = JSON.parse(atob(hash));
+    expect(parsed.r.pa).toEqual(customA);
+    expect(parsed.r.pb).toEqual(customB);
+    expect(parsed.r.pc).toEqual(customC);
+    expect(parsed.r.pd).toEqual(customD);
+
+    // Reset to different values
+    rs.setColoringMode('iteration');
+    rs.setColorSpace('srgb');
+    rs.setAoStrength(0.1);
+    rs.setRimIntensity(0.05);
+    rs.setPalette(
+      THEMES.midnight.a,
+      THEMES.midnight.b,
+      THEMES.midnight.c,
+      THEMES.midnight.d,
+      'midnight',
+    );
+
+    expect(deserializeState(hash)).toBe(true);
+    const restored = renderStore.getState();
+    expect(restored.coloringMode).toBe('log-de');
+    expect(restored.colorSpace).toBe('oklch');
+    expect(restored.aoStrength).toBe(0.75);
+    expect(restored.rimIntensity).toBe(0.6);
+    expect(restored.paletteName).toBe('custom');
+    expect(restored.paletteA).toEqual(customA);
+    expect(restored.paletteB).toEqual(customB);
+    expect(restored.paletteC).toEqual(customC);
+    expect(restored.paletteD).toEqual(customD);
+  });
+
+  it('omits custom palette vectors when serializing a preset palette', () => {
+    const hash = serializeState();
+    const parsed = JSON.parse(atob(hash));
+    expect(parsed.r.pn).toBe('watermelon');
+    expect(parsed.r.pa).toBeUndefined();
+    expect(parsed.r.pb).toBeUndefined();
+    expect(parsed.r.pc).toBeUndefined();
+    expect(parsed.r.pd).toBeUndefined();
+  });
+
+  it('rejects malformed custom palette tuples without corrupting active palette', () => {
+    const basePayload = JSON.parse(atob(serializeState()));
+
+    const malformedCases = [
+      { ...basePayload, r: { ...basePayload.r, pn: 'custom', pa: [0.5, 0.5] } }, // short tuple + missing pb/pc/pd
+      {
+        ...basePayload,
+        r: {
+          ...basePayload.r,
+          pn: 'custom',
+          pa: [0.5, null, 0.5],
+          pb: [0.5, 0.5, 0.5],
+          pc: [1, 1, 1],
+          pd: [0, 0.3, 0.6],
+        },
+      },
+      {
+        ...basePayload,
+        r: {
+          ...basePayload.r,
+          pn: 'custom',
+          pa: ['0.5', 0.5, 0.5],
+          pb: [0.5, 0.5, 0.5],
+          pc: [1, 1, 1],
+          pd: [0, 0.3, 0.6],
+        },
+      },
+    ];
+
+    for (const payload of malformedCases) {
+      const hash = btoa(JSON.stringify(payload));
+      expect(deserializeState(hash)).toBe(true);
+      const r = renderStore.getState();
+      expect(r.paletteName).toBe('watermelon');
+      expect(r.paletteA).toEqual(THEMES.watermelon.a);
+    }
+  });
+
+  it('remains backward compatible with legacy hashes lacking cs, ao, rim, and custom tuples', () => {
+    const rs = renderStore.getState();
+    rs.setColorSpace('oklch');
+    rs.setAoStrength(0.8);
+    rs.setRimIntensity(0.7);
+
+    const legacyPayload = {
+      v: {
+        azr: '0.0',
+        azi: '0.0',
+        acr: '-0.75',
+        aci: '0.1',
+        dzr: 0,
+        dzi: 0,
+        dcr: 0,
+        dci: 0,
+        z: 0.5,
+        sa: 0,
+        e: 2,
+      },
+      r: {
+        pn: 'fiery',
+        rm: 'auto',
+        cm: 'banded',
+        sm: '3d-topography',
+        gf: 20,
+        gs: 1,
+        cf: 20,
+        ct: 0.8,
+        cd: 3,
+        cp: 0.25,
+        la: 45,
+        le: 45,
+        d: 1,
+        s: 32,
+        hs: 0.1,
+        a: 0.2,
+      },
+    };
+
+    expect(deserializeState(btoa(JSON.stringify(legacyPayload)))).toBe(true);
+    const restored = renderStore.getState();
+    expect(restored.paletteName).toBe('fiery');
+    expect(restored.coloringMode).toBe('banded');
+    // Unspecified fields in legacy hash are left untouched rather than crashing or turning undefined
+    expect(restored.colorSpace).toBe('oklch');
+    expect(restored.aoStrength).toBe(0.8);
+    expect(restored.rimIntensity).toBe(0.7);
   });
 });

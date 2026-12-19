@@ -106,7 +106,7 @@
         { "name": "surface_param_a", "type": "f32" },
         { "name": "surface_param_b", "type": "f32" },
         { "name": "palette_max_iter", "type": "f32" },
-        { "name": "pad1", "type": "f32" },
+        { "name": "color_space", "type": "f32" },
         { "name": "pad2", "type": "f32" }
       ]
     },
