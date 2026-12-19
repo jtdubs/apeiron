@@ -6,4 +6,4 @@ Once 100% of a plan's batches are checked off (`- [x]`) and landed on `main`, th
 
 | Plan | Target Phase / Scope | Status |
 | :--- | :--- | :--- |
-| *(none)* | — | All active plans landed |
+| [completion-readback-latency-plan.md](completion-readback-latency-plan.md) | Engine Perf: Low-latency `completionFlag` readback & dynamic budget ceiling | Planned (0/2 batches) |
