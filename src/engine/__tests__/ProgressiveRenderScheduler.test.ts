@@ -129,4 +129,77 @@ describe('ProgressiveRenderScheduler', () => {
     expect(cmdAccumSubslice?.clearCheckpoint).toBe(false);
     expect(cmdAccumSubslice?.advancePingPong).toBe(false);
   });
+
+  it('does not reset deepening or accumulation on post-process themeVersion changes', () => {
+    const ctx = createMockContext({ computeMaxIter: 500, paletteMaxIter: 500 });
+
+    // Start deepening
+    const cmd1 = scheduler.update(ctx, false, false, 0, 1, 1.0, 1920, 1080, 50, false);
+    expect(cmd1?.loadCheckpoint).toBe(false);
+    expect(scheduler.getIsDeepening()).toBe(true);
+
+    // Mid-deepening themeVersion change (e.g. dragging light azimuth) must not reset checkpoint
+    const cmd2 = scheduler.update(ctx, false, false, 0, 2, 1.0, 1920, 1080, 50, false);
+    expect(cmd2?.loadCheckpoint).toBe(true);
+    expect(cmd2?.resolveOnly).toBeFalsy();
+    expect(scheduler.getIsDeepening()).toBe(true);
+
+    // Advance into ACCUMULATING
+    scheduler.update(ctx, false, false, 0, 2, 1.0, 1920, 1080, 50, true);
+    expect(scheduler.getAccumulationCount()).toBe(1);
+    expect(scheduler.getIsDeepening()).toBe(false);
+
+    // Mid-accumulation themeVersion change must preserve accumulation progress
+    const cmd3 = scheduler.update(ctx, false, false, 0, 3, 1.0, 1920, 1080, 50, true);
+    expect(scheduler.getAccumulationCount()).toBe(2);
+    expect(cmd3?.resolveOnly).toBeFalsy();
+  });
+
+  it('emits a single resolveOnly command when themeVersion changes in RESOLVED state', () => {
+    const ctx = createMockContext();
+
+    // Drive scheduler to RESOLVED (1 deepening frame + 16 accumulation frames)
+    let cmd = scheduler.update(ctx, false, false, 0, 1, 1.0, 1920, 1080, 200, true);
+    while (cmd !== null) {
+      cmd = scheduler.update(ctx, false, false, 0, 1, 1.0, 1920, 1080, 200, true);
+    }
+    expect(scheduler.getAccumulationCount()).toBe(16);
+
+    // Dragging lighting/palette while RESOLVED emits a resolveOnly frame without resetting accumulation
+    const resolveCmd = scheduler.update(ctx, false, false, 0, 2, 1.0, 1920, 1080, 200, true);
+    expect(resolveCmd).not.toBeNull();
+    expect(resolveCmd?.resolveOnly).toBe(true);
+    expect(resolveCmd?.stepLimit).toBe(0);
+    expect(resolveCmd?.advancePingPong).toBe(false);
+    expect(resolveCmd?.clearCheckpoint).toBe(false);
+    expect(resolveCmd?.loadCheckpoint).toBe(true);
+    expect(resolveCmd?.renderScale).toBe(1.0);
+    expect(scheduler.getAccumulationCount()).toBe(16);
+
+    // Next frame with the same themeVersion returns back to RESOLVED (null)
+    const idleCmd = scheduler.update(ctx, false, false, 0, 2, 1.0, 1920, 1080, 200, true);
+    expect(idleCmd).toBeNull();
+  });
+
+  it('invalidates fully when computeColoringMode changes (e.g. toggling stripe coloring)', () => {
+    const ctxIter = createMockContext({ computeColoringMode: 0 });
+    const ctxStripe = createMockContext({ computeColoringMode: 1 });
+
+    expect(contextsEqual(ctxIter, ctxStripe)).toBe(false);
+
+    // Reach RESOLVED
+    let cmd = scheduler.update(ctxIter, false, false, 0, 1, 1.0, 1920, 1080, 200, true);
+    while (cmd !== null) {
+      cmd = scheduler.update(ctxIter, false, false, 0, 1, 1.0, 1920, 1080, 200, true);
+    }
+    expect(scheduler.getAccumulationCount()).toBe(16);
+
+    // Switching to stripe must trigger a full compute reset, not resolveOnly
+    const stripeCmd = scheduler.update(ctxStripe, false, false, 0, 2, 1.0, 1920, 1080, 200, true);
+    expect(stripeCmd).not.toBeNull();
+    expect(stripeCmd?.resolveOnly).toBeFalsy();
+    expect(stripeCmd?.loadCheckpoint).toBe(false);
+    expect(scheduler.getAccumulationCount()).toBe(0);
+    expect(scheduler.getIsDeepening()).toBe(true);
+  });
 });

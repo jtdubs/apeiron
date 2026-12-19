@@ -158,7 +158,7 @@ export class RenderOrchestrator {
 
     // Prevent tail-slice budget inflation (or a prior lightweight bookmark) from slamming
     // a fresh 100%-active-pixel slice 0 with an oversized stepLimit.
-    if (!isInteracting) {
+    if (!isInteracting && !command.resolveOnly) {
       if (!command.loadCheckpoint) {
         this.budget.reset();
         command.stepLimit = this.budget.getBudget();

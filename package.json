@@ -35,7 +35,7 @@
     "pretest": "npm run build:deps",
     "test": "npm run test:engine && npm run test:ui && npm run test:math",
     "test:math": "cd rust-math && cargo test",
-    "test:engine": "deno test --unstable-webgpu --allow-read --allow-env --allow-write --reload --no-check tests/engine.deno.ts tests/engine/Histogram.deno.ts tests/engine/OffscreenExport.deno.ts",
+    "test:engine": "deno test --unstable-webgpu --allow-read --allow-env --allow-write --reload --no-check tests/engine.deno.ts tests/engine/Histogram.deno.ts tests/engine/OffscreenExport.deno.ts tests/engine/ResolveOnly.deno.ts",
     "test:deep-zoom": "deno test --unstable-webgpu --allow-read --allow-env --allow-write --no-check tests/engine/DeepZoomOracle.deno.ts",
     "test:ui": "vitest run",
     "test:update": "UPDATE_SNAPSHOTS=true deno test --unstable-webgpu --allow-read --allow-env --allow-write --reload --no-check tests/engine.deno.ts",

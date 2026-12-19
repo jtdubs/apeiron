@@ -21,6 +21,8 @@ export interface MathContext {
   exponent: number;
 
   effectiveMathMode: number;
+  /** Compute-pass coloring specialization: 1 for 'stripe' (TIA), 0 for standard smooth iteration. */
+  computeColoringMode?: number;
   skipIter: number;
   debugViewMode: number;
 }
@@ -63,6 +65,12 @@ export interface ExecutionCommand {
   fullHeight?: number;
   /** If true, skip dispatching the HistogramPass so a frozen global CDF buffer is reused across tiles. */
   skipHistogramDispatch?: boolean;
+  /**
+   * If true, skip the compute/accumulation pass and only re-run the resolve pass
+   * (plus HistogramPass if switching into histogram mode on a stale CDF) against the
+   * existing G-Buffer with updated ResolveUniforms (lighting, surface mode, palette, etc.).
+   */
+  resolveOnly?: boolean;
 }
 
 /**

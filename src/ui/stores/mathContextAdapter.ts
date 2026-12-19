@@ -7,7 +7,7 @@ const INTERACT_ITER_FRACTION = 0.33;
 
 export function buildMathContext(
   state: ViewportState,
-  _theme: RenderState,
+  theme: RenderState,
   interactMaxIterOverride?: number | null,
   effectiveMathMode: number = 0,
 ): MathContext {
@@ -46,6 +46,7 @@ export function buildMathContext(
     sliceAngle: state.sliceAngle,
     exponent: state.exponent,
     effectiveMathMode,
+    computeColoringMode: theme.coloringMode === 'stripe' ? 1 : 0,
     skipIter,
     debugViewMode: state.debugViewMode,
   };

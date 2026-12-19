@@ -470,6 +470,7 @@ export class PassManager {
 
   private _hasEverAccumulated = false;
   private _didLastFrameDispatch = false;
+  private histogramCdfDirty = true;
   public latestMapPromise: Promise<void> | null = null;
 
   public get lastMathPassMs(): number {
@@ -729,6 +730,7 @@ export class PassManager {
     this.completionReadbackPromise = null;
 
     this.pingPongTargetIsB = false;
+    this.histogramCdfDirty = true;
   }
 
   public async waitForCompletion(): Promise<boolean> {
@@ -823,84 +825,83 @@ export class PassManager {
         ? desc.command.fullWidth / desc.command.fullHeight
         : width / height;
 
-    // ── Camera uniforms ──────────────────────────────────────────────────────
-    // Written every frame — the RAF loop only calls render() when needed, so
-    // we skip the camState string-diff and always upload the current values.
     const actualRefMaxIter = desc.context.computeMaxIter;
     const paletteMaxIter = desc.context.computeMaxIter;
-
     const mathComputeMode = desc.context.effectiveMathMode;
 
-    const splitF64 = (a: number) => {
-      const hi = Math.fround(a);
-      const lo = Math.fround(a - hi);
-      return [hi, lo];
-    };
+    // ── Camera uniforms (skipped on resolve-only frames) ─────────────────────
+    if (!desc.command.resolveOnly) {
+      const splitF64 = (a: number) => {
+        const hi = Math.fround(a);
+        const lo = Math.fround(a - hi);
+        return [hi, lo];
+      };
 
-    // Split the f64 camera center to retain deep-zoom precision on the GPU
-    const [dc_high_x, dc_low_x] = splitF64(desc.context.cr);
-    const [dc_high_y, dc_low_y] = splitF64(desc.context.ci);
-    const [, dz_low_x] = splitF64(desc.context.zr);
-    const [, dz_low_y] = splitF64(desc.context.zi);
+      // Split the f64 camera center to retain deep-zoom precision on the GPU
+      const [dc_high_x, dc_low_x] = splitF64(desc.context.cr);
+      const [dc_high_y, dc_low_y] = splitF64(desc.context.ci);
+      const [, dz_low_x] = splitF64(desc.context.zr);
+      const [, dz_low_y] = splitF64(desc.context.zi);
 
-    const zoomExp = desc.context.zoomExp ?? floatExpFromNumber(desc.context.zoom);
-    const panX = desc.context.panOffsetX ?? FLOAT_EXP_ZERO;
-    const panY = desc.context.panOffsetY ?? FLOAT_EXP_ZERO;
-    const cameraData = packCameraParams({
-      exponent: desc.context.exponent,
-      zr: desc.context.zr,
-      zi: desc.context.zi,
-      cr: desc.context.cr,
-      ci: desc.context.ci,
-      dc_high_x,
-      dc_high_y,
-      dc_low_x,
-      dc_low_y,
-      dz_low_x,
-      dz_low_y,
-      scale: desc.context.zoom,
-      scale_mantissa: zoomExp.mantissa,
-      scale_exp: zoomExp.exp,
-      primary_len: this.primaryOrbitLen,
-      critical_len: this.criticalOrbitLen,
-      is_julia: Math.abs(desc.context.sliceAngle - Math.PI / 2) < 1e-4 ? 1 : 0,
-      pan_x_m: panX.mantissa,
-      pan_x_exp: panX.exp,
-      pan_y_m: panY.mantissa,
-      pan_y_exp: panY.exp,
-      aspect: aspectRatio,
-      compute_max_iter: desc.context.computeMaxIter,
-      slice_angle: desc.context.sliceAngle,
-      ref_max_iter: actualRefMaxIter,
-      jitter_x: desc.command.jitterX,
-      jitter_y: desc.command.jitterY,
-      blend_weight: desc.command.blendWeight,
-      render_scale: desc.command.renderScale,
-      step_limit: desc.command.stepLimit,
-      load_checkpoint: desc.command.loadCheckpoint ? 1.0 : 0.0,
-      debug_view_mode: desc.context.debugViewMode,
-      canvas_width: width,
-      skip_iter: desc.context.skipIter,
-      drs_width: renderWidth,
-      drs_height: renderHeight,
-      tile_offset_x: desc.command.tileOffsetX ?? 0,
-      tile_offset_y: desc.command.tileOffsetY ?? 0,
-      full_width: fullWidth,
-      full_height: fullHeight,
-      primary_cycle_start: this.primaryCycleStart,
-      primary_cycle_period: this.primaryCyclePeriod,
-      primary_trap_r_sq_m: this.primaryTrapRSqM,
-      primary_trap_r_sq_exp: this.primaryTrapRSqExp,
-      primary_trap_dc_sq_m: this.primaryTrapDcSqM,
-      primary_trap_dc_sq_exp: this.primaryTrapDcSqExp,
-      critical_cycle_start: this.criticalCycleStart,
-      critical_cycle_period: this.criticalCyclePeriod,
-    });
-    this.device.queue.writeBuffer(
-      this.accumPass.uniformsBuffer,
-      0,
-      cameraData.buffer as ArrayBuffer,
-    );
+      const zoomExp = desc.context.zoomExp ?? floatExpFromNumber(desc.context.zoom);
+      const panX = desc.context.panOffsetX ?? FLOAT_EXP_ZERO;
+      const panY = desc.context.panOffsetY ?? FLOAT_EXP_ZERO;
+      const cameraData = packCameraParams({
+        exponent: desc.context.exponent,
+        zr: desc.context.zr,
+        zi: desc.context.zi,
+        cr: desc.context.cr,
+        ci: desc.context.ci,
+        dc_high_x,
+        dc_high_y,
+        dc_low_x,
+        dc_low_y,
+        dz_low_x,
+        dz_low_y,
+        scale: desc.context.zoom,
+        scale_mantissa: zoomExp.mantissa,
+        scale_exp: zoomExp.exp,
+        primary_len: this.primaryOrbitLen,
+        critical_len: this.criticalOrbitLen,
+        is_julia: Math.abs(desc.context.sliceAngle - Math.PI / 2) < 1e-4 ? 1 : 0,
+        pan_x_m: panX.mantissa,
+        pan_x_exp: panX.exp,
+        pan_y_m: panY.mantissa,
+        pan_y_exp: panY.exp,
+        aspect: aspectRatio,
+        compute_max_iter: desc.context.computeMaxIter,
+        slice_angle: desc.context.sliceAngle,
+        ref_max_iter: actualRefMaxIter,
+        jitter_x: desc.command.jitterX,
+        jitter_y: desc.command.jitterY,
+        blend_weight: desc.command.blendWeight,
+        render_scale: desc.command.renderScale,
+        step_limit: desc.command.stepLimit,
+        load_checkpoint: desc.command.loadCheckpoint ? 1.0 : 0.0,
+        debug_view_mode: desc.context.debugViewMode,
+        canvas_width: width,
+        skip_iter: desc.context.skipIter,
+        drs_width: renderWidth,
+        drs_height: renderHeight,
+        tile_offset_x: desc.command.tileOffsetX ?? 0,
+        tile_offset_y: desc.command.tileOffsetY ?? 0,
+        full_width: fullWidth,
+        full_height: fullHeight,
+        primary_cycle_start: this.primaryCycleStart,
+        primary_cycle_period: this.primaryCyclePeriod,
+        primary_trap_r_sq_m: this.primaryTrapRSqM,
+        primary_trap_r_sq_exp: this.primaryTrapRSqExp,
+        primary_trap_dc_sq_m: this.primaryTrapDcSqM,
+        primary_trap_dc_sq_exp: this.primaryTrapDcSqExp,
+        critical_cycle_start: this.criticalCycleStart,
+        critical_cycle_period: this.criticalCyclePeriod,
+      });
+      this.device.queue.writeBuffer(
+        this.accumPass.uniformsBuffer,
+        0,
+        cameraData.buffer as ArrayBuffer,
+      );
+    }
 
     // ── Palette/resolve uniforms (only on theme change) ──────────────────────
     const themeVersion = desc.theme?.themeVersion ?? -1;
@@ -990,6 +991,33 @@ export class PassManager {
     // ── GPU command submission ───────────────────────────────────────────────
     const commandEncoder = this.device.createCommandEncoder();
 
+    if (desc.command.resolveOnly) {
+      const latestTex = this.pingPongTargetIsB ? this.gBufferTextureB : this.gBufferTextureA;
+      if (
+        desc.theme?.coloringMode === 'histogram' &&
+        !desc.command.skipHistogramDispatch &&
+        this.histogramCdfDirty
+      ) {
+        this.histogramPass.execute(
+          commandEncoder,
+          latestTex!.createView(),
+          renderWidth,
+          renderHeight,
+          desc.context.computeMaxIter,
+        );
+        this.histogramCdfDirty = false;
+      }
+      const resolveBindGroup0 = this.presentPass.getBindGroup0(latestTex!.createView());
+      this.presentPass.execute(
+        commandEncoder,
+        targetView,
+        resolveBindGroup0,
+        !this._hasEverAccumulated,
+      );
+      this.device.queue.submit([commandEncoder.finish()]);
+      return;
+    }
+
     const coloringModeConst = desc.theme?.coloringMode === 'stripe' ? 1.0 : 0.0;
     let exponentBranchMode = 0.0;
     if (desc.context.exponent === 2.0) {
@@ -1060,6 +1088,7 @@ export class PassManager {
       queryActive,
       this.querySet,
     );
+    this.histogramCdfDirty = true;
 
     if (!this._isCompletionQueryPending) {
       commandEncoder.copyBufferToBuffer(
@@ -1088,6 +1117,7 @@ export class PassManager {
         renderHeight,
         desc.context.computeMaxIter,
       );
+      this.histogramCdfDirty = false;
     }
     const resolveBindGroup0 = this.presentPass.getBindGroup0(latestTex!.createView());
     this.presentPass.execute(commandEncoder, targetView, resolveBindGroup0);

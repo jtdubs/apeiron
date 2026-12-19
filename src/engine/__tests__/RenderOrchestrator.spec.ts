@@ -157,4 +157,48 @@ describe('RenderOrchestrator f32 Precision Transition', () => {
     expect(nextSample?.command.stepLimit).toBeLessThanOrEqual(520);
     expect(nextSample?.command.stepLimit).toBeGreaterThanOrEqual(480);
   });
+
+  it('emits resolveOnly for lighting/surface changes when RESOLVED and full recompute for stripe toggle', () => {
+    const orchestrator = new RenderOrchestrator();
+    state.zoom = 1.5;
+    state.paletteMaxIter = 150;
+    theme = {
+      ...theme,
+      coloringMode: 'iteration',
+      surfaceMode: '3d-topography',
+      lightAzimuth: 45,
+      themeVersion: 1,
+    } as RenderState;
+
+    // Drive to RESOLVED
+    let desc = orchestrator.tick(state, theme, makeTiming(1, 5.0), true, 800, 600, 1);
+    let safety = 0;
+    while (desc !== null && safety < 32) {
+      desc = orchestrator.tick(state, theme, makeTiming(1, 5.0), true, 800, 600, 1);
+      safety++;
+    }
+    expect(desc).toBeNull();
+
+    // Scrubbing azimuth while RESOLVED produces a resolveOnly frame
+    theme = { ...theme, lightAzimuth: 120, themeVersion: 2 };
+    const resolveDesc = orchestrator.tick(state, theme, makeTiming(1, 5.0), true, 800, 600, 1);
+    expect(resolveDesc).not.toBeNull();
+    expect(resolveDesc?.command.resolveOnly).toBe(true);
+    expect(resolveDesc?.command.stepLimit).toBe(0);
+
+    // Subsequent frame with no further change returns to RESOLVED (null)
+    expect(orchestrator.tick(state, theme, makeTiming(1, 5.0), true, 800, 600, 1)).toBeNull();
+
+    // Switching to histogram coloring is also resolveOnly
+    theme = { ...theme, coloringMode: 'histogram', themeVersion: 3 };
+    const histDesc = orchestrator.tick(state, theme, makeTiming(1, 5.0), true, 800, 600, 1);
+    expect(histDesc?.command.resolveOnly).toBe(true);
+
+    // Switching to stripe coloring requires a full compute reset
+    theme = { ...theme, coloringMode: 'stripe', themeVersion: 4 };
+    const stripeDesc = orchestrator.tick(state, theme, makeTiming(1, 5.0), true, 800, 600, 1);
+    expect(stripeDesc).not.toBeNull();
+    expect(stripeDesc?.command.resolveOnly).toBeFalsy();
+    expect(stripeDesc?.command.loadCheckpoint).toBe(false);
+  });
 });

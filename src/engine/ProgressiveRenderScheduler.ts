@@ -20,6 +20,7 @@ export function contextsEqual(a: MathContext, b: MathContext): boolean {
     floatExpEquals(aPanY, bPanY) &&
     (a.orbitVersion ?? 0) === (b.orbitVersion ?? 0) &&
     a.effectiveMathMode === b.effectiveMathMode &&
+    (a.computeColoringMode ?? 0) === (b.computeColoringMode ?? 0) &&
     a.computeMaxIter === b.computeMaxIter &&
     a.paletteMaxIter === b.paletteMaxIter &&
     a.exponent === b.exponent &&
@@ -226,11 +227,11 @@ export class ProgressiveRenderScheduler {
       invalidated = true;
     } else if (this.lastCanvasSizeVersion !== canvasSizeVersion) {
       invalidated = true;
-    } else if (this.lastThemeVersion !== themeVersion) {
-      invalidated = true;
     } else if (this.lastRenderScale !== snapshotRenderScale) {
       invalidated = true;
     }
+
+    const themeChanged = this.lastThemeVersion !== themeVersion;
 
     if (invalidated || isInteracting) {
       this.accumulationCount = 0;
@@ -243,7 +244,7 @@ export class ProgressiveRenderScheduler {
       this.accumulationCount++;
       this.isFirstSlice = true;
     } else if (!this.isDeepening) {
-      if (isTargetMet) {
+      if (isTargetMet && this.accumulationCount < this.MAX_ACCUM_FRAMES) {
         this.accumulationCount++;
         this.isFirstSlice = true;
       } else {
@@ -255,6 +256,20 @@ export class ProgressiveRenderScheduler {
 
     if (!isInteracting && this.accumulationCount >= this.MAX_ACCUM_FRAMES) {
       this.channels.mode.set(3);
+      if (themeChanged) {
+        this.lastThemeVersion = themeVersion;
+        return {
+          renderScale: this.lastRenderScale,
+          stepLimit: 0,
+          loadCheckpoint: true,
+          advancePingPong: false,
+          clearCheckpoint: false,
+          blendWeight: 0.0,
+          jitterX: 0.0,
+          jitterY: 0.0,
+          resolveOnly: true,
+        };
+      }
       return null; // RESOLVED state
     }
 
