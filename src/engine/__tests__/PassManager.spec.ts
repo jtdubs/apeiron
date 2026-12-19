@@ -167,6 +167,10 @@ interface MockBuffer {
 const createPassManagerTestEnv = (options?: {
   features?: string[];
   disableTimestampQueries?: boolean;
+  cacheLayers?: number;
+  onCacheLayersChanged?: (layers: number) => void;
+  pushErrorScope?: ReturnType<typeof vi.fn>;
+  popErrorScope?: ReturnType<typeof vi.fn>;
 }) => {
   const createdBuffers: MockBuffer[] = [];
 
@@ -242,6 +246,8 @@ const createPassManagerTestEnv = (options?: {
     createRenderPipeline: vi.fn().mockReturnValue(mockPipeline),
     createBindGroup: vi.fn().mockReturnValue({}),
     createCommandEncoder: vi.fn().mockReturnValue(mockEncoder),
+    ...(options?.pushErrorScope ? { pushErrorScope: options.pushErrorScope } : {}),
+    ...(options?.popErrorScope ? { popErrorScope: options.popErrorScope } : {}),
     queue: {
       writeBuffer: vi.fn(),
       submit: vi.fn(),
@@ -251,6 +257,8 @@ const createPassManagerTestEnv = (options?: {
 
   const pm = new PassManager(device, 16, 16, 'bgra8unorm', 'math', 'resolve', 'hist', {
     disableTimestampQueries: options?.disableTimestampQueries ?? true,
+    cacheLayers: options?.cacheLayers,
+    onCacheLayersChanged: options?.onCacheLayersChanged,
   });
 
   const getCompletionStagingBuffers = () =>
@@ -699,13 +707,23 @@ describe('PassManager ResolveUniforms Packing', () => {
 });
 
 describe('PassManager Linear Accumulation Pipeline', () => {
-  it('allocates, resizes, and destroys rgba16float accumColorTexture and creates all 3 presentation pipelines', () => {
+  it('allocates, resizes, and destroys rgba16float accumColorTexture and creates all 4 presentation pipelines', () => {
     const { pm, device } = createPassManagerTestEnv();
     const createTextureMock = device.createTexture as ReturnType<typeof vi.fn>;
     const createRenderPipelineMock = device.createRenderPipeline as ReturnType<typeof vi.fn>;
 
-    // 3 presentation pipelines: fs_main, fs_accum_linear (additive rgba16float), fs_present_accum
-    expect(createRenderPipelineMock).toHaveBeenCalledTimes(3);
+    // 4 presentation pipelines: fs_main, fs_commit_cached, fs_accum_linear, fs_present_accum
+    expect(createRenderPipelineMock).toHaveBeenCalledTimes(4);
+    const commitCachedPipeDesc = createRenderPipelineMock.mock.calls.find(
+      (call) => call[0]?.fragment?.entryPoint === 'fs_commit_cached',
+    )?.[0];
+    expect(commitCachedPipeDesc).toBeDefined();
+    expect(commitCachedPipeDesc.fragment.targets[0].format).toBe('rgba16float');
+    expect(commitCachedPipeDesc.fragment.targets[0].blend).toEqual({
+      color: { operation: 'add', srcFactor: 'one', dstFactor: 'one' },
+      alpha: { operation: 'add', srcFactor: 'one', dstFactor: 'one' },
+    });
+
     const accumPipeDesc = createRenderPipelineMock.mock.calls.find(
       (call) => call[0]?.fragment?.entryPoint === 'fs_accum_linear',
     )?.[0];
@@ -810,20 +828,24 @@ describe('PassManager Linear Accumulation Pipeline', () => {
 
     const createRenderPipelineMock = device.createRenderPipeline as ReturnType<typeof vi.fn>;
     const fsMainPipeline = createRenderPipelineMock.mock.results[0].value;
-    const fsAccumLinearPipeline = createRenderPipelineMock.mock.results[1].value;
-    const fsPresentAccumPipeline = createRenderPipelineMock.mock.results[2].value;
+    const fsCommitCachedPipeline = createRenderPipelineMock.mock.results[1].value;
+    const fsAccumLinearPipeline = createRenderPipelineMock.mock.results[2].value;
+    const fsPresentAccumPipeline = createRenderPipelineMock.mock.results[3].value;
 
     // Give each render pipeline a distinct mock identity
     const resolvePipe = { id: 'fs_main' };
+    const commitCachedPipe = { id: 'fs_commit_cached' };
     const accumPipe = { id: 'fs_accum_linear' };
     const presentPipe = { id: 'fs_present_accum' };
     expect(fsMainPipeline).toBeDefined();
+    expect(fsCommitCachedPipeline).toBeDefined();
     expect(fsAccumLinearPipeline).toBeDefined();
     expect(fsPresentAccumPipeline).toBeDefined();
     // Recreate a PassManager with distinct pipeline objects so setPipeline calls can be asserted directly
     createRenderPipelineMock.mockReset();
     createRenderPipelineMock
       .mockReturnValueOnce(resolvePipe)
+      .mockReturnValueOnce(commitCachedPipe)
       .mockReturnValueOnce(accumPipe)
       .mockReturnValueOnce(presentPipe);
 
@@ -883,6 +905,110 @@ describe('PassManager Linear Accumulation Pipeline', () => {
     expect(usedPipelines).toEqual([presentPipe]);
 
     pmDistinct.destroy();
+    pm.destroy();
+  });
+
+  it('allocates K-layer cache texture with explicit 2d/2d-array views, packs cached_layers, and runs fs_commit_cached', async () => {
+    const { pm, device, mockEncoder, targetView, makeDesc } = createPassManagerTestEnv({
+      cacheLayers: 4,
+    });
+    await Promise.resolve();
+
+    expect(pm.getCacheLayers()).toBe(4);
+    const createTextureMock = device.createTexture as ReturnType<typeof vi.fn>;
+    const cacheTexCall = createTextureMock.mock.calls.find(
+      (call) => call[0]?.format === 'rgba32float' && call[0]?.size?.[2] === 4,
+    );
+    expect(cacheTexCall).toBeDefined();
+    const cacheTex = createTextureMock.mock.results[
+      createTextureMock.mock.calls.indexOf(cacheTexCall!)
+    ].value as { createView: ReturnType<typeof vi.fn> };
+
+    const writeBufferMock = device.queue.writeBuffer as ReturnType<typeof vi.fn>;
+
+    // Sample 0 into layer 0
+    const s0 = makeDesc(false);
+    s0.command.writeToScratch = false;
+    s0.command.writeLayerIndex = 0;
+    s0.command.presentCachedCount = 1;
+    pm.render(targetView, 16, 16, s0);
+
+    expect(cacheTex.createView).toHaveBeenCalledWith({
+      dimension: '2d',
+      baseArrayLayer: 0,
+      arrayLayerCount: 1,
+    });
+    expect(cacheTex.createView).toHaveBeenCalledWith({
+      dimension: '2d-array',
+      baseArrayLayer: 0,
+      arrayLayerCount: 4,
+    });
+
+    // Sample 2 into layer 2, live preview with presentCachedCount = 3
+    cacheTex.createView.mockClear();
+    writeBufferMock.mockClear();
+    const s2 = makeDesc(false);
+    s2.command.writeToScratch = false;
+    s2.command.writeLayerIndex = 2;
+    s2.command.presentCachedCount = 3;
+    pm.render(targetView, 16, 16, s2);
+
+    expect(cacheTex.createView).toHaveBeenCalledWith({
+      dimension: '2d',
+      baseArrayLayer: 2,
+      arrayLayerCount: 1,
+    });
+    const scaleWrite = writeBufferMock.mock.calls.find(
+      (call) => call[2] instanceof ArrayBuffer && call[2].byteLength === 16,
+    );
+    expect(scaleWrite).toBeDefined();
+    expect(new Uint32Array(scaleWrite![2] as ArrayBuffer)[2]).toBe(3);
+
+    // Commit 4 cached layers in 1 draw via fs_commit_cached on resolveOnly
+    writeBufferMock.mockClear();
+    mockEncoder.beginRenderPass.mockClear();
+    const commitCmd = makeDesc(false);
+    commitCmd.command.resolveOnly = true;
+    commitCmd.command.commitCachedCount = 4;
+    commitCmd.command.clearAccum = true;
+    commitCmd.command.presentAccum = true;
+    pm.render(targetView, 16, 16, commitCmd);
+
+    const commitScaleWrite = writeBufferMock.mock.calls.find(
+      (call) => call[2] instanceof ArrayBuffer && call[2].byteLength === 16,
+    );
+    expect(new Uint32Array(commitScaleWrite![2] as ArrayBuffer)[2]).toBe(4);
+    expect(mockEncoder.beginRenderPass).toHaveBeenCalledTimes(2); // fs_commit_cached + fs_present_accum
+
+    pm.destroy();
+  });
+
+  it('falls back cleanly to cacheLayers = 1 when async out-of-memory error scope triggers', async () => {
+    const oomDeferred = createDeferred<GPUError | null>();
+    const pushErrorScope = vi.fn();
+    const popErrorScope = vi.fn().mockReturnValue(oomDeferred.promise);
+    const onCacheLayersChanged = vi.fn();
+
+    const { pm } = createPassManagerTestEnv({
+      cacheLayers: 4,
+      onCacheLayersChanged,
+      pushErrorScope,
+      popErrorScope,
+    });
+
+    expect(pm.getCacheLayers()).toBe(4);
+    expect(pushErrorScope).toHaveBeenCalledWith('out-of-memory');
+    expect(popErrorScope).toHaveBeenCalledTimes(1);
+
+    // Simulate GPU reporting out-of-memory asynchronously
+    oomDeferred.resolve({ message: 'OOM allocating 4-layer cache' } as GPUError);
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(pm.getCacheLayers()).toBe(1);
+    expect(onCacheLayersChanged).toHaveBeenCalledTimes(1);
+    expect(onCacheLayersChanged).toHaveBeenCalledWith(1);
+
     pm.destroy();
   });
 });

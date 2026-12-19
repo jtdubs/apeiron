@@ -286,14 +286,16 @@ export class HistogramPass {
 
 export class PresentationPass {
   private device: GPUDevice;
-  private resolveBindGroup0Layout: GPUBindGroupLayout;
+  private resolveCachedBindGroup0Layout: GPUBindGroupLayout;
+  private accumLinearBindGroup0Layout: GPUBindGroupLayout;
   private resolveBindGroup1Layout: GPUBindGroupLayout;
   private presentAccumBindGroup0Layout: GPUBindGroupLayout;
   private resolvePipeline: GPURenderPipeline;
+  private commitCachedPipeline: GPURenderPipeline;
   private accumLinearPipeline: GPURenderPipeline;
   private presentAccumPipeline: GPURenderPipeline;
   public paletteUniformsBuffer: GPUBuffer;
-  /** Dedicated 16-byte uniform buffer for render_scale (group 0, binding 1 in the resolve shader). */
+  /** Dedicated 16-byte uniform buffer for CameraScaleParams (group 0, binding 1 in the resolve shader). */
   public renderScaleBuffer: GPUBuffer;
   private bindGroup1: GPUBindGroup;
 
@@ -311,21 +313,43 @@ export class PresentationPass {
       usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
     });
 
-    // 16-byte buffer (min uniform size) holding a single f32 render_scale at offset 0.
-    // The resolve shader reads it via CameraScaleParams at @group(0) @binding(1).
+    // 16-byte buffer (min uniform size) holding CameraScaleParams at @group(0) @binding(1):
+    // [render_scale: f32, debug_view_mode: f32, cached_layers: u32, pad2: u32].
     this.renderScaleBuffer = device.createBuffer({
       size: 16,
       usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
     });
-    // Default: full resolution (STATIC).
-    device.queue.writeBuffer(this.renderScaleBuffer, 0, new Float32Array([1.0, 0.0, 0.0, 0.0]));
+    // Default: full resolution (STATIC), 1 cached layer.
+    const defaultScaleBuf = new ArrayBuffer(16);
+    const defaultScaleF32 = new Float32Array(defaultScaleBuf);
+    const defaultScaleU32 = new Uint32Array(defaultScaleBuf);
+    defaultScaleF32[0] = 1.0;
+    defaultScaleF32[1] = 0.0;
+    defaultScaleU32[2] = 1;
+    defaultScaleU32[3] = 0;
+    device.queue.writeBuffer(this.renderScaleBuffer, 0, defaultScaleBuf);
 
-    this.resolveBindGroup0Layout = device.createBindGroupLayout({
+    this.resolveCachedBindGroup0Layout = device.createBindGroupLayout({
+      entries: [
+        {
+          binding: 1,
+          visibility: GPUShaderStage.FRAGMENT,
+          buffer: { type: 'uniform' },
+        },
+        {
+          binding: 2,
+          visibility: GPUShaderStage.FRAGMENT,
+          texture: { sampleType: 'unfilterable-float', viewDimension: '2d-array' },
+        },
+      ],
+    });
+
+    this.accumLinearBindGroup0Layout = device.createBindGroupLayout({
       entries: [
         {
           binding: 0,
           visibility: GPUShaderStage.FRAGMENT,
-          texture: { sampleType: 'unfilterable-float' },
+          texture: { sampleType: 'unfilterable-float', viewDimension: '2d' },
         },
         {
           binding: 1,
@@ -350,8 +374,12 @@ export class PresentationPass {
       ],
     });
 
-    const resolvePipelineLayout = device.createPipelineLayout({
-      bindGroupLayouts: [this.resolveBindGroup0Layout, this.resolveBindGroup1Layout],
+    const resolveCachedPipelineLayout = device.createPipelineLayout({
+      bindGroupLayouts: [this.resolveCachedBindGroup0Layout, this.resolveBindGroup1Layout],
+    });
+
+    const accumLinearPipelineLayout = device.createPipelineLayout({
+      bindGroupLayouts: [this.accumLinearBindGroup0Layout, this.resolveBindGroup1Layout],
     });
 
     this.presentAccumBindGroup0Layout = device.createBindGroupLayout({
@@ -359,7 +387,7 @@ export class PresentationPass {
         {
           binding: 0,
           visibility: GPUShaderStage.FRAGMENT,
-          texture: { sampleType: 'unfilterable-float' },
+          texture: { sampleType: 'unfilterable-float', viewDimension: '2d' },
         },
       ],
     });
@@ -368,8 +396,24 @@ export class PresentationPass {
       bindGroupLayouts: [this.presentAccumBindGroup0Layout],
     });
 
+    const additiveBlendTarget: GPUColorTargetState = {
+      format: 'rgba16float',
+      blend: {
+        color: {
+          operation: 'add',
+          srcFactor: 'one',
+          dstFactor: 'one',
+        },
+        alpha: {
+          operation: 'add',
+          srcFactor: 'one',
+          dstFactor: 'one',
+        },
+      },
+    };
+
     this.resolvePipeline = device.createRenderPipeline({
-      layout: resolvePipelineLayout,
+      layout: resolveCachedPipelineLayout,
       vertex: {
         module: resolveModule,
         entryPoint: 'vs_main',
@@ -384,8 +428,24 @@ export class PresentationPass {
       },
     });
 
+    this.commitCachedPipeline = device.createRenderPipeline({
+      layout: resolveCachedPipelineLayout,
+      vertex: {
+        module: resolveModule,
+        entryPoint: 'vs_main',
+      },
+      fragment: {
+        module: resolveModule,
+        entryPoint: 'fs_commit_cached',
+        targets: [additiveBlendTarget],
+      },
+      primitive: {
+        topology: 'triangle-list',
+      },
+    });
+
     this.accumLinearPipeline = device.createRenderPipeline({
-      layout: resolvePipelineLayout,
+      layout: accumLinearPipelineLayout,
       vertex: {
         module: resolveModule,
         entryPoint: 'vs_main',
@@ -393,23 +453,7 @@ export class PresentationPass {
       fragment: {
         module: resolveModule,
         entryPoint: 'fs_accum_linear',
-        targets: [
-          {
-            format: 'rgba16float',
-            blend: {
-              color: {
-                operation: 'add',
-                srcFactor: 'one',
-                dstFactor: 'one',
-              },
-              alpha: {
-                operation: 'add',
-                srcFactor: 'one',
-                dstFactor: 'one',
-              },
-            },
-          },
-        ],
+        targets: [additiveBlendTarget],
       },
       primitive: {
         topology: 'triangle-list',
@@ -442,15 +486,30 @@ export class PresentationPass {
   }
 
   /**
-   * Build bind group 0 for the resolve / linear-accumulation passes.
-   * Binding 0: G-buffer texture view.
-   * Binding 1: renderScaleBuffer — a dedicated 16-byte uniform holding render_scale at offset 0.
+   * Build bind group 0 for `fs_main` and `fs_commit_cached`.
+   * Binding 1: renderScaleBuffer (CameraScaleParams).
+   * Binding 2: 2D-array view of G-buffer cache layers.
    */
-  public getBindGroup0(gBufferView: GPUTextureView): GPUBindGroup {
+  public getResolveCachedBindGroup0(gBufferCacheArrayView: GPUTextureView): GPUBindGroup {
     return this.device.createBindGroup({
-      layout: this.resolveBindGroup0Layout,
+      layout: this.resolveCachedBindGroup0Layout,
       entries: [
-        { binding: 0, resource: gBufferView },
+        { binding: 1, resource: { buffer: this.renderScaleBuffer } },
+        { binding: 2, resource: gBufferCacheArrayView },
+      ],
+    });
+  }
+
+  /**
+   * Build bind group 0 for single-layer `fs_accum_linear`.
+   * Binding 0: 2D view of a single G-buffer layer.
+   * Binding 1: renderScaleBuffer (CameraScaleParams).
+   */
+  public getAccumLinearBindGroup0(gBufferLayer2DView: GPUTextureView): GPUBindGroup {
+    return this.device.createBindGroup({
+      layout: this.accumLinearBindGroup0Layout,
+      entries: [
+        { binding: 0, resource: gBufferLayer2DView },
         { binding: 1, resource: { buffer: this.renderScaleBuffer } },
       ],
     });
@@ -489,6 +548,29 @@ export class PresentationPass {
       resolvePass.draw(6);
     }
     resolvePass.end();
+  }
+
+  public executeCommitCached(
+    commandEncoder: GPUCommandEncoder,
+    accumTargetView: GPUTextureView,
+    bindGroup0: GPUBindGroup,
+    clearAccum: boolean,
+  ) {
+    const commitPass = commandEncoder.beginRenderPass({
+      colorAttachments: [
+        {
+          view: accumTargetView,
+          clearValue: { r: 0.0, g: 0.0, b: 0.0, a: 0.0 },
+          loadOp: clearAccum ? 'clear' : 'load',
+          storeOp: 'store',
+        },
+      ],
+    });
+    commitPass.setPipeline(this.commitCachedPipeline);
+    commitPass.setBindGroup(0, bindGroup0);
+    commitPass.setBindGroup(1, this.bindGroup1);
+    commitPass.draw(6);
+    commitPass.end();
   }
 
   public executeAccumLinear(
@@ -555,6 +637,10 @@ export interface MathPassTiming {
 export interface PassManagerOptions {
   /** Skip GPU timestamp query setup (used by deterministic offscreen renderers). */
   disableTimestampQueries?: boolean;
+  /** Number of cached G-buffer array layers (`1..8`, default `1`). */
+  cacheLayers?: number;
+  /** Invoked when an async out-of-memory fallback reduces active cache layers (e.g. to `1`). */
+  onCacheLayersChanged?: (layers: number) => void;
 }
 
 export interface DeepZoomOrbitPayload {
@@ -595,8 +681,12 @@ export class PassManager {
   private histogramPass: HistogramPass;
   private presentPass: PresentationPass;
 
-  private gBufferTextureA: GPUTexture | null = null;
-  private gBufferTextureB: GPUTexture | null = null;
+  private cacheLayers: number;
+  private onCacheLayersChanged?: (layers: number) => void;
+  private gBufferGeneration = 0;
+
+  private gBufferCacheTexture: GPUTexture | null = null;
+  private gBufferScratchTexture: GPUTexture | null = null;
   private accumColorTexture: GPUTexture | null = null;
   private checkpointBuffer: GPUBuffer | null = null;
   private primaryOrbitBuffer: GPUBuffer;
@@ -673,6 +763,8 @@ export class PassManager {
     this.device = device;
     this.width = width;
     this.height = height;
+    this.cacheLayers = Math.max(1, Math.floor(options?.cacheLayers ?? 1));
+    this.onCacheLayersChanged = options?.onCacheLayersChanged;
 
     this.accumPass = new AccumulationPass(device, mathShaderCode);
     this.accumPass.initBackgroundCache();
@@ -859,27 +951,92 @@ export class PassManager {
     this.device.queue.writeBuffer(this.blaOffsetsBuffer, 0, packedOffsets);
   }
 
-  public initGBuffer(width: number, height: number) {
+  public getCacheLayers(): number {
+    return this.cacheLayers;
+  }
+
+  private getCacheLayer2DView(layer = 0): GPUTextureView {
+    const clampedLayer = Math.max(0, Math.min(Math.floor(layer), this.cacheLayers - 1));
+    return this.gBufferCacheTexture!.createView({
+      dimension: '2d',
+      baseArrayLayer: clampedLayer,
+      arrayLayerCount: 1,
+    });
+  }
+
+  private getCacheArrayView(): GPUTextureView {
+    return this.gBufferCacheTexture!.createView({
+      dimension: '2d-array',
+      baseArrayLayer: 0,
+      arrayLayerCount: this.cacheLayers,
+    });
+  }
+
+  private getScratch2DView(): GPUTextureView {
+    return this.gBufferScratchTexture!.createView({
+      dimension: '2d',
+      baseArrayLayer: 0,
+      arrayLayerCount: 1,
+    });
+  }
+
+  private getScratchArrayView(): GPUTextureView {
+    return this.gBufferScratchTexture!.createView({
+      dimension: '2d-array',
+      baseArrayLayer: 0,
+      arrayLayerCount: 1,
+    });
+  }
+
+  public initGBuffer(width: number, height: number, cacheLayers?: number) {
+    const effectiveCacheLayers = Math.max(1, Math.floor(cacheLayers ?? this.cacheLayers));
     this.width = width;
     this.height = height;
+    this.cacheLayers = effectiveCacheLayers;
     this._didLastFrameDispatch = false;
+    const gen = ++this.gBufferGeneration;
 
-    if (this.gBufferTextureA) this.gBufferTextureA.destroy();
-    if (this.gBufferTextureB) this.gBufferTextureB.destroy();
+    if (this.gBufferCacheTexture) this.gBufferCacheTexture.destroy();
+    if (this.gBufferScratchTexture) this.gBufferScratchTexture.destroy();
     if (this.accumColorTexture) this.accumColorTexture.destroy();
 
-    const desc: GPUTextureDescriptor = {
-      size: [this.width, this.height, 1],
-      format: 'rgba32float',
-      usage:
-        GPUTextureUsage.RENDER_ATTACHMENT |
-        GPUTextureUsage.TEXTURE_BINDING |
-        GPUTextureUsage.STORAGE_BINDING |
-        GPUTextureUsage.COPY_SRC,
-    };
+    const gBufferUsage =
+      GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.COPY_SRC;
 
-    this.gBufferTextureA = this.device.createTexture(desc);
-    this.gBufferTextureB = this.device.createTexture(desc);
+    const useOomScope =
+      effectiveCacheLayers > 1 &&
+      typeof this.device.pushErrorScope === 'function' &&
+      typeof this.device.popErrorScope === 'function';
+
+    if (useOomScope) {
+      this.device.pushErrorScope('out-of-memory');
+    }
+    this.gBufferCacheTexture = this.device.createTexture({
+      size: [this.width, this.height, effectiveCacheLayers],
+      dimension: '2d',
+      format: 'rgba32float',
+      usage: gBufferUsage,
+    });
+    if (useOomScope) {
+      void this.device
+        .popErrorScope()
+        .then((err) => {
+          if (err && !this.isDestroyed && gen === this.gBufferGeneration && this.cacheLayers > 1) {
+            this.initGBuffer(this.width, this.height, 1);
+            this.onCacheLayersChanged?.(1);
+          }
+        })
+        .catch(() => {
+          // Ignore error-scope teardown races
+        });
+    }
+
+    this.gBufferScratchTexture = this.device.createTexture({
+      size: [this.width, this.height, 1],
+      dimension: '2d',
+      format: 'rgba32float',
+      usage: gBufferUsage,
+    });
     this.accumColorTexture = this.device.createTexture({
       size: [this.width, this.height, 1],
       format: 'rgba16float',
@@ -940,10 +1097,10 @@ export class PassManager {
     this._isIterationTargetMet = false;
     this.completionEpoch++;
 
-    this.gBufferTextureA?.destroy();
-    this.gBufferTextureA = null;
-    this.gBufferTextureB?.destroy();
-    this.gBufferTextureB = null;
+    this.gBufferCacheTexture?.destroy();
+    this.gBufferCacheTexture = null;
+    this.gBufferScratchTexture?.destroy();
+    this.gBufferScratchTexture = null;
     this.accumColorTexture?.destroy();
     this.accumColorTexture = null;
     this.checkpointBuffer?.destroy();
@@ -987,7 +1144,7 @@ export class PassManager {
   }
 
   public getActiveGBuffer(): GPUTexture | null {
-    return this.lastWriteWasScratch ? this.gBufferTextureB : this.gBufferTextureA;
+    return this.lastWriteWasScratch ? this.gBufferScratchTexture : this.gBufferCacheTexture;
   }
 
   public getAccumColorTexture(): GPUTexture | null {
@@ -1018,8 +1175,8 @@ export class PassManager {
   ) {
     if (
       this.isDestroyed ||
-      !this.gBufferTextureA ||
-      !this.gBufferTextureB ||
+      !this.gBufferCacheTexture ||
+      !this.gBufferScratchTexture ||
       !this.accumColorTexture
     ) {
       return;
@@ -1212,22 +1369,37 @@ export class PassManager {
       new Float32Array([desc.context.paletteMaxIter]).buffer as ArrayBuffer,
     );
 
-    // Write render_scale and debug_view_mode to its dedicated uniform buffer (group 0, binding 1 of the resolve pass).
-    // This must be written every frame so the resolve shader always has the correct values.
-    this.device.queue.writeBuffer(
-      this.presentPass.renderScaleBuffer,
+    // Write render_scale, debug_view_mode, and cached_layers to CameraScaleParams (group 0, binding 1).
+    // This must be written every frame so the resolve/commit shaders always have the correct values.
+    const commitCachedCount = Math.max(
       0,
-      new Float32Array([desc.command.renderScale, desc.context.debugViewMode, 0.0, 0.0])
-        .buffer as ArrayBuffer,
+      Math.min(Math.floor(desc.command.commitCachedCount ?? 0), this.cacheLayers),
     );
+    let cachedLayers: number;
+    if (commitCachedCount > 0) {
+      cachedLayers = commitCachedCount;
+    } else if (desc.command.commitFromScratch && !desc.command.presentAccum) {
+      cachedLayers = 1;
+    } else {
+      cachedLayers = Math.max(
+        1,
+        Math.min(Math.floor(desc.command.presentCachedCount ?? 1), this.cacheLayers),
+      );
+    }
+
+    const scaleBuf = new ArrayBuffer(16);
+    const scaleF32 = new Float32Array(scaleBuf);
+    const scaleU32 = new Uint32Array(scaleBuf);
+    scaleF32[0] = desc.command.renderScale;
+    scaleF32[1] = desc.context.debugViewMode;
+    scaleU32[2] = cachedLayers;
+    scaleU32[3] = 0;
+    this.device.queue.writeBuffer(this.presentPass.renderScaleBuffer, 0, scaleBuf);
 
     // ── GPU command submission ───────────────────────────────────────────────
     const commandEncoder = this.device.createCommandEncoder();
 
     if (desc.command.resolveOnly) {
-      const commitTex = desc.command.commitFromScratch
-        ? this.gBufferTextureB
-        : this.gBufferTextureA;
       if (
         desc.theme?.coloringMode === 'histogram' &&
         !desc.command.skipHistogramDispatch &&
@@ -1235,21 +1407,36 @@ export class PassManager {
       ) {
         this.histogramPass.execute(
           commandEncoder,
-          commitTex.createView(),
+          this.getCacheLayer2DView(0),
           renderWidth,
           renderHeight,
           desc.context.computeMaxIter,
         );
         this.histogramCdfDirty = false;
       }
-      if (desc.command.commitAccumSample && this._hasEverAccumulated) {
-        const accumBindGroup0 = this.presentPass.getBindGroup0(commitTex.createView());
-        this.presentPass.executeAccumLinear(
-          commandEncoder,
-          this.accumColorTexture.createView(),
-          accumBindGroup0,
-          Boolean(desc.command.clearAccum),
-        );
+      if (this._hasEverAccumulated) {
+        if (commitCachedCount > 0) {
+          const commitBindGroup0 = this.presentPass.getResolveCachedBindGroup0(
+            this.getCacheArrayView(),
+          );
+          this.presentPass.executeCommitCached(
+            commandEncoder,
+            this.accumColorTexture.createView(),
+            commitBindGroup0,
+            Boolean(desc.command.clearAccum),
+          );
+        } else if (desc.command.commitAccumSample) {
+          const commitView = desc.command.commitFromScratch
+            ? this.getScratch2DView()
+            : this.getCacheLayer2DView(desc.command.commitLayerIndex ?? 0);
+          const accumBindGroup0 = this.presentPass.getAccumLinearBindGroup0(commitView);
+          this.presentPass.executeAccumLinear(
+            commandEncoder,
+            this.accumColorTexture.createView(),
+            accumBindGroup0,
+            Boolean(desc.command.clearAccum),
+          );
+        }
       }
       if (desc.command.presentAccum && desc.context.debugViewMode <= 0.5) {
         const presentAccumBg0 = this.presentPass.getPresentAccumBindGroup0(
@@ -1262,11 +1449,11 @@ export class PassManager {
           !this._hasEverAccumulated,
         );
       } else {
-        const displayTex =
+        const displayArrayView =
           desc.command.commitFromScratch && desc.context.debugViewMode <= 0.5
-            ? this.gBufferTextureB
-            : this.gBufferTextureA;
-        const resolveBindGroup0 = this.presentPass.getBindGroup0(displayTex.createView());
+            ? this.getScratchArrayView()
+            : this.getCacheArrayView();
+        const resolveBindGroup0 = this.presentPass.getResolveCachedBindGroup0(displayArrayView);
         this.presentPass.execute(
           commandEncoder,
           targetView,
@@ -1304,7 +1491,9 @@ export class PassManager {
         );
         this.presentPass.executePresentAccum(commandEncoder, targetView, presentAccumBg0);
       } else {
-        const resolveBindGroup0 = this.presentPass.getBindGroup0(this.gBufferTextureA.createView());
+        const resolveBindGroup0 = this.presentPass.getResolveCachedBindGroup0(
+          this.getCacheArrayView(),
+        );
         this.presentPass.execute(
           commandEncoder,
           targetView,
@@ -1316,11 +1505,8 @@ export class PassManager {
       return;
     }
 
-    // Commit the previously completed G-Buffer BEFORE the next compute pass overwrites it.
-    if (desc.command.commitAccumSample && this._hasEverAccumulated) {
-      const commitTex = desc.command.commitFromScratch
-        ? this.gBufferTextureB
-        : this.gBufferTextureA;
+    // Commit the previously completed G-Buffer layer(s) BEFORE the next compute pass overwrites them.
+    if ((commitCachedCount > 0 || desc.command.commitAccumSample) && this._hasEverAccumulated) {
       if (
         desc.theme?.coloringMode === 'histogram' &&
         !desc.command.skipHistogramDispatch &&
@@ -1328,20 +1514,35 @@ export class PassManager {
       ) {
         this.histogramPass.execute(
           commandEncoder,
-          commitTex.createView(),
+          this.getCacheLayer2DView(0),
           renderWidth,
           renderHeight,
           desc.context.computeMaxIter,
         );
         this.histogramCdfDirty = false;
       }
-      const commitBindGroup0 = this.presentPass.getBindGroup0(commitTex.createView());
-      this.presentPass.executeAccumLinear(
-        commandEncoder,
-        this.accumColorTexture.createView(),
-        commitBindGroup0,
-        Boolean(desc.command.clearAccum),
-      );
+      if (commitCachedCount > 0) {
+        const commitBindGroup0 = this.presentPass.getResolveCachedBindGroup0(
+          this.getCacheArrayView(),
+        );
+        this.presentPass.executeCommitCached(
+          commandEncoder,
+          this.accumColorTexture.createView(),
+          commitBindGroup0,
+          Boolean(desc.command.clearAccum),
+        );
+      } else {
+        const commitView = desc.command.commitFromScratch
+          ? this.getScratch2DView()
+          : this.getCacheLayer2DView(desc.command.commitLayerIndex ?? 0);
+        const commitBindGroup0 = this.presentPass.getAccumLinearBindGroup0(commitView);
+        this.presentPass.executeAccumLinear(
+          commandEncoder,
+          this.accumColorTexture.createView(),
+          commitBindGroup0,
+          Boolean(desc.command.clearAccum),
+        );
+      }
     }
 
     this._hasEverAccumulated = true;
@@ -1365,14 +1566,20 @@ export class PassManager {
       this.stagingBuffer.mapState === 'unmapped';
 
     const writeToScratch = Boolean(desc.command.writeToScratch);
+    const writeLayerIndex = Math.max(
+      0,
+      Math.min(Math.floor(desc.command.writeLayerIndex ?? 0), this.cacheLayers - 1),
+    );
     this.lastWriteWasScratch = writeToScratch;
-    const writeTex = writeToScratch ? this.gBufferTextureB : this.gBufferTextureA;
+    const writeView = writeToScratch
+      ? this.getScratch2DView()
+      : this.getCacheLayer2DView(writeLayerIndex);
 
     const accumBindGroup = this.accumPass.getBindGroup(
       accumPipeline,
       this.checkpointBuffer!,
       this.completionFlagBuffer!,
-      writeTex.createView(),
+      writeView,
       this.primaryOrbitBuffer,
       this.criticalOrbitBuffer,
       this.primaryBlaBuffer,
@@ -1392,7 +1599,7 @@ export class PassManager {
       queryActive,
       this.querySet,
     );
-    if (!desc.command.writeToScratch) {
+    if (!writeToScratch && writeLayerIndex === 0) {
       this.histogramCdfDirty = true;
     }
 
@@ -1410,15 +1617,16 @@ export class PassManager {
     }
 
     // Resolve pass: bind group 0 uses the dedicated renderScaleBuffer at binding 1
-    // so the resolve shader reads render_scale at offset 0 of that buffer.
+    // so the resolve shader reads render_scale / cached_layers from that buffer.
     if (
       desc.theme?.coloringMode === 'histogram' &&
       !desc.command.skipHistogramDispatch &&
-      !desc.command.writeToScratch
+      !writeToScratch &&
+      writeLayerIndex === 0
     ) {
       this.histogramPass.execute(
         commandEncoder,
-        writeTex.createView(),
+        this.getCacheLayer2DView(0),
         renderWidth,
         renderHeight,
         desc.context.computeMaxIter,
@@ -1431,7 +1639,9 @@ export class PassManager {
       );
       this.presentPass.executePresentAccum(commandEncoder, targetView, presentAccumBg0);
     } else {
-      const resolveBindGroup0 = this.presentPass.getBindGroup0(this.gBufferTextureA.createView());
+      const resolveBindGroup0 = this.presentPass.getResolveCachedBindGroup0(
+        this.getCacheArrayView(),
+      );
       this.presentPass.execute(commandEncoder, targetView, resolveBindGroup0);
     }
 

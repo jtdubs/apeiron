@@ -1,5 +1,6 @@
 import { createStore } from 'zustand/vanilla';
 import { persist } from 'zustand/middleware';
+import type { LiveCacheMode } from '../../engine/liveCacheBudget';
 
 export const THEMES = {
   monochrome: {
@@ -69,10 +70,14 @@ export interface RenderState {
   // modes
   renderMode: 'auto' | 'f32' | 'ds' | 'perturbation';
   aaSamples: AaSampleCount;
+  liveCacheMode: LiveCacheMode;
+  resolvedLiveCacheLayers: number;
   coloringMode: ColoringMode;
   surfaceMode: 'off' | '3d-topography' | 'soft-glow' | 'contours';
   setRenderMode: (mode: 'auto' | 'f32' | 'ds' | 'perturbation') => void;
   setAaSamples: (samples: AaSampleCount) => void;
+  setLiveCacheMode: (mode: LiveCacheMode) => void;
+  setResolvedLiveCacheLayers: (layers: number) => void;
   setColoringMode: (mode: ColoringMode) => void;
   setSurfaceMode: (mode: 'off' | '3d-topography' | 'soft-glow' | 'contours') => void;
 
@@ -146,6 +151,8 @@ export const renderStore = createStore<RenderState>()(
 
       renderMode: 'auto',
       aaSamples: 16,
+      liveCacheMode: 'auto',
+      resolvedLiveCacheLayers: 1,
       coloringMode: 'iteration',
       surfaceMode: '3d-topography',
       glowFalloff: 20.0,
@@ -159,6 +166,8 @@ export const renderStore = createStore<RenderState>()(
       setColorCycleEnabled: (enabled) => set({ colorCycleEnabled: enabled }),
       setColorCycleSpeed: (speed) => set({ colorCycleSpeed: speed }),
       setAaSamples: (samples) => set({ aaSamples: samples }),
+      setLiveCacheMode: (mode) => set({ liveCacheMode: mode }),
+      setResolvedLiveCacheLayers: (layers) => set({ resolvedLiveCacheLayers: layers }),
       setRenderMode: (mode) =>
         set((state) => ({ renderMode: mode, themeVersion: state.themeVersion + 1 })),
       setColoringMode: (mode) =>
@@ -219,6 +228,7 @@ export const renderStore = createStore<RenderState>()(
         rimIntensity: state.rimIntensity,
         renderMode: state.renderMode,
         aaSamples: state.aaSamples,
+        liveCacheMode: state.liveCacheMode,
         coloringMode: state.coloringMode,
         surfaceMode: state.surfaceMode,
         glowFalloff: state.glowFalloff,

@@ -763,3 +763,427 @@ Deno.test({
     }
   },
 });
+
+Deno.test({
+  name: 'LinearAA: K=4 live multi-layer fs_main matches 4-sample accum_color within ±1/255 across high-density & boundary regions',
+  sanitizeOps: false,
+  async fn() {
+    const shared = await getShared();
+    if (!shared) return;
+
+    const width = 64;
+    const height = 64;
+    const maxIter = 200;
+    const K = 4;
+
+    const ctx = makeBaseContext({
+      cr: -0.745,
+      ci: 0.113,
+      zoom: 0.08,
+      computeMaxIter: maxIter,
+      paletteMaxIter: maxIter,
+    });
+    const theme = makeBaseTheme({
+      surfaceMode: '3d-topography',
+      coloringMode: 'iteration',
+      colorSpace: 'oklch',
+      colorDensity: 48.0,
+      colorPhase: 0.25,
+    });
+
+    shared.device.pushErrorScope('validation');
+    const pm = new PassManager(
+      shared.device,
+      width,
+      height,
+      'rgba8unorm',
+      shared.shaders.mathShader,
+      shared.shaders.resolveShader,
+      shared.shaders.histogramShader,
+      { disableTimestampQueries: true, cacheLayers: K },
+    );
+    const targetTex = shared.device.createTexture({
+      size: [width, height, 1],
+      format: 'rgba8unorm',
+      usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC,
+    });
+    const targetView = targetTex.createView();
+
+    let live4xPixels: Uint8Array;
+    let accum4xPixels: Uint8Array;
+
+    try {
+      await pm.ensurePipeline(1.0, 0.0, 0.0);
+
+      // Compute Samples 0..3 into cache layers 0..3 and accumulate each via fs_accum_linear
+      for (let s = 0; s < K; s++) {
+        const [jitterX, jitterY] = getSampleJitterNdc(s, width, height);
+        pm.render(targetView, width, height, {
+          context: ctx,
+          theme,
+          command: {
+            renderScale: 1.0,
+            stepLimit: maxIter,
+            loadCheckpoint: false,
+            clearCheckpoint: true,
+            jitterX,
+            jitterY,
+            writeToScratch: false,
+            writeLayerIndex: s,
+            commitAccumSample: false,
+            presentAccum: false,
+          },
+        });
+        await pm.waitForCompletion();
+
+        pm.render(targetView, width, height, {
+          context: ctx,
+          theme,
+          command: {
+            renderScale: 1.0,
+            stepLimit: 0,
+            loadCheckpoint: false,
+            clearCheckpoint: false,
+            jitterX: 0,
+            jitterY: 0,
+            resolveOnly: true,
+            commitFromScratch: false,
+            commitLayerIndex: s,
+            clearAccum: s === 0,
+            commitAccumSample: true,
+            presentAccum: s === K - 1,
+          },
+        });
+      }
+
+      accum4xPixels = new Uint8Array(
+        await readTextureBytes(shared.device, targetTex, width, height, 4),
+      );
+
+      // Now resolve all 4 cached layers live in a single fs_main pass (simulating 60fps scrub/cycle)
+      pm.render(targetView, width, height, {
+        context: ctx,
+        theme,
+        command: {
+          renderScale: 1.0,
+          stepLimit: 0,
+          loadCheckpoint: false,
+          clearCheckpoint: false,
+          jitterX: 0,
+          jitterY: 0,
+          resolveOnly: true,
+          commitAccumSample: false,
+          presentAccum: false,
+          presentCachedCount: K,
+        },
+      });
+      live4xPixels = new Uint8Array(
+        await readTextureBytes(shared.device, targetTex, width, height, 4),
+      );
+    } finally {
+      targetTex.destroy();
+      pm.destroy();
+    }
+
+    const err = await shared.device.popErrorScope();
+    if (err) {
+      throw new Error(`WebGPU validation error: ${err.message}`);
+    }
+
+    let maxDiff = 0;
+    for (let i = 0; i < accum4xPixels.length; i++) {
+      const d = Math.abs(live4xPixels[i] - accum4xPixels[i]);
+      if (d > maxDiff) maxDiff = d;
+    }
+    if (maxDiff > 1) {
+      throw new Error(
+        `K=4 live fs_main diverged from 4-sample accum_color by ${maxDiff}/255 (expected <= 1)`,
+      );
+    }
+  },
+});
+
+Deno.test({
+  name: 'LinearAA: fs_commit_cached (4 layers in 1 draw) + Samples 4..7 matches uninterrupted 8-sample accum_color within ±1/255',
+  sanitizeOps: false,
+  async fn() {
+    const shared = await getShared();
+    if (!shared) return;
+
+    const width = 64;
+    const height = 64;
+    const maxIter = 200;
+    const K = 4;
+    const totalSamples = 8;
+
+    const ctx = makeBaseContext({
+      cr: -0.745,
+      ci: 0.113,
+      zoom: 0.08,
+      computeMaxIter: maxIter,
+      paletteMaxIter: maxIter,
+    });
+    const theme = makeBaseTheme({
+      surfaceMode: '3d-topography',
+      coloringMode: 'iteration',
+      colorSpace: 'srgb',
+      colorDensity: 24.0,
+      colorPhase: 0.4,
+    });
+
+    shared.device.pushErrorScope('validation');
+    const pm = new PassManager(
+      shared.device,
+      width,
+      height,
+      'rgba8unorm',
+      shared.shaders.mathShader,
+      shared.shaders.resolveShader,
+      shared.shaders.histogramShader,
+      { disableTimestampQueries: true, cacheLayers: K },
+    );
+    const targetTex = shared.device.createTexture({
+      size: [width, height, 1],
+      format: 'rgba8unorm',
+      usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC,
+    });
+    const targetView = targetTex.createView();
+
+    let uninterrupted8x: Uint8Array;
+    let reseeded8x: Uint8Array;
+
+    try {
+      await pm.ensurePipeline(1.0, 0.0, 0.0);
+
+      // 1. Uninterrupted 8-sample accumulation (Samples 0..3 cached in layers 0..3, Samples 4..7 in scratch)
+      for (let s = 0; s < totalSamples; s++) {
+        const [jitterX, jitterY] = getSampleJitterNdc(s, width, height);
+        const inCache = s < K;
+        pm.render(targetView, width, height, {
+          context: ctx,
+          theme,
+          command: {
+            renderScale: 1.0,
+            stepLimit: maxIter,
+            loadCheckpoint: false,
+            clearCheckpoint: true,
+            jitterX,
+            jitterY,
+            writeToScratch: !inCache,
+            writeLayerIndex: inCache ? s : undefined,
+            commitAccumSample: false,
+            presentAccum: false,
+          },
+        });
+        await pm.waitForCompletion();
+
+        pm.render(targetView, width, height, {
+          context: ctx,
+          theme,
+          command: {
+            renderScale: 1.0,
+            stepLimit: 0,
+            loadCheckpoint: false,
+            clearCheckpoint: false,
+            jitterX: 0,
+            jitterY: 0,
+            resolveOnly: true,
+            commitFromScratch: !inCache,
+            commitLayerIndex: inCache ? s : undefined,
+            clearAccum: s === 0,
+            commitAccumSample: true,
+            presentAccum: s === totalSamples - 1,
+          },
+        });
+      }
+      uninterrupted8x = new Uint8Array(
+        await readTextureBytes(shared.device, targetTex, width, height, 4),
+      );
+
+      // 2. Simulate theme-settle re-seed: commit cached layers 0..3 in 1 draw via fs_commit_cached,
+      //    then compute & commit ONLY Samples 4..7 in scratch!
+      pm.render(targetView, width, height, {
+        context: ctx,
+        theme,
+        command: {
+          renderScale: 1.0,
+          stepLimit: 0,
+          loadCheckpoint: false,
+          clearCheckpoint: false,
+          jitterX: 0,
+          jitterY: 0,
+          resolveOnly: true,
+          commitCachedCount: K,
+          clearAccum: true,
+          presentAccum: false,
+        },
+      });
+
+      for (let s = K; s < totalSamples; s++) {
+        const [jitterX, jitterY] = getSampleJitterNdc(s, width, height);
+        pm.render(targetView, width, height, {
+          context: ctx,
+          theme,
+          command: {
+            renderScale: 1.0,
+            stepLimit: maxIter,
+            loadCheckpoint: false,
+            clearCheckpoint: true,
+            jitterX,
+            jitterY,
+            writeToScratch: true,
+            commitAccumSample: false,
+            presentAccum: false,
+          },
+        });
+        await pm.waitForCompletion();
+
+        pm.render(targetView, width, height, {
+          context: ctx,
+          theme,
+          command: {
+            renderScale: 1.0,
+            stepLimit: 0,
+            loadCheckpoint: false,
+            clearCheckpoint: false,
+            jitterX: 0,
+            jitterY: 0,
+            resolveOnly: true,
+            commitFromScratch: true,
+            clearAccum: false,
+            commitAccumSample: true,
+            presentAccum: s === totalSamples - 1,
+          },
+        });
+      }
+      reseeded8x = new Uint8Array(
+        await readTextureBytes(shared.device, targetTex, width, height, 4),
+      );
+    } finally {
+      targetTex.destroy();
+      pm.destroy();
+    }
+
+    const err = await shared.device.popErrorScope();
+    if (err) {
+      throw new Error(`WebGPU validation error: ${err.message}`);
+    }
+
+    let maxDiff = 0;
+    for (let i = 0; i < uninterrupted8x.length; i++) {
+      const d = Math.abs(reseeded8x[i] - uninterrupted8x[i]);
+      if (d > maxDiff) maxDiff = d;
+    }
+    if (maxDiff > 1) {
+      throw new Error(
+        `fs_commit_cached(4) + Samples 4..7 diverged from uninterrupted 8x by ${maxDiff}/255 (expected <= 1)`,
+      );
+    }
+  },
+});
+
+Deno.test({
+  name: 'LinearAA: K=1 fallback fs_commit_cached and fs_main match 1-sample fs_accum_linear within ±1/255',
+  sanitizeOps: false,
+  async fn() {
+    const shared = await getShared();
+    if (!shared) return;
+
+    const width = 64;
+    const height = 64;
+    const maxIter = 200;
+
+    const ctx = makeBaseContext({ computeMaxIter: maxIter, paletteMaxIter: maxIter });
+    const theme = makeBaseTheme({
+      surfaceMode: 'contours',
+      coloringMode: 'log-de',
+      colorSpace: 'oklch',
+    });
+
+    shared.device.pushErrorScope('validation');
+    const pm = new PassManager(
+      shared.device,
+      width,
+      height,
+      'rgba8unorm',
+      shared.shaders.mathShader,
+      shared.shaders.resolveShader,
+      shared.shaders.histogramShader,
+      { disableTimestampQueries: true, cacheLayers: 1 },
+    );
+    const targetTex = shared.device.createTexture({
+      size: [width, height, 1],
+      format: 'rgba8unorm',
+      usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC,
+    });
+    const targetView = targetTex.createView();
+
+    let fsMainPixels: Uint8Array;
+    let commitCached1xPixels: Uint8Array;
+
+    try {
+      await pm.ensurePipeline(1.0, 0.0, 0.0);
+
+      pm.render(targetView, width, height, {
+        context: ctx,
+        theme,
+        command: {
+          renderScale: 1.0,
+          stepLimit: maxIter,
+          loadCheckpoint: false,
+          clearCheckpoint: true,
+          jitterX: 0,
+          jitterY: 0,
+          writeToScratch: false,
+          writeLayerIndex: 0,
+          commitAccumSample: false,
+          presentAccum: false,
+          presentCachedCount: 1,
+        },
+      });
+      await pm.waitForCompletion();
+      fsMainPixels = new Uint8Array(
+        await readTextureBytes(shared.device, targetTex, width, height, 4),
+      );
+
+      pm.render(targetView, width, height, {
+        context: ctx,
+        theme,
+        command: {
+          renderScale: 1.0,
+          stepLimit: 0,
+          loadCheckpoint: false,
+          clearCheckpoint: false,
+          jitterX: 0,
+          jitterY: 0,
+          resolveOnly: true,
+          commitCachedCount: 1,
+          clearAccum: true,
+          presentAccum: true,
+        },
+      });
+      commitCached1xPixels = new Uint8Array(
+        await readTextureBytes(shared.device, targetTex, width, height, 4),
+      );
+    } finally {
+      targetTex.destroy();
+      pm.destroy();
+    }
+
+    const err = await shared.device.popErrorScope();
+    if (err) {
+      throw new Error(`WebGPU validation error: ${err.message}`);
+    }
+
+    let maxDiff = 0;
+    for (let i = 0; i < fsMainPixels.length; i++) {
+      const d = Math.abs(commitCached1xPixels[i] - fsMainPixels[i]);
+      if (d > maxDiff) maxDiff = d;
+    }
+    if (maxDiff > 1) {
+      throw new Error(
+        `K=1 fs_commit_cached diverged from fs_main by ${maxDiff}/255 (expected <= 1)`,
+      );
+    }
+  },
+});

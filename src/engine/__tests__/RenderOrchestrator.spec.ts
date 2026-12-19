@@ -564,4 +564,55 @@ describe('RenderOrchestrator Color Cycling', () => {
     expect(settleFrame?.command.clearAccum).toBe(true);
     expect(settleFrame?.command.writeToScratch).toBe(true);
   });
+
+  it('forwards cacheLayers to scheduler for Kx live cycling and 1-draw settle commit', () => {
+    const orchestrator = new RenderOrchestrator();
+    theme = { ...theme, aaSamples: 8 };
+
+    // Converge to IDLE with cacheLayers = 4
+    let desc = orchestrator.tick(state, theme, makeTiming(1, 5.0), true, 800, 600, 1, true, 16, 4);
+    let safety = 0;
+    while (desc !== null && safety < 32) {
+      desc = orchestrator.tick(state, theme, makeTiming(1, 5.0), true, 800, 600, 1, true, 16, 4);
+      safety++;
+    }
+    expect(desc).toBeNull();
+
+    // Enable color cycling -> 4x live preview
+    const cyclingTheme = { ...theme, colorCycleEnabled: true, colorCycleSpeed: 0.5 };
+    const cycleFrame = orchestrator.tick(
+      state,
+      cyclingTheme,
+      makeTiming(1, 5.0),
+      true,
+      800,
+      600,
+      1,
+      true,
+      16,
+      4,
+    );
+    expect(cycleFrame?.command.resolveOnly).toBe(true);
+    expect(cycleFrame?.command.presentCachedCount).toBe(4);
+
+    // Pause cycling and settle -> 1-draw commitCachedCount = 4 + resume at Sample 4
+    const pausedTheme = { ...theme, colorCycleEnabled: false };
+    orchestrator.tick(state, pausedTheme, makeTiming(1, 5.0), true, 800, 600, 1, true, 16, 4);
+    orchestrator.tick(state, pausedTheme, makeTiming(1, 5.0), true, 800, 600, 1, true, 100, 4);
+    const settleFrame = orchestrator.tick(
+      state,
+      pausedTheme,
+      makeTiming(1, 5.0),
+      true,
+      800,
+      600,
+      1,
+      true,
+      100,
+      4,
+    );
+    expect(settleFrame?.command.commitCachedCount).toBe(4);
+    expect(settleFrame?.command.clearAccum).toBe(true);
+    expect(settleFrame?.command.writeToScratch).toBe(true);
+  });
 });

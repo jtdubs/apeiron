@@ -6,8 +6,8 @@
 struct CameraScaleParams { 
   render_scale: f32,
   debug_view_mode: f32,
-  pad1: f32,
-  pad2: f32,
+  cached_layers: u32,
+  pad2: u32,
 };
 
 struct HistogramCdfBuffer {
@@ -17,6 +17,7 @@ struct HistogramCdfBuffer {
 
 @group(0) @binding(0) var g_buffer: texture_2d<f32>;
 @group(0) @binding(1) var<uniform> camera_scale: CameraScaleParams;
+@group(0) @binding(2) var g_buffer_cache: texture_2d_array<f32>;
 @group(1) @binding(0) var<uniform> params: ResolveUniforms;
 @group(1) @binding(1) var<storage, read> hist_cdf: HistogramCdfBuffer;
 
@@ -134,20 +135,53 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
   // this is a no-op (multiply by 1.0). render_scale comes from the shared
   // camera uniform (group 0 binding 1) — not from the palette buffer.
   let coord = vec2<i32>(floor(in.position.xy * camera_scale.render_scale));
-  let tex_color = textureLoad(g_buffer, coord, 0);
-  let iter = tex_color.r;
-  let de = tex_color.g;
+  let tex0 = textureLoad(g_buffer_cache, coord, 0, 0);
+  let iter0 = tex0.r;
+  let de0 = tex0.g;
 
   // Hoist sentinel-guarded screen-space derivative into uniform control flow
-  // before any non-uniform early returns (required by WGSL/Naga validation).
-  let de_safe = select(0.0, de, iter >= 0.0 && iter < params.max_iter);
+  // before any non-uniform early returns or loops (required by WGSL/Naga validation).
+  let de_safe = select(0.0, de0, iter0 >= 0.0 && iter0 < params.max_iter);
   let de_fwidth = fwidth(de_safe * params.surface_param_a);
 
   if (camera_scale.debug_view_mode > 0.5) {
-    return vec4<f32>(tex_color.rgb, 1.0);
+    return vec4<f32>(tex0.rgb, 1.0);
   }
 
-  return vec4<f32>(resolve_sample_srgb(tex_color, de_fwidth), 1.0);
+  let layer_count = max(camera_scale.cached_layers, 1u);
+  if (layer_count <= 1u) {
+    return vec4<f32>(resolve_sample_srgb(tex0, de_fwidth), 1.0);
+  }
+
+  var sum_lin = vec3<f32>(0.0);
+  for (var i = 0u; i < layer_count; i = i + 1u) {
+    let tex_i = textureLoad(g_buffer_cache, coord, i32(i), 0);
+    let col_i = resolve_sample_srgb(tex_i, de_fwidth);
+    sum_lin += srgb_to_linear(col_i);
+  }
+  return vec4<f32>(tonemap_and_encode(sum_lin / f32(layer_count)), 1.0);
+}
+
+@fragment
+fn fs_commit_cached(in: VertexOutput) -> @location(0) vec4<f32> {
+  let coord = vec2<i32>(floor(in.position.xy * camera_scale.render_scale));
+  let tex0 = textureLoad(g_buffer_cache, coord, 0, 0);
+  let iter0 = tex0.r;
+  let de0 = tex0.g;
+
+  // Hoist sentinel-guarded screen-space derivative into uniform control flow
+  // before any non-uniform branches or loops (required by WGSL/Naga validation).
+  let de_safe = select(0.0, de0, iter0 >= 0.0 && iter0 < params.max_iter);
+  let de_fwidth = fwidth(de_safe * params.surface_param_a);
+
+  let layer_count = max(camera_scale.cached_layers, 1u);
+  var sum_lin = vec3<f32>(0.0);
+  for (var i = 0u; i < layer_count; i = i + 1u) {
+    let tex_i = textureLoad(g_buffer_cache, coord, i32(i), 0);
+    let col_i = resolve_sample_srgb(tex_i, de_fwidth);
+    sum_lin += srgb_to_linear(col_i);
+  }
+  return vec4<f32>(sum_lin, f32(layer_count));
 }
 
 @fragment

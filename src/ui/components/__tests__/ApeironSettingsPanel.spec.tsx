@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { render, fireEvent, cleanup } from '@testing-library/react';
+import { render, fireEvent, cleanup, within } from '@testing-library/react';
 import { ApeironSettingsPanel } from '../ApeironSettingsPanel';
 import { renderStore, THEMES } from '../../stores/renderStore';
 
@@ -20,6 +20,8 @@ describe('ApeironSettingsPanel Visual Craft Controls', () => {
       colorCycleSpeed: 0.15,
       colorPhase: 0.0,
       aaSamples: 16,
+      liveCacheMode: 'auto',
+      resolvedLiveCacheLayers: 4,
     });
   });
 
@@ -149,10 +151,11 @@ describe('ApeironSettingsPanel Visual Craft Controls', () => {
 
   it('selects live Anti-Aliasing sample count (4x / 8x / 16x / 32x) without bumping themeVersion', () => {
     const { getByRole } = render(<ApeironSettingsPanel />);
-    const btn4 = getByRole('button', { name: '4×' });
-    const btn8 = getByRole('button', { name: '8×' });
-    const btn16 = getByRole('button', { name: '16×' });
-    const btn32 = getByRole('button', { name: '32×' });
+    const aaGroup = within(getByRole('group', { name: 'Anti-Aliasing' }));
+    const btn4 = aaGroup.getByRole('button', { name: '4×' });
+    const btn8 = aaGroup.getByRole('button', { name: '8×' });
+    const btn16 = aaGroup.getByRole('button', { name: '16×' });
+    const btn32 = aaGroup.getByRole('button', { name: '32×' });
 
     expect(btn16.getAttribute('aria-pressed')).toBe('true');
     expect(btn32.getAttribute('aria-pressed')).toBe('false');
@@ -169,6 +172,32 @@ describe('ApeironSettingsPanel Visual Craft Controls', () => {
     expect(renderStore.getState().aaSamples).toBe(4);
     expect(btn4.getAttribute('aria-pressed')).toBe('true');
     expect(btn8.getAttribute('aria-pressed')).toBe('false');
+    expect(renderStore.getState().themeVersion).toBe(startThemeVersion);
+  });
+
+  it('selects Live Preview AA mode (Auto / 1x / 4x / 8x) without bumping themeVersion', () => {
+    const { getByRole } = render(<ApeironSettingsPanel />);
+    const cacheGroup = within(getByRole('group', { name: 'Live Preview AA' }));
+    const btnAuto = cacheGroup.getByRole('button', { name: 'Auto (4×)' });
+    const btn1 = cacheGroup.getByRole('button', { name: '1×' });
+    const btn4 = cacheGroup.getByRole('button', { name: '4×' });
+    const btn8 = cacheGroup.getByRole('button', { name: '8×' });
+
+    expect(btnAuto.getAttribute('aria-pressed')).toBe('true');
+    expect(btn8.getAttribute('aria-pressed')).toBe('false');
+
+    const startThemeVersion = renderStore.getState().themeVersion;
+
+    fireEvent.click(btn8);
+    expect(renderStore.getState().liveCacheMode).toBe(8);
+    expect(btn8.getAttribute('aria-pressed')).toBe('true');
+    expect(btnAuto.getAttribute('aria-pressed')).toBe('false');
+    expect(renderStore.getState().themeVersion).toBe(startThemeVersion);
+
+    fireEvent.click(btn1);
+    expect(renderStore.getState().liveCacheMode).toBe(1);
+    expect(btn1.getAttribute('aria-pressed')).toBe('true');
+    expect(btn4.getAttribute('aria-pressed')).toBe('false');
     expect(renderStore.getState().themeVersion).toBe(startThemeVersion);
   });
 });

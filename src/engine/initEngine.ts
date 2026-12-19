@@ -17,6 +17,8 @@ import {
 
 export interface InitEngineOptions {
   onDeviceLost?: (info: WebGPUErrorInfo) => void;
+  cacheLayers?: number;
+  onCacheLayersChanged?: (layers: number) => void;
 }
 
 export interface ApeironEngine {
@@ -34,7 +36,9 @@ export interface ApeironEngine {
     orbitsOverride?: DeepZoomOrbitPayload,
     options?: OffscreenExportOptions,
   ) => Promise<OffscreenExportResult>;
-  resize: () => void;
+  resize: (cacheLayers?: number) => void;
+  getCacheLayers: () => number;
+  setCacheLayers: (layers: number) => void;
   destroy: () => void;
   getMathPassMs: () => number;
   getMathPassTiming: () => MathPassTiming;
@@ -156,6 +160,10 @@ export async function initEngine(
       compiledMathShaderCode,
       resolveShaderCode,
       histogramShaderCode,
+      {
+        cacheLayers: options?.cacheLayers,
+        onCacheLayersChanged: options?.onCacheLayersChanged,
+      },
     );
   }
 
@@ -190,7 +198,7 @@ export async function initEngine(
     );
   };
 
-  const resize = () => {
+  const resize = (cacheLayers?: number) => {
     if (context && canvas) {
       context.configure({
         device,
@@ -198,8 +206,18 @@ export async function initEngine(
         alphaMode: 'opaque',
       });
       if (passManager) {
-        passManager.initGBuffer(canvas.width, canvas.height);
+        passManager.initGBuffer(canvas.width, canvas.height, cacheLayers);
       }
+    }
+  };
+
+  const getCacheLayers = () => {
+    return passManager ? passManager.getCacheLayers() : 1;
+  };
+
+  const setCacheLayers = (layers: number) => {
+    if (passManager && canvas) {
+      passManager.initGBuffer(canvas.width, canvas.height, layers);
     }
   };
 
@@ -242,6 +260,8 @@ export async function initEngine(
     setDeepZoomOrbits,
     exportStill,
     resize,
+    getCacheLayers,
+    setCacheLayers,
     destroy,
     getMathPassMs,
     getMathPassTiming,

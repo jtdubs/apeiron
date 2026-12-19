@@ -66,12 +66,20 @@ export interface ExecutionCommand {
    * ResolveUniforms.color_phase via a 4-byte writeBuffer during zero-DOM 60fps color cycling.
    */
   colorPhaseOverride?: number;
-  /** Target `gBufferTextureB` (scratch) instead of `gBufferTextureA` (`g_buffer_0`) for compute. */
+  /** Target `gBufferScratchTexture` instead of `gBufferCacheTexture` for compute. */
   writeToScratch?: boolean;
+  /** Target layer index `0..K-1` in `gBufferCacheTexture` when `!writeToScratch` (default `0`). */
+  writeLayerIndex?: number;
   /** Run `fs_accum_linear` into `accumColorTexture` (additive linear-RGB accumulation). */
   commitAccumSample?: boolean;
-  /** When committing an accumulated sample, read `gBufferTextureB` instead of `gBufferTextureA`. */
+  /** When committing an accumulated sample, read `gBufferScratchTexture` instead of `gBufferCacheTexture`. */
   commitFromScratch?: boolean;
+  /** Layer index `0..K-1` in `gBufferCacheTexture` to commit via `fs_accum_linear` when `!commitFromScratch` (default `0`). */
+  commitLayerIndex?: number;
+  /** When `> 0`, run `fs_commit_cached` over layers `0..count-1` of `gBufferCacheTexture` into `accumColorTexture`. */
+  commitCachedCount?: number;
+  /** Number of cached layers (`1..K`) to resolve live in `fs_main` when `!presentAccum` (default `1`). */
+  presentCachedCount?: number;
   /** When committing an accumulated sample, clear `accumColorTexture` to (0, 0, 0, 0) instead of loading. */
   clearAccum?: boolean;
   /** Present `accumColorTexture` via `fs_present_accum` instead of direct `fs_main` from G-Buffer. */

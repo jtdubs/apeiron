@@ -1,6 +1,7 @@
 import React, { useEffect, useRef } from 'react';
 import { initEngine } from '../../engine/initEngine';
 import type { ApeironEngine } from '../../engine/initEngine';
+import { readRuntimeCacheCapabilities, resolveLiveCacheLayers } from '../../engine/liveCacheBudget';
 import { classifyWebGPUError } from '../../engine/webgpuSupport';
 
 import mathAccumWgsl from '../../engine/generated/core_compute.bundled.wgsl?raw';
@@ -59,6 +60,34 @@ export const ApeironViewport: React.FC = () => {
     let cssWidth = initialRect.width > 0 ? initialRect.width : window.innerWidth;
     let cssHeight = initialRect.height > 0 ? initialRect.height : window.innerHeight;
     let canvasSizeVersion = 0;
+    let lastLiveCacheMode = renderStore.getState().liveCacheMode;
+
+    const syncLiveCacheLayers = (
+      engine: ApeironEngine,
+      width: number,
+      height: number,
+      isResize: boolean,
+    ) => {
+      const caps = readRuntimeCacheCapabilities(engine.device);
+      const targetLayers = resolveLiveCacheLayers(
+        renderStore.getState().liveCacheMode,
+        width,
+        height,
+        caps,
+      );
+      const prevLayers = engine.getCacheLayers();
+      if (isResize) {
+        engine.resize(targetLayers);
+        renderStore.getState().setResolvedLiveCacheLayers(engine.getCacheLayers());
+        canvasSizeVersion++;
+      } else if (targetLayers !== prevLayers) {
+        engine.setCacheLayers(targetLayers);
+        renderStore.getState().setResolvedLiveCacheLayers(engine.getCacheLayers());
+        canvasSizeVersion++;
+      } else {
+        renderStore.getState().setResolvedLiveCacheLayers(prevLayers);
+      }
+    };
 
     // Set canvas to full native resolution immediately on mount.
     const dpr = window.devicePixelRatio || 1;
@@ -364,6 +393,11 @@ export const ApeironViewport: React.FC = () => {
               engineRef.current = null;
               viewportStore.getState().setEngineError(info);
             },
+            onCacheLayersChanged: (layers) => {
+              if (!isMounted) return;
+              renderStore.getState().setResolvedLiveCacheLayers(layers);
+              canvasSizeVersion++;
+            },
           },
         );
         if (!isMounted || isDeviceLost) {
@@ -371,6 +405,7 @@ export const ApeironViewport: React.FC = () => {
           return;
         }
         engineRef.current = engine;
+        syncLiveCacheLayers(engine, canvas.width, canvas.height, false);
         if (viewportStore.getState().engineError !== null) {
           viewportStore.getState().setEngineError(null);
         }
@@ -435,6 +470,7 @@ export const ApeironViewport: React.FC = () => {
             canvasSizeVersion,
             engine.didLastFrameDispatch(),
             dt,
+            engine.getCacheLayers(),
           );
 
           const pausedPhase = orchestrator.consumePausedColorPhase();
@@ -800,6 +836,13 @@ export const ApeironViewport: React.FC = () => {
     };
     const onRenderStoreChange = () => {
       syncCursor();
+      const nextLiveCacheMode = renderStore.getState().liveCacheMode;
+      if (nextLiveCacheMode !== lastLiveCacheMode) {
+        lastLiveCacheMode = nextLiveCacheMode;
+        if (engineRef.current) {
+          syncLiveCacheLayers(engineRef.current, canvas.width, canvas.height, false);
+        }
+      }
       deepZoomOrchestrator.notifyStateChanged();
     };
     const unsubViewport = viewportStore.subscribe(onViewportStoreChange);
@@ -824,8 +867,11 @@ export const ApeironViewport: React.FC = () => {
             const newDpr = window.devicePixelRatio || 1;
             canvas.width = Math.max(1, Math.floor(cssWidth * newDpr));
             canvas.height = Math.max(1, Math.floor(cssHeight * newDpr));
-            engineRef.current?.resize();
-            canvasSizeVersion++;
+            if (engineRef.current) {
+              syncLiveCacheLayers(engineRef.current, canvas.width, canvas.height, true);
+            } else {
+              canvasSizeVersion++;
+            }
           }, 150);
         }
       }

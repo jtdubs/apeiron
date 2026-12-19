@@ -11,9 +11,11 @@ describe('renderStore', () => {
     rs.setColorCycleEnabled(false);
     rs.setColorCycleSpeed(0.15);
     rs.setAaSamples(16);
+    rs.setLiveCacheMode('auto');
+    rs.setResolvedLiveCacheLayers(1);
   });
 
-  it('persists colorSpace, aoStrength, rimIntensity, aaSamples, and colorCycleSpeed while excluding colorCycleEnabled', () => {
+  it('persists colorSpace, aoStrength, rimIntensity, aaSamples, liveCacheMode, and colorCycleSpeed while excluding transient fields', () => {
     const rs = renderStore.getState();
     rs.setColorSpace('oklch');
     rs.setAoStrength(0.65);
@@ -21,6 +23,8 @@ describe('renderStore', () => {
     rs.setColorCycleSpeed(0.4);
     rs.setColorCycleEnabled(true);
     rs.setAaSamples(32);
+    rs.setLiveCacheMode(4);
+    rs.setResolvedLiveCacheLayers(4);
 
     const raw = localStorage.getItem('apeiron-render-store');
     expect(raw).toBeTruthy();
@@ -31,10 +35,12 @@ describe('renderStore', () => {
     expect(parsed.state.rimIntensity).toBe(0.45);
     expect(parsed.state.colorCycleSpeed).toBe(0.4);
     expect(parsed.state.aaSamples).toBe(32);
+    expect(parsed.state.liveCacheMode).toBe(4);
     expect(parsed.state.colorCycleEnabled).toBeUndefined();
+    expect(parsed.state.resolvedLiveCacheLayers).toBeUndefined();
   });
 
-  it('bumps themeVersion on visual setters and skips bumping on colorCycle and aaSamples setters', () => {
+  it('bumps themeVersion on visual setters and skips bumping on colorCycle, aaSamples, and liveCache setters', () => {
     const startVersion = renderStore.getState().themeVersion;
 
     renderStore.getState().setColorSpace('oklch');
@@ -52,7 +58,11 @@ describe('renderStore', () => {
     renderStore.getState().setColorCycleEnabled(true);
     renderStore.getState().setColorCycleSpeed(0.5);
     renderStore.getState().setAaSamples(8);
+    renderStore.getState().setLiveCacheMode(8);
+    renderStore.getState().setResolvedLiveCacheLayers(4);
     expect(renderStore.getState().aaSamples).toBe(8);
+    expect(renderStore.getState().liveCacheMode).toBe(8);
+    expect(renderStore.getState().resolvedLiveCacheLayers).toBe(4);
     expect(renderStore.getState().themeVersion).toBe(startVersion + 4);
   });
 });

@@ -808,4 +808,335 @@ describe('ProgressiveRenderScheduler', () => {
     );
     expect(afterSettle).toBeNull();
   });
+
+  it('routes Samples 0..K-1 into cache layers, serves Kx live preview, and resumes at Sample K on settle (or settles immediately if aaSamples <= K)', () => {
+    const ctx = createMockContext({ computeMaxIter: 500, paletteMaxIter: 500 });
+    const K = 4;
+
+    // Sample 0 -> Layer 0
+    const s0 = scheduler.update(
+      ctx,
+      false,
+      false,
+      0,
+      1,
+      1.0,
+      1920,
+      1080,
+      500,
+      false,
+      true,
+      false,
+      8,
+      16,
+      K,
+    );
+    expect(s0?.writeToScratch).toBe(false);
+    expect(s0?.writeLayerIndex).toBe(0);
+
+    // Sample 0 finishes -> commits Layer 0, starts Sample 1 in Layer 1
+    const s1 = scheduler.update(
+      ctx,
+      false,
+      false,
+      0,
+      1,
+      1.0,
+      1920,
+      1080,
+      500,
+      true,
+      true,
+      false,
+      8,
+      16,
+      K,
+    );
+    expect(scheduler.getCachedSampleCount()).toBe(1);
+    expect(s1?.commitAccumSample).toBe(true);
+    expect(s1?.commitFromScratch).toBe(false);
+    expect(s1?.commitLayerIndex).toBe(0);
+    expect(s1?.writeToScratch).toBe(false);
+    expect(s1?.writeLayerIndex).toBe(1);
+
+    // Sample 1 finishes -> commits Layer 1, starts Sample 2 in Layer 2
+    const s2 = scheduler.update(
+      ctx,
+      false,
+      false,
+      0,
+      1,
+      1.0,
+      1920,
+      1080,
+      500,
+      true,
+      true,
+      false,
+      8,
+      16,
+      K,
+    );
+    expect(scheduler.getCachedSampleCount()).toBe(2);
+    expect(s2?.commitFromScratch).toBe(false);
+    expect(s2?.commitLayerIndex).toBe(1);
+    expect(s2?.writeToScratch).toBe(false);
+    expect(s2?.writeLayerIndex).toBe(2);
+
+    // Mid-sample continuation of Sample 2 stays on Layer 2
+    const s2Cont = scheduler.update(
+      ctx,
+      false,
+      false,
+      0,
+      1,
+      1.0,
+      1920,
+      1080,
+      500,
+      false,
+      true,
+      false,
+      8,
+      16,
+      K,
+    );
+    expect(s2Cont?.writeToScratch).toBe(false);
+    expect(s2Cont?.writeLayerIndex).toBe(2);
+    expect(s2Cont?.clearCheckpoint).toBe(false);
+
+    // Sample 2 finishes -> commits Layer 2, starts Sample 3 in Layer 3
+    const s3 = scheduler.update(
+      ctx,
+      false,
+      false,
+      0,
+      1,
+      1.0,
+      1920,
+      1080,
+      500,
+      true,
+      true,
+      false,
+      8,
+      16,
+      K,
+    );
+    expect(scheduler.getCachedSampleCount()).toBe(3);
+    expect(s3?.commitLayerIndex).toBe(2);
+    expect(s3?.writeToScratch).toBe(false);
+    expect(s3?.writeLayerIndex).toBe(3);
+
+    // Sample 3 finishes -> commits Layer 3, starts Sample 4 in scratch
+    const s4 = scheduler.update(
+      ctx,
+      false,
+      false,
+      0,
+      1,
+      1.0,
+      1920,
+      1080,
+      500,
+      true,
+      true,
+      false,
+      8,
+      16,
+      K,
+    );
+    expect(scheduler.getCachedSampleCount()).toBe(4);
+    expect(s4?.commitFromScratch).toBe(false);
+    expect(s4?.commitLayerIndex).toBe(3);
+    expect(s4?.writeToScratch).toBe(true);
+    expect(s4?.writeLayerIndex).toBeUndefined();
+
+    // Theme scrub while 4 layers are cached -> 60fps 4x live preview
+    const scrub = scheduler.update(
+      ctx,
+      false,
+      false,
+      0,
+      2,
+      1.0,
+      1920,
+      1080,
+      500,
+      true,
+      true,
+      false,
+      8,
+      16,
+      K,
+    );
+    expect(scrub?.resolveOnly).toBe(true);
+    expect(scrub?.presentAccum).toBe(false);
+    expect(scrub?.presentCachedCount).toBe(4);
+
+    // Settle after debounce with aaSamples = 8 -> 1-draw commitCachedCount = 4 + resume directly at Sample 4 in scratch!
+    const settle8 = scheduler.update(
+      ctx,
+      false,
+      false,
+      0,
+      2,
+      1.0,
+      1920,
+      1080,
+      500,
+      true,
+      true,
+      false,
+      8,
+      THEME_SETTLE_DEBOUNCE_MS,
+      K,
+    );
+    expect(settle8?.resolveOnly).toBeFalsy();
+    expect(settle8?.commitCachedCount).toBe(4);
+    expect(settle8?.clearAccum).toBe(true);
+    expect(settle8?.presentAccum).toBe(true);
+    expect(settle8?.writeToScratch).toBe(true);
+    expect(settle8?.clearCheckpoint).toBe(true);
+    expect(scheduler.getAccumulationCount()).toBe(4);
+
+    // Scrub again and settle with aaSamples = 4 (<= K) -> resolveOnly commitCachedCount = 4, ZERO recomputation!
+    scheduler.update(ctx, false, false, 0, 3, 1.0, 1920, 1080, 500, true, true, false, 4, 16, K);
+    const settle4 = scheduler.update(
+      ctx,
+      false,
+      false,
+      0,
+      3,
+      1.0,
+      1920,
+      1080,
+      500,
+      true,
+      true,
+      false,
+      4,
+      THEME_SETTLE_DEBOUNCE_MS,
+      K,
+    );
+    expect(settle4?.resolveOnly).toBe(true);
+    expect(settle4?.commitCachedCount).toBe(4);
+    expect(settle4?.clearAccum).toBe(true);
+    expect(settle4?.presentAccum).toBe(true);
+    expect(scheduler.getAccumulationCount()).toBe(4);
+
+    // Next tick is IDLE (null)
+    expect(
+      scheduler.update(ctx, false, false, 0, 3, 1.0, 1920, 1080, 500, true, true, false, 4, 16, K),
+    ).toBeNull();
+  });
+
+  it('resumes from IDLE into cache layers when aaSamples increases below K, and rolls back cachedSampleCount on skipped dispatch', () => {
+    const ctx = createMockContext();
+    const K = 4;
+
+    // Converge to IDLE at aaSamples = 2 (Samples 0 & 1 cached)
+    let cmd = scheduler.update(
+      ctx,
+      false,
+      false,
+      0,
+      1,
+      1.0,
+      1920,
+      1080,
+      200,
+      true,
+      true,
+      false,
+      2,
+      16,
+      K,
+    );
+    while (cmd !== null) {
+      cmd = scheduler.update(
+        ctx,
+        false,
+        false,
+        0,
+        1,
+        1.0,
+        1920,
+        1080,
+        200,
+        true,
+        true,
+        false,
+        2,
+        16,
+        K,
+      );
+    }
+    expect(scheduler.getAccumulationCount()).toBe(2);
+    expect(scheduler.getCachedSampleCount()).toBe(2);
+
+    // Increase aaSamples to 4 -> Sample 2 writes to Layer 2 (not scratch!)
+    const resume2 = scheduler.update(
+      ctx,
+      false,
+      false,
+      0,
+      1,
+      1.0,
+      1920,
+      1080,
+      200,
+      true,
+      true,
+      false,
+      4,
+      16,
+      K,
+    );
+    expect(resume2?.writeToScratch).toBe(false);
+    expect(resume2?.writeLayerIndex).toBe(2);
+
+    // Sample 2 finishes -> advances to Sample 3 in Layer 3
+    const s3 = scheduler.update(
+      ctx,
+      false,
+      false,
+      0,
+      1,
+      1.0,
+      1920,
+      1080,
+      200,
+      true,
+      true,
+      false,
+      4,
+      16,
+      K,
+    );
+    expect(s3?.writeToScratch).toBe(false);
+    expect(s3?.writeLayerIndex).toBe(3);
+    expect(scheduler.getCachedSampleCount()).toBe(3);
+
+    // If s3 dispatch was skipped (didLastFrameDispatch = false), cachedSampleCount rolls back to 2
+    const retryS3 = scheduler.update(
+      ctx,
+      false,
+      false,
+      0,
+      1,
+      1.0,
+      1920,
+      1080,
+      200,
+      true,
+      false,
+      false,
+      4,
+      16,
+      K,
+    );
+    expect(retryS3?.writeLayerIndex).toBe(3);
+    expect(scheduler.getCachedSampleCount()).toBe(3);
+  });
 });

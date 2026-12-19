@@ -17,7 +17,7 @@ import {
 } from '../../../util/floatExp';
 
 // Mock the WebGPU engine initialization since it crashes in JSDOM (no virtual GPU adapter)
-const { renderFrameMock, exportStillMock, initEngineMock } = vi.hoisted(() => {
+const { renderFrameMock, exportStillMock, setCacheLayersMock, initEngineMock } = vi.hoisted(() => {
   const renderFrameMock = vi.fn();
   const exportStillMock = vi.fn().mockResolvedValue({
     pixels: new Uint8ClampedArray(16),
@@ -25,25 +25,43 @@ const { renderFrameMock, exportStillMock, initEngineMock } = vi.hoisted(() => {
     height: 2,
     tilesRendered: 1,
   });
+  let currentCacheLayers = 1;
+  const setCacheLayersMock = vi.fn((layers: number) => {
+    currentCacheLayers = layers;
+  });
   return {
     renderFrameMock,
     exportStillMock,
-    initEngineMock: vi.fn().mockResolvedValue({
-      renderFrame: renderFrameMock,
-      setDeepZoomOrbits: vi.fn(),
-      exportStill: exportStillMock,
-      resize: vi.fn(),
-      destroy: vi.fn(),
-      getMathPassMs: vi.fn().mockReturnValue(14),
-      getMathPassTiming: vi.fn().mockReturnValue({
-        sampleId: 1,
-        gpuMs: 14,
-        stepLimit: 1000,
-        isFirstSlice: false,
-      }),
-      isIterationTargetMet: vi.fn().mockReturnValue(true),
-      didLastFrameDispatch: vi.fn().mockReturnValue(true),
-      setOnGlitchesDetected: vi.fn(),
+    setCacheLayersMock,
+    initEngineMock: vi.fn().mockImplementation(async () => {
+      currentCacheLayers = 1;
+      return {
+        device: {
+          limits: {
+            maxStorageBufferBindingSize: 128 * 1024 * 1024,
+            maxTextureArrayLayers: 256,
+          },
+        },
+        renderFrame: renderFrameMock,
+        setDeepZoomOrbits: vi.fn(),
+        exportStill: exportStillMock,
+        resize: vi.fn((layers?: number) => {
+          if (layers !== undefined) currentCacheLayers = layers;
+        }),
+        getCacheLayers: vi.fn(() => currentCacheLayers),
+        setCacheLayers: setCacheLayersMock,
+        destroy: vi.fn(),
+        getMathPassMs: vi.fn().mockReturnValue(14),
+        getMathPassTiming: vi.fn().mockReturnValue({
+          sampleId: 1,
+          gpuMs: 14,
+          stepLimit: 1000,
+          isFirstSlice: false,
+        }),
+        isIterationTargetMet: vi.fn().mockReturnValue(true),
+        didLastFrameDispatch: vi.fn().mockReturnValue(true),
+        setOnGlitchesDetected: vi.fn(),
+      };
     }),
   };
 });
@@ -115,6 +133,10 @@ describe('ApeironViewport Orchestration', () => {
       lastNucleusResult: null,
       engineError: null,
       isTelemetryOpen: false,
+    });
+    renderStore.setState({
+      liveCacheMode: 'auto',
+      resolvedLiveCacheLayers: 1,
     });
   });
 
@@ -668,10 +690,18 @@ describe('ApeironViewport Orchestration', () => {
       ) => {
         options?.onDeviceLost?.(createWebGPUErrorInfo('device-lost', 'Lost during init'));
         return {
+          device: {
+            limits: {
+              maxStorageBufferBindingSize: 128 * 1024 * 1024,
+              maxTextureArrayLayers: 256,
+            },
+          },
           renderFrame: lostEngineRenderFrame,
           setDeepZoomOrbits: vi.fn(),
           exportStill: vi.fn(),
           resize: vi.fn(),
+          getCacheLayers: vi.fn().mockReturnValue(1),
+          setCacheLayers: vi.fn(),
           destroy: lostEngineDestroy,
           getMathPassMs: vi.fn().mockReturnValue(14),
           getMathPassTiming: vi.fn().mockReturnValue({
@@ -890,5 +920,40 @@ describe('ApeironViewport Orchestration', () => {
 
     encodeSpy.mockRestore();
     downloadSpy.mockRestore();
+  });
+
+  it('reallocates cache layers on liveCacheMode change and handles async OOM fallback via onCacheLayersChanged', async () => {
+    render(<ApeironViewport />);
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(renderStore.getState().resolvedLiveCacheLayers).toBe(1);
+
+    // Switching liveCacheMode to 4 calls setCacheLayers(4) and updates resolvedLiveCacheLayers
+    act(() => {
+      renderStore.getState().setLiveCacheMode(4);
+    });
+    expect(setCacheLayersMock).toHaveBeenCalledWith(4);
+    expect(renderStore.getState().resolvedLiveCacheLayers).toBe(4);
+
+    // Next frame should restart Sample 0 on layer 0 due to canvasSizeVersion bump
+    renderFrameMock.mockClear();
+    act(() => {
+      vi.advanceTimersByTime(16);
+    });
+    expect(renderFrameMock).toHaveBeenCalled();
+    const firstCmd = (renderFrameMock.mock.calls[0][0] as RenderFrameDescriptor).command;
+    expect(firstCmd.loadCheckpoint).toBe(false);
+    expect(firstCmd.writeLayerIndex).toBe(0);
+
+    // Async OOM callback downgrades resolvedLiveCacheLayers to 1
+    const options = initEngineMock.mock.calls[0]?.[4] as InitEngineOptions | undefined;
+    expect(options?.onCacheLayersChanged).toBeTypeOf('function');
+    act(() => {
+      options!.onCacheLayersChanged!(1);
+    });
+    expect(renderStore.getState().resolvedLiveCacheLayers).toBe(1);
   });
 });

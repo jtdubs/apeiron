@@ -34,6 +34,7 @@ export function contextsEqual(a: MathContext, b: MathContext): boolean {
 
 interface SchedulerSnapshot {
   accumulationCount: number;
+  cachedSampleCount: number;
   isDeepening: boolean;
   isFirstSlice: boolean;
   isSettled: boolean;
@@ -50,6 +51,7 @@ interface SchedulerSnapshot {
 
 export class ProgressiveRenderScheduler {
   private accumulationCount = 0;
+  private cachedSampleCount = 0;
   private isDeepening = true;
   private isFirstSlice = true;
   private isSettled = false;
@@ -209,6 +211,10 @@ export class ProgressiveRenderScheduler {
     return this.accumulationCount;
   }
 
+  public getCachedSampleCount(): number {
+    return this.cachedSampleCount;
+  }
+
   public getIsDeepening(): boolean {
     return this.isDeepening;
   }
@@ -278,6 +284,7 @@ export class ProgressiveRenderScheduler {
     isColorCycling: boolean = false,
     aaSamples: number = 16,
     dtMs: number = 0,
+    cacheLayers: number = 1,
   ): ExecutionCommand | null {
     // If the previous compute command was skipped by PassManager (e.g. cold async pipeline
     // still compiling), roll back the uncommitted transition so the next frame replays the
@@ -285,6 +292,7 @@ export class ProgressiveRenderScheduler {
     // belonging to the previous math mode or bookmark.
     if (!didLastFrameDispatch && this.pendingRollback) {
       this.accumulationCount = this.pendingRollback.accumulationCount;
+      this.cachedSampleCount = this.pendingRollback.cachedSampleCount;
       this.isDeepening = this.pendingRollback.isDeepening;
       this.isFirstSlice = this.pendingRollback.isFirstSlice;
       this.isSettled = this.pendingRollback.isSettled;
@@ -303,6 +311,7 @@ export class ProgressiveRenderScheduler {
 
     const preState: SchedulerSnapshot = {
       accumulationCount: this.accumulationCount,
+      cachedSampleCount: this.cachedSampleCount,
       isDeepening: this.isDeepening,
       isFirstSlice: this.isFirstSlice,
       isSettled: this.isSettled,
@@ -318,6 +327,7 @@ export class ProgressiveRenderScheduler {
     };
 
     const effectiveAaSamples = Math.max(1, Math.floor(aaSamples));
+    const effectiveCacheLayers = Math.max(1, Math.floor(cacheLayers));
     const isDebugView = context.debugViewMode > 0.5;
     const safeDtMs = Math.max(0, Number.isFinite(dtMs) ? dtMs : 0);
 
@@ -334,9 +344,10 @@ export class ProgressiveRenderScheduler {
 
     const themeChanged = this.lastThemeVersion !== themeVersion;
 
-    // ── 1. Invalidated or Interactive (Sample 0 / Direct g_buffer_0) ─────────
+    // ── 1. Invalidated or Interactive (Sample 0 / Direct cache layer 0) ──────
     if (invalidated || isInteracting) {
       this.accumulationCount = 0;
+      this.cachedSampleCount = 0;
       this.isDeepening = true;
       this.isFirstSlice = true;
       this.isSettled = false;
@@ -365,17 +376,19 @@ export class ProgressiveRenderScheduler {
           jitterX: 0,
           jitterY: 0,
           writeToScratch: false,
+          writeLayerIndex: 0,
           commitAccumSample: false,
           commitFromScratch: false,
           clearAccum: false,
           presentAccum: false,
+          presentCachedCount: 1,
           skipHistogramDispatch: false,
         },
         preState,
       );
     }
 
-    // ── 2. DEEPENING (Sample 0 in g_buffer_0) ────────────────────────────────
+    // ── 2. DEEPENING (Sample 0 in cache layer 0) ─────────────────────────────
     if (this.isDeepening) {
       if (!isTargetMet) {
         if (this.getPipelineMode(false, isWorkerBusy) === 'REBASING_WAIT') {
@@ -397,18 +410,21 @@ export class ProgressiveRenderScheduler {
             jitterX: 0,
             jitterY: 0,
             writeToScratch: false,
+            writeLayerIndex: 0,
             commitAccumSample: false,
             commitFromScratch: false,
             clearAccum: false,
             presentAccum: false,
+            presentCachedCount: 1,
             skipHistogramDispatch: false,
           },
           preState,
         );
       }
 
-      // Sample 0 just completed in g_buffer_0.
+      // Sample 0 just completed in cache layer 0.
       this.isDeepening = false;
+      this.cachedSampleCount = Math.min(effectiveCacheLayers, Math.max(this.cachedSampleCount, 1));
       this.lastContext = context;
       this.lastCanvasSizeVersion = canvasSizeVersion;
       this.lastThemeVersion = themeVersion;
@@ -444,6 +460,7 @@ export class ProgressiveRenderScheduler {
           commitFromScratch: false,
           clearAccum: false,
           presentAccum: false,
+          presentCachedCount: Math.max(1, this.cachedSampleCount),
           skipHistogramDispatch: false,
         };
       }
@@ -466,6 +483,7 @@ export class ProgressiveRenderScheduler {
           writeToScratch: false,
           commitAccumSample: true,
           commitFromScratch: false,
+          commitLayerIndex: 0,
           clearAccum: true,
           presentAccum: true,
           skipHistogramDispatch: false,
@@ -478,7 +496,7 @@ export class ProgressiveRenderScheduler {
         return null;
       }
 
-      // Commit Sample 0 from g_buffer_0 into accum_color and start Sample 1 in g_buffer_scratch.
+      // Commit Sample 0 from layer 0 into accum_color and start Sample 1 in layer 1 (or scratch if K=1).
       this.accumulationCount = 1;
       this.isSettled = false;
       this.isThemePreview = false;
@@ -486,6 +504,7 @@ export class ProgressiveRenderScheduler {
       this.isFirstSlice = true;
       this.wasColorCycling = false;
       this.computeR2Jitter(1, canvasWidth, canvasHeight);
+      const nextWriteToScratch = 1 >= effectiveCacheLayers;
 
       return this.emitComputeCommand(
         context,
@@ -500,9 +519,11 @@ export class ProgressiveRenderScheduler {
           clearCheckpoint: true,
           jitterX: this.cycleJitterX,
           jitterY: this.cycleJitterY,
-          writeToScratch: true,
+          writeToScratch: nextWriteToScratch,
+          writeLayerIndex: nextWriteToScratch ? undefined : 1,
           commitAccumSample: true,
           commitFromScratch: false,
+          commitLayerIndex: 0,
           clearAccum: true,
           presentAccum: true,
           skipHistogramDispatch: false,
@@ -529,13 +550,16 @@ export class ProgressiveRenderScheduler {
           commitFromScratch: false,
           clearAccum: false,
           presentAccum: false,
+          presentCachedCount: 1,
           skipHistogramDispatch: false,
         };
       }
       return null;
     }
 
-    // ── 4. Instant 60fps Theme Scrubbing & Color Cycling (g_buffer_0 preview) ─
+    // ── 4. Instant 60fps Theme Scrubbing & Color Cycling (K-layer live cache) ─
+    const liveCachedCount = Math.min(effectiveCacheLayers, Math.max(1, this.cachedSampleCount));
+
     if (themeChanged || isColorCycling) {
       this.lastThemeVersion = themeVersion;
       this.isThemePreview = true;
@@ -555,6 +579,7 @@ export class ProgressiveRenderScheduler {
         commitFromScratch: false,
         clearAccum: false,
         presentAccum: false,
+        presentCachedCount: liveCachedCount,
         skipHistogramDispatch: false,
       };
     }
@@ -572,11 +597,12 @@ export class ProgressiveRenderScheduler {
         return null;
       }
 
-      // Settle debounce expired: re-commit Sample 0 from g_buffer_0 without recomputing Sample 0.
-      if (effectiveAaSamples <= 1) {
+      // Settle debounce expired: re-commit all cached layers in 1 draw via fs_commit_cached.
+      const commitCount = Math.min(effectiveAaSamples, liveCachedCount);
+      if (effectiveAaSamples <= commitCount) {
         this.isThemePreview = false;
         this.isSettled = true;
-        this.accumulationCount = 1;
+        this.accumulationCount = commitCount;
         this.channels.mode.set(3);
         return {
           renderScale: this.lastRenderScale,
@@ -589,6 +615,7 @@ export class ProgressiveRenderScheduler {
           writeToScratch: false,
           commitAccumSample: true,
           commitFromScratch: false,
+          commitCachedCount: commitCount,
           clearAccum: true,
           presentAccum: true,
           skipHistogramDispatch: false,
@@ -602,9 +629,10 @@ export class ProgressiveRenderScheduler {
 
       this.isThemePreview = false;
       this.isSettled = false;
-      this.accumulationCount = 1;
+      this.accumulationCount = commitCount;
       this.isFirstSlice = true;
-      this.computeR2Jitter(1, canvasWidth, canvasHeight);
+      this.computeR2Jitter(commitCount, canvasWidth, canvasHeight);
+      const nextWriteToScratch = commitCount >= effectiveCacheLayers;
 
       return this.emitComputeCommand(
         context,
@@ -619,9 +647,11 @@ export class ProgressiveRenderScheduler {
           clearCheckpoint: true,
           jitterX: this.cycleJitterX,
           jitterY: this.cycleJitterY,
-          writeToScratch: true,
+          writeToScratch: nextWriteToScratch,
+          writeLayerIndex: nextWriteToScratch ? undefined : commitCount,
           commitAccumSample: true,
           commitFromScratch: false,
+          commitCachedCount: commitCount,
           clearAccum: true,
           presentAccum: true,
           skipHistogramDispatch: false,
@@ -645,7 +675,9 @@ export class ProgressiveRenderScheduler {
       }
       this.isSettled = false;
       this.isFirstSlice = true;
-      this.computeR2Jitter(this.accumulationCount, canvasWidth, canvasHeight);
+      const sampleToCompute = this.accumulationCount;
+      this.computeR2Jitter(sampleToCompute, canvasWidth, canvasHeight);
+      const writeToScratch = sampleToCompute >= effectiveCacheLayers;
 
       return this.emitComputeCommand(
         context,
@@ -660,7 +692,8 @@ export class ProgressiveRenderScheduler {
           clearCheckpoint: true,
           jitterX: this.cycleJitterX,
           jitterY: this.cycleJitterY,
-          writeToScratch: true,
+          writeToScratch,
+          writeLayerIndex: writeToScratch ? undefined : sampleToCompute,
           commitAccumSample: false,
           commitFromScratch: false,
           clearAccum: false,
@@ -671,11 +704,17 @@ export class ProgressiveRenderScheduler {
       );
     }
 
-    // ── 7. ACCUMULATING (Samples 1..aaSamples-1 in g_buffer_scratch) ─────────
+    // ── 7. ACCUMULATING (Samples 1..K-1 in cache, K..aaSamples-1 in scratch) ─
+    const currentSample = this.accumulationCount;
     if (isTargetMet) {
-      const nextCount = this.accumulationCount + 1;
+      const nextCount = currentSample + 1;
+      const completedInCache = currentSample < effectiveCacheLayers;
       if (nextCount >= effectiveAaSamples) {
-        // Final sample completed in g_buffer_scratch: emit final resolveOnly commit and settle.
+        // Final sample completed: emit final resolveOnly commit and settle.
+        this.cachedSampleCount = Math.min(
+          effectiveCacheLayers,
+          Math.max(this.cachedSampleCount, nextCount),
+        );
         this.accumulationCount = nextCount;
         this.isSettled = true;
         this.isFirstSlice = false;
@@ -690,7 +729,8 @@ export class ProgressiveRenderScheduler {
           resolveOnly: true,
           writeToScratch: false,
           commitAccumSample: true,
-          commitFromScratch: true,
+          commitFromScratch: !completedInCache,
+          commitLayerIndex: completedInCache ? currentSample : undefined,
           clearAccum: false,
           presentAccum: true,
           skipHistogramDispatch: true,
@@ -702,10 +742,15 @@ export class ProgressiveRenderScheduler {
         return null;
       }
 
-      // Commit completed sample from g_buffer_scratch and start computing next sample.
+      // Commit completed sample and start computing next sample.
+      this.cachedSampleCount = Math.min(
+        effectiveCacheLayers,
+        Math.max(this.cachedSampleCount, nextCount),
+      );
       this.accumulationCount = nextCount;
       this.isFirstSlice = true;
-      this.computeR2Jitter(this.accumulationCount, canvasWidth, canvasHeight);
+      this.computeR2Jitter(nextCount, canvasWidth, canvasHeight);
+      const nextWriteToScratch = nextCount >= effectiveCacheLayers;
 
       return this.emitComputeCommand(
         context,
@@ -720,9 +765,11 @@ export class ProgressiveRenderScheduler {
           clearCheckpoint: true,
           jitterX: this.cycleJitterX,
           jitterY: this.cycleJitterY,
-          writeToScratch: true,
+          writeToScratch: nextWriteToScratch,
+          writeLayerIndex: nextWriteToScratch ? undefined : nextCount,
           commitAccumSample: true,
-          commitFromScratch: true,
+          commitFromScratch: !completedInCache,
+          commitLayerIndex: completedInCache ? currentSample : undefined,
           clearAccum: false,
           presentAccum: true,
           skipHistogramDispatch: true,
@@ -731,13 +778,14 @@ export class ProgressiveRenderScheduler {
       );
     }
 
-    // Mid-deepening continuation slice of current sample in g_buffer_scratch:
+    // Mid-deepening continuation slice of current sample:
     // keep presenting accum_color for zero flicker.
     if (this.getPipelineMode(false, isWorkerBusy) === 'REBASING_WAIT') {
       this.channels.mode.set(4);
       return null;
     }
 
+    const contWriteToScratch = currentSample >= effectiveCacheLayers;
     return this.emitComputeCommand(
       context,
       false,
@@ -751,7 +799,8 @@ export class ProgressiveRenderScheduler {
         clearCheckpoint: false,
         jitterX: this.cycleJitterX,
         jitterY: this.cycleJitterY,
-        writeToScratch: true,
+        writeToScratch: contWriteToScratch,
+        writeLayerIndex: contWriteToScratch ? undefined : currentSample,
         commitAccumSample: false,
         commitFromScratch: false,
         clearAccum: false,

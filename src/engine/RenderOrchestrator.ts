@@ -105,6 +105,7 @@ export class RenderOrchestrator {
     canvasSizeVersion: number,
     didLastFrameDispatch: boolean = true,
     dtMs: number = 0,
+    cacheLayers: number = 1,
   ): RenderFrameDescriptor | null {
     const isInteracting = state.interactionState !== 'STATIC';
     const renderDpr = window.devicePixelRatio || 1;
@@ -218,6 +219,7 @@ export class RenderOrchestrator {
       requestResolveForCycling,
       theme.aaSamples ?? 16,
       clampedDt,
+      cacheLayers,
     );
 
     if (!command) {

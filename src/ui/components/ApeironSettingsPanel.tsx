@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { useStore } from 'zustand';
 import { renderStore, THEMES, type AaSampleCount, type ColoringMode } from '../stores/renderStore';
+import type { LiveCacheMode } from '../../engine/liveCacheBudget';
 import { viewportStore } from '../stores/viewportStore';
 import { generateRandomPalette } from '../../util/paletteRandomizer';
 import { ScrubbableNumber } from './ScrubbableNumber';
@@ -61,7 +62,12 @@ export const ApeironSettingsPanel: React.FC<{
             </select>
 
             <div className="hud-settings-label">Anti-Aliasing</div>
-            <div className="hud-settings-segmented" role="group" aria-label="Anti-Aliasing">
+            <div
+              className="hud-settings-segmented"
+              role="group"
+              aria-label="Anti-Aliasing"
+              style={{ marginBottom: 12 }}
+            >
               {([4, 8, 16, 32] as const).map((samples: AaSampleCount) => (
                 <button
                   key={samples}
@@ -71,6 +77,21 @@ export const ApeironSettingsPanel: React.FC<{
                   onClick={() => state.setAaSamples(samples)}
                 >
                   {samples}×
+                </button>
+              ))}
+            </div>
+
+            <div className="hud-settings-label">Live Preview AA</div>
+            <div className="hud-settings-segmented" role="group" aria-label="Live Preview AA">
+              {(['auto', 1, 4, 8] as const).map((mode: LiveCacheMode) => (
+                <button
+                  key={String(mode)}
+                  type="button"
+                  aria-pressed={state.liveCacheMode === mode}
+                  className={`hud-settings-seg-btn ${state.liveCacheMode === mode ? 'is-active' : ''}`}
+                  onClick={() => state.setLiveCacheMode(mode)}
+                >
+                  {mode === 'auto' ? `Auto (${state.resolvedLiveCacheLayers}×)` : `${mode}×`}
                 </button>
               ))}
             </div>

@@ -6,4 +6,4 @@ Once 100% of a plan's batches are checked off (`- [x]`) and landed on `main`, th
 
 | Plan | Target Phase / Scope | Status |
 | :--- | :--- | :--- |
-| [live-cache-aa-plan.md](live-cache-aa-plan.md) | Adaptive K-Layer Live G-Buffer Cache | Planned |
+| *(none)* | — | All active plans landed |
