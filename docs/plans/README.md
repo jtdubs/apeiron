@@ -6,4 +6,4 @@ Once 100% of a plan's batches are checked off (`- [x]`) and landed on `main`, th
 
 | Plan | Target Phase / Scope | Status |
 | :--- | :--- | :--- |
-| [track-d-interop-history-plan.md](track-d-interop-history-plan.md) | Track D: `.kfr` Interop, PNG `iTXt` Metadata & Navigation History | Planned (0/4 batches) |
+| [track-d-interop-history-plan.md](track-d-interop-history-plan.md) | Track D: `.kfr` Interop, PNG `iTXt` Metadata & Navigation History | In progress (1/4 batches) |

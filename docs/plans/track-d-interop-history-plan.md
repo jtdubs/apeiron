@@ -24,7 +24,7 @@ Operational batch plan for **Track D** of [docs/backlog/feature-analysis.md](../
 
 ## Implementation Batches
 
-- [ ] **Batch 1: `.kfr` Parser, Serializer & Validation**
+- [x] **Batch 1: `.kfr` Parser, Serializer & Validation**
   - **Scope & Primary Files**:
     - Create `src/util/kfrFormat.ts` (pure, DOM-free TS):
       - `parseKfr(text: string): KfrParseResult` — parses line-oriented `Key: Value` pairs (`Re`, `Im`, `Zoom`, optional `Julia` where `0` = Mandelbrot and `1` = Julia, `JuliaReal`, `JuliaImag`, `Power`, `FractalType`, ignoring `Iterations`, `Rotation`, and unknown keys in v1).
