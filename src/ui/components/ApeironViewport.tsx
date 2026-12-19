@@ -25,6 +25,7 @@ import { isPerturbationMathMode, resolveEffectiveMathMode } from '../../engine/m
 import { TelemetryRegistry } from '../../engine/debug/TelemetryRegistry';
 import { FLOAT_EXP_ZERO, floatExpCompare } from '../../util/floatExp';
 import { buildExportFilename, encodeRgbaToBlob, triggerBlobDownload } from '../../util/imageEncode';
+import { buildSerializedState } from '../../util/urlSync';
 import {
   type BoxZoomRect,
   boxRectToViewportTransform,
@@ -834,9 +835,10 @@ export const ApeironViewport: React.FC = () => {
         const exportMathMode = resolveEffectiveMathMode({ ...s, hasDeepOrbit: true }, theme);
         const isPerturbExport = isPerturbationMathMode(exportMathMode);
 
+        let exportViewportSnapshot = s;
         let exportOrbits: DeepZoomOrbitPayload | undefined;
         let exportContext = buildMathContext(
-          { ...s, interactionState: 'STATIC' },
+          { ...exportViewportSnapshot, interactionState: 'STATIC' },
           theme,
           null,
           exportMathMode,
@@ -896,24 +898,24 @@ export const ApeironViewport: React.FC = () => {
               criticalCycleBlaOffset: orbitRes.criticalCycleBlaOffset,
               criticalCycleBlaLevels: orbitRes.criticalCycleBlaLevels,
             };
+            exportViewportSnapshot = {
+              ...s,
+              anchorCr: orbitRes.newAnchorCr,
+              anchorCi: orbitRes.newAnchorCi,
+              anchorZr: orbitRes.newAnchorZr,
+              anchorZi: orbitRes.newAnchorZi,
+              deltaCr: 0,
+              deltaCi: 0,
+              deltaZr: 0,
+              deltaZi: 0,
+              panOffsetX: FLOAT_EXP_ZERO,
+              panOffsetY: FLOAT_EXP_ZERO,
+              refOffsetX: orbitRes.refOffsetX,
+              refOffsetY: orbitRes.refOffsetY,
+              hasDeepOrbit: true,
+            };
             exportContext = buildMathContext(
-              {
-                ...s,
-                interactionState: 'STATIC',
-                anchorCr: orbitRes.newAnchorCr,
-                anchorCi: orbitRes.newAnchorCi,
-                anchorZr: orbitRes.newAnchorZr,
-                anchorZi: orbitRes.newAnchorZi,
-                deltaCr: 0,
-                deltaCi: 0,
-                deltaZr: 0,
-                deltaZi: 0,
-                panOffsetX: FLOAT_EXP_ZERO,
-                panOffsetY: FLOAT_EXP_ZERO,
-                refOffsetX: orbitRes.refOffsetX,
-                refOffsetY: orbitRes.refOffsetY,
-                hasDeepOrbit: true,
-              },
+              { ...exportViewportSnapshot, interactionState: 'STATIC' },
               theme,
               null,
               exportMathMode,
@@ -951,12 +953,18 @@ export const ApeironViewport: React.FC = () => {
           phase: 'encoding',
         });
 
+        const pngMetadata =
+          req.format === 'png'
+            ? buildSerializedState(exportViewportSnapshot, exportTheme)
+            : undefined;
+
         const blob = await encodeRgbaToBlob(
           rendered.pixels,
           rendered.width,
           rendered.height,
           req.format,
           req.quality,
+          pngMetadata,
         );
 
         if (req.signal?.aborted) {

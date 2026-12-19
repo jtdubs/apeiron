@@ -41,7 +41,7 @@ Operational batch plan for **Track D** of [docs/backlog/feature-analysis.md](../
   - **Verification Tier**: `Tier 1: Pure Host`
   - **Suggested Worktree Name**: `.worktrees/track-d-kfr-format`
 
-- [ ] **Batch 2: PNG `iTXt` Metadata Codec & Export Pipeline Integration**
+- [x] **Batch 2: PNG `iTXt` Metadata Codec & Export Pipeline Integration**
   - **Scope & Primary Files**:
     - Refactor `src/util/urlSync.ts` to export pure `buildSerializedState(viewportSnapshot, renderSnapshot)` and `applySerializedState(state)` helpers:
       - `applySerializedState(state)` validates required `state.v` fields (`azr`/`azi`/`acr`/`aci` strings, finite numeric `dzr`/`dzi`/`dcr`/`dci`/`z`/`sa`/`e`, optional `[finite, finite]` `ze`) before mutating stores, preserves `rl` and `pm`, and does **not** set `isInitializing` (so PNG drops trigger normal debounced URL sync).

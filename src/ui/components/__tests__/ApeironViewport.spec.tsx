@@ -887,6 +887,7 @@ describe('ApeironViewport Orchestration', () => {
 
     // Snapshot live effective phase via engineBridge.exportStill while cycling
     exportStillMock.mockClear();
+    encodeSpy.mockClear();
     await act(async () => {
       await engineBridge.exportStill({
         width: 2,
@@ -898,6 +899,25 @@ describe('ApeironViewport Orchestration', () => {
     expect(exportStillMock).toHaveBeenCalledTimes(1);
     const exportedTheme = exportStillMock.mock.calls[0][3] as { colorPhase: number };
     expect(exportedTheme.colorPhase).toBeCloseTo(lastPhase, 5);
+    expect(encodeSpy).toHaveBeenCalledTimes(1);
+    const pngMetadataArg = encodeSpy.mock.calls[0][5];
+    expect(pngMetadataArg).toBeDefined();
+    expect(pngMetadataArg?.r?.cp).toBeCloseTo(lastPhase, 5);
+    expect(pngMetadataArg?.v.acr).toBe('-0.8');
+
+    // WebP export must pass undefined for pngMetadata
+    encodeSpy.mockClear();
+    await act(async () => {
+      await engineBridge.exportStill({
+        width: 2,
+        height: 2,
+        format: 'webp',
+        quality: 0.9,
+        samplesPerPixel: 1,
+      });
+    });
+    expect(encodeSpy).toHaveBeenCalledTimes(1);
+    expect(encodeSpy.mock.calls[0][5]).toBeUndefined();
 
     // Pause cycling -> commits frozen phase ONCE into renderStore.colorPhase
     act(() => {

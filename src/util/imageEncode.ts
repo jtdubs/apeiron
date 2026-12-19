@@ -1,4 +1,10 @@
 import { type FloatExp, floatExpLog10, floatExpToNumber } from './floatExp';
+import {
+  APEIRON_PNG_METADATA_KEYWORD,
+  encodeApeironPngMetadata,
+  injectPngTextChunk,
+} from './pngMetadata';
+import type { SerializedState } from './urlSync';
 
 export type ImageExportFormat = 'png' | 'webp';
 
@@ -24,9 +30,33 @@ function createImageDataSafe(
   return imageData;
 }
 
+async function readBlobBytes(blob: Blob): Promise<Uint8Array> {
+  if (typeof blob.arrayBuffer === 'function') {
+    return new Uint8Array(await blob.arrayBuffer());
+  }
+  if (typeof FileReader !== 'undefined') {
+    return new Promise<Uint8Array>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        if (reader.result && typeof reader.result !== 'string') {
+          resolve(new Uint8Array(reader.result));
+        } else {
+          reject(new Error('Failed to read Blob as ArrayBuffer'));
+        }
+      };
+      reader.onerror = () => reject(reader.error ?? new Error('Failed to read Blob'));
+      reader.readAsArrayBuffer(blob);
+    });
+  }
+  return new Uint8Array(await new Response(blob).arrayBuffer());
+}
+
 /**
  * Encodes raw RGBA8 pixel data into a PNG or WebP Blob using `OffscreenCanvas`
  * when available, falling back cleanly to `HTMLCanvasElement.toBlob`.
+ *
+ * When `format === 'png'` and `pngMetadata` is provided, embeds an uncompressed
+ * UTF-8 `iTXt` chunk (`apeiron:state`) immediately before `IEND`.
  */
 export async function encodeRgbaToBlob(
   pixels: Uint8ClampedArray<ArrayBuffer>,
@@ -34,6 +64,7 @@ export async function encodeRgbaToBlob(
   height: number,
   format: ImageExportFormat,
   quality?: number,
+  pngMetadata?: SerializedState,
 ): Promise<Blob> {
   const w = Math.floor(width);
   const h = Math.floor(height);
@@ -51,6 +82,8 @@ export async function encodeRgbaToBlob(
   const resolvedQuality =
     format === 'webp' ? Math.min(1, Math.max(0, quality ?? DEFAULT_WEBP_QUALITY)) : undefined;
 
+  let encodedBlob: Blob | null = null;
+
   if (typeof OffscreenCanvas !== 'undefined') {
     const offscreen = new OffscreenCanvas(w, h);
     const ctx = offscreen.getContext('2d');
@@ -60,36 +93,47 @@ export async function encodeRgbaToBlob(
         resolvedQuality !== undefined
           ? { type: mimeType, quality: resolvedQuality }
           : { type: mimeType };
-      return offscreen.convertToBlob(blobOptions);
+      encodedBlob = await offscreen.convertToBlob(blobOptions);
     }
   }
 
-  if (typeof document === 'undefined') {
-    throw new Error('Cannot encode image: neither OffscreenCanvas nor DOM canvas is available');
+  if (!encodedBlob) {
+    if (typeof document === 'undefined') {
+      throw new Error('Cannot encode image: neither OffscreenCanvas nor DOM canvas is available');
+    }
+
+    const canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      throw new Error('Failed to acquire 2D canvas context for image encoding');
+    }
+    ctx.putImageData(createImageDataSafe(ctx, pixels, w, h), 0, 0);
+
+    encodedBlob = await new Promise<Blob>((resolve, reject) => {
+      canvas.toBlob(
+        (blob) => {
+          if (blob) {
+            resolve(blob);
+          } else {
+            reject(new Error(`Failed to encode ${format.toUpperCase()} image blob`));
+          }
+        },
+        mimeType,
+        resolvedQuality,
+      );
+    });
   }
 
-  const canvas = document.createElement('canvas');
-  canvas.width = w;
-  canvas.height = h;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) {
-    throw new Error('Failed to acquire 2D canvas context for image encoding');
+  if (format === 'png' && pngMetadata !== undefined) {
+    const pngBytes = await readBlobBytes(encodedBlob);
+    const payload = encodeApeironPngMetadata(pngMetadata);
+    const enriched = injectPngTextChunk(pngBytes, APEIRON_PNG_METADATA_KEYWORD, payload);
+    return new Blob([enriched], { type: mimeType });
   }
-  ctx.putImageData(createImageDataSafe(ctx, pixels, w, h), 0, 0);
 
-  return new Promise<Blob>((resolve, reject) => {
-    canvas.toBlob(
-      (blob) => {
-        if (blob) {
-          resolve(blob);
-        } else {
-          reject(new Error(`Failed to encode ${format.toUpperCase()} image blob`));
-        }
-      },
-      mimeType,
-      resolvedQuality,
-    );
-  });
+  return encodedBlob;
 }
 
 function formatZoomForFilename(zoomExp: FloatExp): string {
@@ -138,6 +182,17 @@ export function buildExportFilename(
   const h = Math.max(1, Math.floor(height));
   const zoomStr = formatZoomForFilename(zoomExp).replace(/[^a-zA-Z0-9.+-]/g, '');
   return `apeiron-${w}x${h}-z${zoomStr}.${format}`;
+}
+
+/**
+ * Builds a deterministic, filesystem-safe `.kfr` export filename from zoom depth.
+ * Examples:
+ * - `apeiron-z1.50.kfr`
+ * - `apeiron-z1e-42.kfr`
+ */
+export function buildKfrExportFilename(zoomExp: FloatExp): string {
+  const zoomStr = formatZoomForFilename(zoomExp).replace(/[^a-zA-Z0-9.+-]/g, '');
+  return `apeiron-z${zoomStr}.kfr`;
 }
 
 /**

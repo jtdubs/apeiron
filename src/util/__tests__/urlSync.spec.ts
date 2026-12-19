@@ -1,7 +1,14 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { viewportStore } from '../../ui/stores/viewportStore';
 import { renderStore, THEMES } from '../../ui/stores/renderStore';
-import { serializeState, deserializeState, initUrlSync } from '../urlSync';
+import {
+  applySerializedState,
+  buildSerializedState,
+  deserializeState,
+  initUrlSync,
+  serializeState,
+  type SerializedState,
+} from '../urlSync';
 import { floatExpFromPowerOf10, floatExpLog10 } from '../floatExp';
 
 describe('urlSync', () => {
@@ -361,5 +368,88 @@ describe('urlSync', () => {
     expect(deserializeState(btoa(JSON.stringify(legacyPayload)))).toBe(true);
     expect(viewportStore.getState().roll).toBe(0);
     expect(viewportStore.getState().projectionMode).toBe('planar');
+  });
+
+  it('builds a pure SerializedState snapshot and applies it without mutating on invalid payloads', () => {
+    viewportStore.getState().setRoll(0.5);
+    viewportStore.getState().setProjectionMode('expmap');
+    const snapshot = buildSerializedState(viewportStore.getState(), renderStore.getState());
+
+    expect(snapshot.v.acr).toBe('-0.8');
+    expect(snapshot.v.rl).toBeCloseTo(0.5, 12);
+    expect(snapshot.v.pm).toBe('expmap');
+    expect(snapshot.r?.pn).toBe('watermelon');
+
+    // Reset stores to different baseline
+    viewportStore
+      .getState()
+      .setAnchorsAndDeltas('0.0', '0.0', '0.25', '0.5', 0, 0, 0, 0, 2.0, 0, 2.0, 0, 'planar');
+    renderStore
+      .getState()
+      .setPalette(THEMES.fiery.a, THEMES.fiery.b, THEMES.fiery.c, THEMES.fiery.d, 'fiery');
+
+    // Tampered/malformed payloads must return false without mutating stores
+    const invalidPayloads: unknown[] = [
+      null,
+      'not-an-object',
+      {},
+      { v: null },
+      { v: { ...snapshot.v, acr: '' } },
+      { v: { ...snapshot.v, azi: '   ' } },
+      { v: { ...snapshot.v, acr: 123 } },
+      { v: { ...snapshot.v, z: Number.NaN } },
+      { v: { ...snapshot.v, dzr: Number.POSITIVE_INFINITY } },
+      { v: { ...snapshot.v, sa: '0' } },
+      { v: { ...snapshot.v, e: undefined } },
+      { v: { ...snapshot.v, ze: [1.0] } },
+      { v: { ...snapshot.v, ze: [Number.NaN, -10] } },
+      { v: snapshot.v, r: null },
+      { v: snapshot.v, r: [] },
+    ];
+
+    for (const bad of invalidPayloads) {
+      expect(applySerializedState(bad as SerializedState)).toBe(false);
+      expect(viewportStore.getState().anchorCr).toBe('0.25');
+      expect(viewportStore.getState().roll).toBe(0);
+      expect(viewportStore.getState().projectionMode).toBe('planar');
+      expect(renderStore.getState().paletteName).toBe('fiery');
+    }
+
+    // Valid snapshot applies cleanly
+    expect(applySerializedState(snapshot)).toBe(true);
+    expect(viewportStore.getState().anchorCr).toBe('-0.8');
+    expect(viewportStore.getState().roll).toBeCloseTo(0.5, 12);
+    expect(viewportStore.getState().projectionMode).toBe('expmap');
+    expect(renderStore.getState().paletteName).toBe('watermelon');
+  });
+
+  it('triggers debounced URL hash sync on direct applySerializedState but suppresses it on deserializeState', () => {
+    vi.useFakeTimers();
+    const replaceStateSpy = vi.spyOn(window.history, 'replaceState').mockImplementation(() => {});
+
+    initUrlSync();
+    replaceStateSpy.mockClear();
+
+    const targetState = buildSerializedState(
+      { ...viewportStore.getState(), anchorCr: '-1.25', roll: 0.25, projectionMode: 'expmap' },
+      renderStore.getState(),
+    );
+
+    // deserializeState suppresses URL sync via isInitializing
+    expect(deserializeState(btoa(JSON.stringify(targetState)))).toBe(true);
+    vi.advanceTimersByTime(600);
+    expect(replaceStateSpy).not.toHaveBeenCalled();
+
+    // Direct applySerializedState (used by PNG drop imports) DOES trigger debounced URL sync
+    const nextState = buildSerializedState(
+      { ...viewportStore.getState(), anchorCr: '-0.5', roll: -0.25, projectionMode: 'planar' },
+      renderStore.getState(),
+    );
+    expect(applySerializedState(nextState)).toBe(true);
+    vi.advanceTimersByTime(600);
+    expect(replaceStateSpy).toHaveBeenCalledTimes(1);
+
+    replaceStateSpy.mockRestore();
+    vi.useRealTimers();
   });
 });
