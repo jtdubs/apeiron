@@ -38,6 +38,9 @@ import {
   rotateScreenNdcToWorld,
 } from '../../util/projection';
 
+const KEY_ROLL_SPEED_RAD_PER_SEC = (60 * Math.PI) / 180;
+const KEY_ROLL_FINE_SPEED_RAD_PER_SEC = (15 * Math.PI) / 180;
+
 export const ApeironViewport: React.FC = () => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const overlayRef = useRef<HTMLDivElement>(null);
@@ -63,6 +66,8 @@ export const ApeironViewport: React.FC = () => {
     let lastDistance = 0;
     let lastAngle = 0;
     let wheelTimeoutId: number | null = null;
+    const heldRollKeys = new Set<'q' | 'e'>();
+    let rollShiftHeld = false;
     const initialRect = canvas.getBoundingClientRect();
     let cssWidth = initialRect.width > 0 ? initialRect.width : window.innerWidth;
     let cssHeight = initialRect.height > 0 ? initialRect.height : window.innerHeight;
@@ -118,7 +123,9 @@ export const ApeironViewport: React.FC = () => {
       if (wheelTimeoutId !== null) window.clearTimeout(wheelTimeoutId);
       wheelTimeoutId = window.setTimeout(() => {
         wheelTimeoutId = null;
-        viewportStore.getState().setInteractionState('STATIC');
+        if (heldRollKeys.size === 0 && activePointers.size === 0) {
+          viewportStore.getState().setInteractionState('STATIC');
+        }
       }, 150);
     };
 
@@ -386,7 +393,7 @@ export const ApeironViewport: React.FC = () => {
         lastDistance = metrics.distance;
         lastAngle = metrics.angle;
       }
-      if (activePointers.size === 0) {
+      if (activePointers.size === 0 && heldRollKeys.size === 0) {
         viewportStore.getState().setInteractionState('STATIC');
       }
       if (e.pointerType === 'mouse') {
@@ -409,23 +416,56 @@ export const ApeironViewport: React.FC = () => {
         return;
       }
 
+      if (e.key === 'Shift') {
+        rollShiftHeld = true;
+        return;
+      }
+
       if (e.ctrlKey || e.metaKey || e.altKey || isEditableTarget(e.target)) {
         return;
       }
 
-      if (e.key === 'q' || e.key === 'Q') {
+      if (e.key === 'q' || e.key === 'Q' || e.key === 'e' || e.key === 'E') {
         e.preventDefault();
-        const deg = e.shiftKey ? -1 : -5;
-        scheduleInteractionSettle();
-        viewportStore.getState().adjustRoll((deg * Math.PI) / 180);
-      } else if (e.key === 'e' || e.key === 'E') {
-        e.preventDefault();
-        const deg = e.shiftKey ? 1 : 5;
-        scheduleInteractionSettle();
-        viewportStore.getState().adjustRoll((deg * Math.PI) / 180);
+        const rollKey: 'q' | 'e' = e.key === 'q' || e.key === 'Q' ? 'q' : 'e';
+        heldRollKeys.add(rollKey);
+        rollShiftHeld = e.shiftKey;
+        if (!e.repeat) {
+          if (wheelTimeoutId !== null) {
+            window.clearTimeout(wheelTimeoutId);
+            wheelTimeoutId = null;
+          }
+          viewportStore.getState().setInteractionState('INTERACT_SAFE');
+        }
       } else if (e.key === 'r' || e.key === 'R') {
         e.preventDefault();
         viewportStore.getState().resetRoll();
+      }
+    };
+
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.key === 'Shift') {
+        rollShiftHeld = false;
+        return;
+      }
+
+      if (e.key === 'q' || e.key === 'Q' || e.key === 'e' || e.key === 'E') {
+        const rollKey: 'q' | 'e' = e.key === 'q' || e.key === 'Q' ? 'q' : 'e';
+        if (heldRollKeys.delete(rollKey)) {
+          rollShiftHeld = e.shiftKey;
+          if (heldRollKeys.size === 0 && activePointers.size === 0) {
+            viewportStore.getState().setInteractionState('STATIC');
+          }
+        }
+      }
+    };
+
+    const onWindowBlur = () => {
+      const hadHeldKeys = heldRollKeys.size > 0;
+      heldRollKeys.clear();
+      rollShiftHeld = false;
+      if (hadHeldKeys && activePointers.size === 0) {
+        viewportStore.getState().setInteractionState('STATIC');
       }
     };
 
@@ -469,6 +509,8 @@ export const ApeironViewport: React.FC = () => {
     canvas.addEventListener('pointercancel', onPointerCancel);
     canvas.addEventListener('wheel', onWheel, { passive: false });
     window.addEventListener('keydown', onKeyDown, true);
+    window.addEventListener('keyup', onKeyUp, true);
+    window.addEventListener('blur', onWindowBlur);
 
     const orchestrator = new RenderOrchestrator();
 
@@ -557,6 +599,16 @@ export const ApeironViewport: React.FC = () => {
 
           devChannels.frametime.set(dt);
           devChannels.framerate.set(1000 / dt);
+
+          if (heldRollKeys.size > 0) {
+            const dir = (heldRollKeys.has('e') ? 1 : 0) - (heldRollKeys.has('q') ? 1 : 0);
+            if (dir !== 0) {
+              const speed = rollShiftHeld
+                ? KEY_ROLL_FINE_SPEED_RAD_PER_SEC
+                : KEY_ROLL_SPEED_RAD_PER_SEC;
+              viewportStore.getState().adjustRoll(dir * speed * (Math.min(dt, 100) / 1000));
+            }
+          }
 
           const state = viewportStore.getState();
           const theme = renderStore.getState();
@@ -1022,6 +1074,8 @@ export const ApeironViewport: React.FC = () => {
       canvas.removeEventListener('pointercancel', onPointerCancel);
       canvas.removeEventListener('wheel', onWheel);
       window.removeEventListener('keydown', onKeyDown, true);
+      window.removeEventListener('keyup', onKeyUp, true);
+      window.removeEventListener('blur', onWindowBlur);
     };
   }, []);
 

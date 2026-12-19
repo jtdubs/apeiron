@@ -267,17 +267,19 @@ describe('ApeironHUD Deep-Zoom Controls & Bookmarks', () => {
     fireEvent.click(getByTestId('hud-bookmarks-btn'));
     expect(getByTestId('bookmarks-navigator')).not.toBeNull();
 
-    // Opening Settings closes BookmarksNavigator, and Settings has only Controls & Export tabs
+    // Opening Settings closes BookmarksNavigator, and Settings has Color, Surface, View & Export tabs
     fireEvent.click(getByTestId('hud-settings-btn'));
     expect(queryByTestId('bookmarks-navigator')).toBeNull();
-    expect(queryByRole('tab', { name: 'Controls' })).not.toBeNull();
+    expect(queryByRole('tab', { name: 'Color' })).not.toBeNull();
+    expect(queryByRole('tab', { name: 'Surface' })).not.toBeNull();
+    expect(queryByRole('tab', { name: 'View' })).not.toBeNull();
     expect(queryByRole('tab', { name: 'Export' })).not.toBeNull();
     expect(queryByRole('tab', { name: 'Bookmarks' })).toBeNull();
 
     // Opening BookmarksNavigator closes Settings popover
     fireEvent.click(getByTestId('hud-bookmarks-btn'));
     expect(getByTestId('bookmarks-navigator')).not.toBeNull();
-    expect(queryByRole('tab', { name: 'Controls' })).toBeNull();
+    expect(queryByRole('tab', { name: 'Color' })).toBeNull();
 
     // Selecting a preset updates viewportStore and dismisses the overlay
     const seahorseCard = getByText('Seahorse Valley');

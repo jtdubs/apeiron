@@ -29,6 +29,49 @@ describe('ApeironSettingsPanel Visual Craft Controls', () => {
     cleanup();
   });
 
+  it('switches cleanly across Color, Surface, View, and Export tabs and renders expected sections', () => {
+    const { getByRole, getByText, queryByText, getByLabelText, getByTestId } = render(
+      <ApeironSettingsPanel />,
+    );
+
+    const colorTab = getByRole('tab', { name: 'Color' });
+    const surfaceTab = getByRole('tab', { name: 'Surface' });
+    const viewTab = getByRole('tab', { name: 'View' });
+    const exportTab = getByRole('tab', { name: 'Export' });
+
+    // Default tab is Color
+    expect(colorTab.getAttribute('aria-selected')).toBe('true');
+    expect(getByLabelText('Color Palette')).not.toBeNull();
+    expect(getByLabelText('Mapping Mode')).not.toBeNull();
+    expect(queryByText('Surface Mode')).toBeNull();
+    expect(queryByText('Render Mode')).toBeNull();
+
+    // Switch to Surface
+    fireEvent.click(surfaceTab);
+    expect(surfaceTab.getAttribute('aria-selected')).toBe('true');
+    expect(colorTab.getAttribute('aria-selected')).toBe('false');
+    expect(getByText('Surface Mode')).not.toBeNull();
+    expect(getByText('Surface Lighting')).not.toBeNull();
+    expect(queryByText('Color Palette')).toBeNull();
+
+    // Switch to View
+    fireEvent.click(viewTab);
+    expect(viewTab.getAttribute('aria-selected')).toBe('true');
+    expect(getByText('Camera')).not.toBeNull();
+    expect(getByText('Render Mode')).not.toBeNull();
+    expect(getByRole('group', { name: 'Projection' })).not.toBeNull();
+    expect(getByRole('group', { name: 'Anti-Aliasing' })).not.toBeNull();
+    expect(getByRole('group', { name: 'Live Preview AA' })).not.toBeNull();
+    expect(getByRole('button', { name: /Open Telemetry/i })).not.toBeNull();
+    expect(queryByText('Surface Mode')).toBeNull();
+
+    // Switch to Export
+    fireEvent.click(exportTab);
+    expect(exportTab.getAttribute('aria-selected')).toBe('true');
+    expect(getByTestId('export-panel')).not.toBeNull();
+    expect(queryByText('Render Mode')).toBeNull();
+  });
+
   it('selects Log Distance Estimate (DE) in Mapping Mode', () => {
     const { getByLabelText } = render(<ApeironSettingsPanel />);
     const mappingSelect = getByLabelText('Mapping Mode') as HTMLSelectElement;
@@ -89,7 +132,7 @@ describe('ApeironSettingsPanel Visual Craft Controls', () => {
   });
 
   it('renders and updates Crevice AO and Rim Light controls in 3D Topography mode', () => {
-    const { getByText, queryByText } = render(<ApeironSettingsPanel />);
+    const { getByText, queryByText } = render(<ApeironSettingsPanel initialTab="surface" />);
 
     const aoRow = getByText('Crevice AO').parentElement!;
     const rimRow = getByText('Rim Light').parentElement!;
@@ -150,7 +193,7 @@ describe('ApeironSettingsPanel Visual Craft Controls', () => {
   });
 
   it('selects live Anti-Aliasing sample count (4x / 8x / 16x / 32x) without bumping themeVersion', () => {
-    const { getByRole } = render(<ApeironSettingsPanel />);
+    const { getByRole } = render(<ApeironSettingsPanel initialTab="view" />);
     const aaGroup = within(getByRole('group', { name: 'Anti-Aliasing' }));
     const btn4 = aaGroup.getByRole('button', { name: '4×' });
     const btn8 = aaGroup.getByRole('button', { name: '8×' });
@@ -176,7 +219,7 @@ describe('ApeironSettingsPanel Visual Craft Controls', () => {
   });
 
   it('selects Live Preview AA mode (Auto / 1x / 4x / 8x) without bumping themeVersion', () => {
-    const { getByRole } = render(<ApeironSettingsPanel />);
+    const { getByRole } = render(<ApeironSettingsPanel initialTab="view" />);
     const cacheGroup = within(getByRole('group', { name: 'Live Preview AA' }));
     const btnAuto = cacheGroup.getByRole('button', { name: 'Auto (4×)' });
     const btn1 = cacheGroup.getByRole('button', { name: '1×' });

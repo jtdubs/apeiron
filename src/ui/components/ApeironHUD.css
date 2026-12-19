@@ -172,7 +172,7 @@
   pointer-events: auto;
   background-color: rgba(20, 20, 25, 0.85);
   backdrop-filter: blur(12px);
-  padding: 16px 24px;
+  padding: 16px 20px;
   border-radius: 16px;
   border: 1px solid rgba(255, 255, 255, 0.1);
   color: #fff;
@@ -181,7 +181,7 @@
   display: flex;
   flex-direction: column;
   gap: 16px;
-  width: clamp(260px, 90vw, 300px);
+  width: clamp(276px, 90vw, 312px);
   z-index: 20;
 }
 
@@ -353,7 +353,8 @@
 
 .hud-settings-section:last-child {
   border-bottom: none;
-  margin-bottom: 16px;
+  padding-bottom: 0;
+  margin-bottom: 0;
 }
 
 .hud-settings-label {
@@ -617,8 +618,8 @@
 
 .hud-settings-tabs {
   display: grid;
-  grid-template-columns: repeat(2, 1fr);
-  gap: 6px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
   border-bottom: 1px solid rgba(255, 255, 255, 0.1);
   padding-bottom: 10px;
 }
@@ -627,12 +628,14 @@
   background-color: rgba(255, 255, 255, 0.04);
   color: #94a3b8;
   border: 1px solid transparent;
-  border-radius: 8px;
-  padding: 6px 8px;
-  font-size: 12px;
+  border-radius: 7px;
+  padding: 6px 4px;
+  font-size: 10.5px;
   font-weight: 600;
   text-transform: uppercase;
-  letter-spacing: 0.06em;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+  text-align: center;
   cursor: pointer;
   transition:
     background-color 0.15s,

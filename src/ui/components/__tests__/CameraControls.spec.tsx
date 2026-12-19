@@ -98,7 +98,9 @@ describe('Settings Drawer Camera Controls', () => {
 
   it('toggles Planar / Exp Map projection, resets interactionTool, and shows contextual hint only in Exp Map', () => {
     viewportStore.setState({ interactionTool: 'box-zoom' });
-    const { getByRole, queryByTestId, getByTestId } = render(<ApeironSettingsPanel />);
+    const { getByRole, queryByTestId, getByTestId } = render(
+      <ApeironSettingsPanel initialTab="view" />,
+    );
 
     const projGroup = within(getByRole('group', { name: 'Projection' }));
     const planarBtn = projGroup.getByRole('button', { name: 'Planar' });
@@ -123,7 +125,7 @@ describe('Settings Drawer Camera Controls', () => {
   });
 
   it('edits Roll (°) in degrees, stores radians, and resets roll via Reset button', () => {
-    const { getByText, getByRole } = render(<ApeironSettingsPanel />);
+    const { getByText, getByRole } = render(<ApeironSettingsPanel initialTab="view" />);
     const rollRow = getByText('Roll (°)').parentElement!;
     const rollScrubber = rollRow.querySelector('[title*="Drag to adjust"]')!;
     const resetBtn = getByRole('button', { name: 'Reset' }) as HTMLButtonElement;
@@ -259,38 +261,69 @@ describe('ApeironViewport Camera Gestures & Worker Wiring', () => {
     vi.clearAllMocks();
   });
 
-  it('handles Q/E/R keyboard roll shortcuts and respects modifier and editable target guards', () => {
+  it('handles smooth frame-rate-independent Q/E keyboard roll via rAF, R reset, blur cleanup, and modifier/editable guards', async () => {
     render(<ApeironViewport />);
+    await act(async () => {
+      await Promise.resolve();
+    });
 
-    // E rotates CW by +5° with INTERACT_SAFE -> STATIC debounce
+    // Holding E sets INTERACT_SAFE and integrates smoothly at +60°/s over rAF frames
     fireEvent.keyDown(window, { key: 'e' });
-    expect(viewportStore.getState().roll).toBeCloseTo((5 * Math.PI) / 180, 6);
+    expect(viewportStore.getState().interactionState).toBe('INTERACT_SAFE');
+    expect(viewportStore.getState().roll).toBe(0);
+
+    act(() => {
+      vi.advanceTimersByTime(500);
+    });
+    const rollAfterNormalE = viewportStore.getState().roll;
+    expect(rollAfterNormalE).toBeGreaterThan((25 * Math.PI) / 180);
+    expect(rollAfterNormalE).toBeLessThan((35 * Math.PI) / 180);
+
+    // Releasing E stops rotation and returns to STATIC
+    fireEvent.keyUp(window, { key: 'e' });
+    expect(viewportStore.getState().interactionState).toBe('STATIC');
+    act(() => {
+      vi.advanceTimersByTime(200);
+    });
+    expect(viewportStore.getState().roll).toBeCloseTo(rollAfterNormalE, 6);
+
+    // Holding Shift+Q rotates CCW at fine speed (-15°/s)
+    fireEvent.keyDown(window, { key: 'Q', shiftKey: true });
     expect(viewportStore.getState().interactionState).toBe('INTERACT_SAFE');
     act(() => {
-      vi.advanceTimersByTime(160);
+      vi.advanceTimersByTime(1000);
     });
-    expect(viewportStore.getState().interactionState).toBe('STATIC');
+    const rollDeltaFineQ = viewportStore.getState().roll - rollAfterNormalE;
+    expect(rollDeltaFineQ).toBeLessThan((-12 * Math.PI) / 180);
+    expect(rollDeltaFineQ).toBeGreaterThan((-18 * Math.PI) / 180);
 
-    // Shift+Q rotates CCW by -1°
-    fireEvent.keyDown(window, { key: 'Q', shiftKey: true });
-    expect(viewportStore.getState().roll).toBeCloseTo((4 * Math.PI) / 180, 6);
+    // Window blur clears held keys and returns to STATIC
+    fireEvent.blur(window);
+    expect(viewportStore.getState().interactionState).toBe('STATIC');
+    const rollAfterBlur = viewportStore.getState().roll;
+    act(() => {
+      vi.advanceTimersByTime(200);
+    });
+    expect(viewportStore.getState().roll).toBeCloseTo(rollAfterBlur, 6);
 
     // Ctrl+R / Meta+R / Alt+R must NOT reset roll (preserves browser reload)
     const ctrlREvent = new KeyboardEvent('keydown', { key: 'r', ctrlKey: true, cancelable: true });
     window.dispatchEvent(ctrlREvent);
     expect(ctrlREvent.defaultPrevented).toBe(false);
-    expect(viewportStore.getState().roll).toBeCloseTo((4 * Math.PI) / 180, 6);
+    expect(viewportStore.getState().roll).toBeCloseTo(rollAfterBlur, 6);
 
     const metaREvent = new KeyboardEvent('keydown', { key: 'r', metaKey: true, cancelable: true });
     window.dispatchEvent(metaREvent);
     expect(metaREvent.defaultPrevented).toBe(false);
-    expect(viewportStore.getState().roll).toBeCloseTo((4 * Math.PI) / 180, 6);
+    expect(viewportStore.getState().roll).toBeCloseTo(rollAfterBlur, 6);
 
     // Keydowns inside an <input> must NOT adjust or reset roll
     const input = document.createElement('input');
     document.body.appendChild(input);
+    fireEvent.keyDown(input, { key: 'e' });
+    expect(viewportStore.getState().interactionState).toBe('STATIC');
     fireEvent.keyDown(input, { key: 'r' });
-    expect(viewportStore.getState().roll).toBeCloseTo((4 * Math.PI) / 180, 6);
+    expect(viewportStore.getState().roll).toBeCloseTo(rollAfterBlur, 6);
     document.body.removeChild(input);
 
     // Plain R resets roll to 0

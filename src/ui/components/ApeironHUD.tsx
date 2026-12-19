@@ -901,7 +901,7 @@ export const ApeironHUD: React.FC = () => {
             <button
               type="button"
               onClick={() => {
-                const next = drawerTab !== null ? null : 'controls';
+                const next = drawerTab !== null ? null : 'color';
                 setDrawerTab(next);
                 if (next !== null) setIsBookmarksOpen(false);
               }}
