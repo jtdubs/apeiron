@@ -114,6 +114,15 @@ fn calculate_perturbation_f32(
   let step_budget = max(u32(camera.step_limit), 1u);
   var work_steps: u32 = 0u;
 
+  // Hoist loop-invariant BLA metadata out of the hot loop to avoid 3 global storage reads/iter.
+  let p_num_levels = bla_offsets[2u * MAX_BLA_LEVELS];
+  let c_num_levels = bla_offsets[2u * MAX_BLA_LEVELS + 1u];
+  let p_cycle_bla_offset = bla_offsets[2u * MAX_BLA_LEVELS + 2u];
+  let p_cycle_bla_levels = bla_offsets[2u * MAX_BLA_LEVELS + 3u];
+  let c_cycle_bla_offset = bla_offsets[2u * MAX_BLA_LEVELS + 4u];
+  let c_cycle_bla_levels = bla_offsets[2u * MAX_BLA_LEVELS + 5u];
+  var inv_der_scale: f32 = fe_ldexp(1.0, -der_exp);
+
   while (iter < max_iter && work_steps < step_budget) {
     let use_crit = is_julia && on_critical;
     let active_len = select(primary_len, critical_len, use_crit);
@@ -147,13 +156,16 @@ fn calculate_perturbation_f32(
     let z_ref = ce_to_vec2(z_ref_ce);
 
     // Fast-path linear BLA skip using unsquared L-infinity bound (|dz|_inf * sqrt(2) < R).
-    let num_levels = bla_offsets[select(2u * MAX_BLA_LEVELS, 2u * MAX_BLA_LEVELS + 1u, use_crit)];
-    let cycle_bla_offset = bla_offsets[select(2u * MAX_BLA_LEVELS + 2u, 2u * MAX_BLA_LEVELS + 4u, use_crit)];
-    let cycle_bla_levels = bla_offsets[select(2u * MAX_BLA_LEVELS + 3u, 2u * MAX_BLA_LEVELS + 5u, use_crit)];
+    // Since every BLA node has R <= 2^-22 * |z_ref| <= 2^-21 * z_ref_inf, skip all BLA VRAM
+    // fetches whenever dz_inf * 2^21 >= z_ref_inf.
+    let num_levels = select(p_num_levels, c_num_levels, use_crit);
+    let cycle_bla_offset = select(p_cycle_bla_offset, c_cycle_bla_offset, use_crit);
+    let cycle_bla_levels = select(p_cycle_bla_levels, c_cycle_bla_levels, use_crit);
     let z_ref_inf = max(abs(z_ref.x), abs(z_ref.y));
+    let dz_in_bla_range = dz_inf * 2097152.0 < z_ref_inf;
 
     // Fast-path A: Periodic cycle-doubling BLA ladder when at active_cycle_start.
-    if (is_periodic && ref_iter == active_cycle_start && cycle_bla_levels > 0u && dz_inf * 8.0 < z_ref_inf) {
+    if (is_periodic && ref_iter == active_cycle_start && cycle_bla_levels > 0u && dz_in_bla_range) {
       let dz_bound = dz_inf * 1.4142136;
       var skipped = false;
       for (var l_i: i32 = i32(cycle_bla_levels) - 1; l_i >= 0; l_i -= 1) {
@@ -178,14 +190,14 @@ fn calculate_perturbation_f32(
               der = complex_mul(a, der);
             } else {
               dz = complex_mul(a, dz) + complex_mul(b, dc);
-              let b_scaled = fe_ldexp(1.0, -der_exp) * b;
-              der = complex_mul(a, der) + b_scaled;
+              der = complex_mul(a, der) + inv_der_scale * b;
             }
             let d_inf = max(abs(der.x), abs(der.y));
             if (d_inf > 1e16) {
               let fe_d = fe_normalize(d_inf, 0);
               der = der * fe_ldexp(1.0, -fe_d.exp);
               der_exp += fe_d.exp;
+              inv_der_scale = fe_ldexp(1.0, -der_exp);
             }
             iter += steps;
             work_steps += 1u;
@@ -200,14 +212,16 @@ fn calculate_perturbation_f32(
     }
 
     // Fast-path B: Standard binary-tree BLA along the orbit prefix/body.
-    if (ref_iter > 0u && num_levels > 0u && (is_periodic || ref_iter + 1u < active_len) && dz_inf * 8.0 < z_ref_inf) {
+    // Skip level 0 (1-step BLA on odd ref_iter): a 48B VRAM node fetch + sqrt is slower than
+    // taking the single native f32 step directly (which advances ref_iter to an even index).
+    if (ref_iter > 0u && (ref_iter & 1u) == 0u && num_levels > 1u && (is_periodic || ref_iter + 2u < active_len) && dz_in_bla_range) {
       let dz_bound = dz_inf * 1.4142136;
       let offsets_base = select(0u, MAX_BLA_LEVELS, use_crit);
       let tz = countTrailingZeros(ref_iter);
       let max_level = min(tz, num_levels - 1u);
       var skipped = false;
 
-      for (var l_i: i32 = i32(max_level); l_i >= 0; l_i -= 1) {
+      for (var l_i: i32 = i32(max_level); l_i >= 1; l_i -= 1) {
         let level = u32(l_i);
         let steps = 1u << level;
         let exceeds_orbit = select(ref_iter + steps >= active_len, ref_iter + steps > active_len, is_periodic);
@@ -233,14 +247,14 @@ fn calculate_perturbation_f32(
                 der = complex_mul(a, der);
               } else {
                 dz = complex_mul(a, dz) + complex_mul(b, dc);
-                let b_scaled = fe_ldexp(1.0, -der_exp) * b;
-                der = complex_mul(a, der) + b_scaled;
+                der = complex_mul(a, der) + inv_der_scale * b;
               }
               let d_inf = max(abs(der.x), abs(der.y));
               if (d_inf > 1e16) {
                 let fe_d = fe_normalize(d_inf, 0);
                 der = der * fe_ldexp(1.0, -fe_d.exp);
                 der_exp += fe_d.exp;
+                inv_der_scale = fe_ldexp(1.0, -der_exp);
               }
               iter += steps;
               ref_iter += steps;
@@ -280,13 +294,14 @@ fn calculate_perturbation_f32(
     if (is_julia) {
       der = two_z_der;
     } else {
-      der = vec2<f32>(two_z_der.x + fe_ldexp(1.0, -der_exp), two_z_der.y);
+      der = vec2<f32>(two_z_der.x + inv_der_scale, two_z_der.y);
     }
     let d_inf = max(abs(der.x), abs(der.y));
     if (d_inf > 1e16) {
       let fe_d = fe_normalize(d_inf, 0);
       der = der * fe_ldexp(1.0, -fe_d.exp);
       der_exp += fe_d.exp;
+      inv_der_scale = fe_ldexp(1.0, -der_exp);
     }
 
     // Inline Zhuoran rebasing: |z_full|^2 < |dz|^2 (avoiding f32 squaring underflow when dz_inf < 1e-15).

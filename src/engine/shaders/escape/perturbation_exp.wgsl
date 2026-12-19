@@ -109,6 +109,14 @@ fn calculate_perturbation_exp(
   let step_budget = max(u32(camera.step_limit), 1u);
   var work_steps: u32 = 0u;
 
+  // Hoist loop-invariant BLA metadata out of the hot loop.
+  let p_num_levels = bla_offsets[2u * MAX_BLA_LEVELS];
+  let c_num_levels = bla_offsets[2u * MAX_BLA_LEVELS + 1u];
+  let p_cycle_bla_offset = bla_offsets[2u * MAX_BLA_LEVELS + 2u];
+  let p_cycle_bla_levels = bla_offsets[2u * MAX_BLA_LEVELS + 3u];
+  let c_cycle_bla_offset = bla_offsets[2u * MAX_BLA_LEVELS + 4u];
+  let c_cycle_bla_levels = bla_offsets[2u * MAX_BLA_LEVELS + 5u];
+
   while (iter < max_iter && work_steps < step_budget) {
     let use_crit = is_julia && on_critical;
     let active_len = select(primary_len, critical_len, use_crit);
@@ -140,16 +148,15 @@ fn calculate_perturbation_exp(
       z_ref = primary_orbit[safe_ref_idx];
     }
 
-    // Fast-path: when |dz| << |z_ref| and we're not at the end of a non-periodic orbit,
-    // z_full cannot escape or trigger rebasing — attempt linear BLA skip directly
-    // BEFORE paying for ce_add(z_ref, dz) and ce_norm_sq(z_full)!
-    let num_levels = bla_offsets[select(2u * MAX_BLA_LEVELS, 2u * MAX_BLA_LEVELS + 1u, use_crit)];
-    let cycle_bla_offset = bla_offsets[select(2u * MAX_BLA_LEVELS + 2u, 2u * MAX_BLA_LEVELS + 4u, use_crit)];
-    let cycle_bla_levels = bla_offsets[select(2u * MAX_BLA_LEVELS + 3u, 2u * MAX_BLA_LEVELS + 5u, use_crit)];
+    // Fast-path: when |dz| < 2^-20 * |z_ref| (necessary condition for any BLA node with
+    // BLA_EPSILON_EXP = -22), attempt linear BLA skip directly before ce_add(z_ref, dz).
+    let num_levels = select(p_num_levels, c_num_levels, use_crit);
+    let cycle_bla_offset = select(p_cycle_bla_offset, c_cycle_bla_offset, use_crit);
+    let cycle_bla_levels = select(p_cycle_bla_levels, c_cycle_bla_levels, use_crit);
 
     // Fast-path A: Periodic cycle-doubling BLA ladder when at active_cycle_start.
     // Skips cycle_period * 2^k steps in O(1) while leaving ref_iter at active_cycle_start.
-    let dz_is_tiny = ce_is_zero(dz) || dz.exp < z_ref.exp - 3;
+    let dz_is_tiny = ce_is_zero(dz) || dz.exp < z_ref.exp - 20;
     if (is_periodic && ref_iter == active_cycle_start && cycle_bla_levels > 0u && dz_is_tiny) {
       let dz_norm_sq_fast = ce_norm_sq(dz);
       var skipped = false;
@@ -187,15 +194,15 @@ fn calculate_perturbation_exp(
       }
     }
 
-    // Fast-path B: Standard binary-tree BLA along the orbit prefix/body.
-    if (ref_iter > 0u && num_levels > 0u && (is_periodic || ref_iter + 1u < active_len) && dz_is_tiny) {
+    // Fast-path B: Standard binary-tree BLA along the orbit prefix/body (skip level-0 1-step nodes).
+    if (ref_iter > 0u && (ref_iter & 1u) == 0u && num_levels > 1u && (is_periodic || ref_iter + 2u < active_len) && dz_is_tiny) {
       let dz_norm_sq_fast = ce_norm_sq(dz);
       let offsets_base = select(0u, MAX_BLA_LEVELS, use_crit);
       let tz = countTrailingZeros(ref_iter);
       let max_level = min(tz, num_levels - 1u);
       var skipped = false;
 
-      for (var l_i: i32 = i32(max_level); l_i >= 0; l_i -= 1) {
+      for (var l_i: i32 = i32(max_level); l_i >= 1; l_i -= 1) {
         let level = u32(l_i);
         let steps = 1u << level;
         let exceeds_orbit = select(ref_iter + steps >= active_len, ref_iter + steps > active_len, is_periodic);
@@ -245,6 +252,7 @@ fn calculate_perturbation_exp(
       var dz_f32 = ce_to_vec2(dz);
       var der_f32 = vec2<f32>(der.re, der.im);
       var der_exp = der.exp;
+      var inv_der_scale: f32 = fe_ldexp(1.0, -der_exp);
       var escaped_f32 = false;
       var did_f32_work = false;
       var z_escape_f32 = vec2<f32>(0.0, 0.0);
@@ -321,13 +329,14 @@ fn calculate_perturbation_exp(
         if (is_julia) {
           der_f32 = f_two_z_der;
         } else {
-          der_f32 = f_two_z_der + vec2<f32>(fe_ldexp(1.0, -der_exp), 0.0);
+          der_f32 = vec2<f32>(f_two_z_der.x + inv_der_scale, f_two_z_der.y);
         }
         let f_d_inf = max(abs(der_f32.x), abs(der_f32.y));
         if (f_d_inf > 1e16 || (f_d_inf > 0.0 && f_d_inf < 1e-16)) {
           let fe_d = fe_normalize(f_d_inf, 0);
           der_f32 = der_f32 * fe_ldexp(1.0, -fe_d.exp);
           der_exp += fe_d.exp;
+          inv_der_scale = fe_ldexp(1.0, -der_exp);
         }
 
         if (f_should_rebase) {

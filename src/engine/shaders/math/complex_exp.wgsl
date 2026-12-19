@@ -275,5 +275,6 @@ fn ce_to_vec2(z: ComplexExp) -> vec2<f32> {
   if (ce_is_zero(z) || z.exp < -150) {
     return vec2<f32>(0.0, 0.0);
   }
-  return vec2<f32>(fe_ldexp(z.re, z.exp), fe_ldexp(z.im, z.exp));
+  let s = fe_ldexp(1.0, z.exp);
+  return vec2<f32>(z.re * s, z.im * s);
 }
