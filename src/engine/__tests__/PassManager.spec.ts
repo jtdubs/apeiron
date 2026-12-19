@@ -10,6 +10,7 @@ globalThis.GPUBufferUsage = {
   COPY_DST: 8,
   UNIFORM: 64,
   STORAGE: 128,
+  QUERY_RESOLVE: 512,
 } as unknown as typeof GPUBufferUsage;
 
 globalThis.GPUTextureUsage = {
@@ -126,115 +127,208 @@ describe('CameraParams FloatExp Packing', () => {
   });
 });
 
+interface Deferred<T = void> {
+  promise: Promise<T>;
+  resolve: (value: T | PromiseLike<T>) => void;
+  reject: (reason?: unknown) => void;
+}
+
+const createDeferred = <T = void>(): Deferred<T> => {
+  let resolve!: (value: T | PromiseLike<T>) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+};
+
+interface MockBuffer {
+  size: number;
+  usage: number;
+  mapState: GPUBufferMapState;
+  destroy: ReturnType<typeof vi.fn>;
+  mapAsync: ReturnType<typeof vi.fn>;
+  getMappedRange: ReturnType<typeof vi.fn>;
+  unmap: ReturnType<typeof vi.fn>;
+  setData: (data: ArrayBuffer) => void;
+  setNextMapDeferred: () => Deferred<void>;
+}
+
+const createPassManagerTestEnv = (options?: {
+  features?: string[];
+  disableTimestampQueries?: boolean;
+}) => {
+  const createdBuffers: MockBuffer[] = [];
+
+  const createMockBuffer = (desc: GPUBufferDescriptor): MockBuffer => {
+    let data: ArrayBuffer = new Uint32Array([1]).buffer;
+    let nextDeferred: Deferred<void> | null = null;
+    const buf: MockBuffer = {
+      size: desc.size,
+      usage: desc.usage,
+      mapState: 'unmapped',
+      setData(nextData: ArrayBuffer) {
+        data = nextData;
+      },
+      setNextMapDeferred() {
+        const d = createDeferred<void>();
+        nextDeferred = d;
+        return d;
+      },
+      destroy: vi.fn().mockImplementation(() => {
+        buf.mapState = 'unmapped';
+      }),
+      mapAsync: vi.fn().mockImplementation(() => {
+        buf.mapState = 'pending';
+        const d = nextDeferred;
+        nextDeferred = null;
+        const p = d ? d.promise : Promise.resolve();
+        return p.then(() => {
+          buf.mapState = 'mapped';
+        });
+      }),
+      getMappedRange: vi.fn().mockImplementation(() => data),
+      unmap: vi.fn().mockImplementation(() => {
+        buf.mapState = 'unmapped';
+      }),
+    };
+    createdBuffers.push(buf);
+    return buf;
+  };
+
+  const mockPipeline = { getBindGroupLayout: vi.fn().mockReturnValue({}) };
+  const mockEncoder = {
+    beginComputePass: vi.fn().mockReturnValue({
+      setPipeline: vi.fn(),
+      setBindGroup: vi.fn(),
+      dispatchWorkgroups: vi.fn(),
+      end: vi.fn(),
+    }),
+    beginRenderPass: vi.fn().mockReturnValue({
+      setPipeline: vi.fn(),
+      setBindGroup: vi.fn(),
+      draw: vi.fn(),
+      end: vi.fn(),
+    }),
+    clearBuffer: vi.fn(),
+    copyBufferToBuffer: vi.fn(),
+    resolveQuerySet: vi.fn(),
+    finish: vi.fn().mockReturnValue({}),
+  };
+
+  const device = {
+    features: new Set<string>(options?.features ?? []),
+    createShaderModule: vi.fn().mockReturnValue({}),
+    createBuffer: vi.fn().mockImplementation(createMockBuffer),
+    createQuerySet: vi.fn().mockReturnValue({ destroy: vi.fn() }),
+    createTexture: vi.fn().mockReturnValue({
+      createView: vi.fn().mockReturnValue({}),
+      destroy: vi.fn(),
+    }),
+    createBindGroupLayout: vi.fn().mockReturnValue({}),
+    createPipelineLayout: vi.fn().mockReturnValue({}),
+    createComputePipeline: vi.fn().mockReturnValue(mockPipeline),
+    createComputePipelineAsync: vi.fn().mockResolvedValue(mockPipeline),
+    createRenderPipeline: vi.fn().mockReturnValue(mockPipeline),
+    createBindGroup: vi.fn().mockReturnValue({}),
+    createCommandEncoder: vi.fn().mockReturnValue(mockEncoder),
+    queue: {
+      writeBuffer: vi.fn(),
+      submit: vi.fn(),
+      onSubmittedWorkDone: vi.fn().mockResolvedValue(undefined),
+    },
+  } as unknown as GPUDevice;
+
+  const pm = new PassManager(device, 16, 16, 'bgra8unorm', 'math', 'resolve', 'hist', {
+    disableTimestampQueries: options?.disableTimestampQueries ?? true,
+  });
+
+  const getCompletionStagingBuffers = () =>
+    createdBuffers.filter(
+      (b) => b.size === 4 && (b.usage & GPUBufferUsage.MAP_READ) === GPUBufferUsage.MAP_READ,
+    );
+
+  const getTimestampStagingBuffers = () =>
+    createdBuffers.filter(
+      (b) => b.size === 16 && (b.usage & GPUBufferUsage.MAP_READ) === GPUBufferUsage.MAP_READ,
+    );
+
+  const makeDesc = (loadCheckpoint: boolean): RenderFrameDescriptor => ({
+    context: {
+      zr: 0,
+      zi: 0,
+      cr: -0.5,
+      ci: 0,
+      zoom: 1.5,
+      computeMaxIter: 1000,
+      paletteMaxIter: 1000,
+      sliceAngle: 0,
+      exponent: 2,
+      effectiveMathMode: 0,
+      skipIter: 0,
+      debugViewMode: 0,
+    },
+    command: {
+      renderScale: 1.0,
+      stepLimit: 500,
+      loadCheckpoint,
+      advancePingPong: !loadCheckpoint,
+      clearCheckpoint: false,
+      blendWeight: 0.0,
+      jitterX: 0,
+      jitterY: 0,
+    },
+    theme: { themeVersion: 1 } as RenderState,
+  });
+
+  return {
+    pm,
+    device,
+    mockEncoder,
+    targetView: {} as GPUTextureView,
+    getCompletionStagingBuffers,
+    getTimestampStagingBuffers,
+    makeDesc,
+  };
+};
+
 describe('PassManager Completion Epoch Isolation', () => {
   it('resets isIterationTargetMet on fresh !loadCheckpoint dispatch and ignores stale readbacks', async () => {
-    let resolveWorkDone!: () => void;
-    let workDonePromise = new Promise<void>((r) => {
-      resolveWorkDone = r;
-    });
-    const stagingData = new Uint32Array([1]);
-
-    const mockBuffer = () => ({
-      size: 64,
-      mapState: 'unmapped',
-      destroy: vi.fn(),
-      mapAsync: vi.fn().mockResolvedValue(undefined),
-      getMappedRange: vi.fn().mockReturnValue(stagingData.buffer),
-      unmap: vi.fn(),
-    });
-    const mockPipeline = { getBindGroupLayout: vi.fn().mockReturnValue({}) };
-    const mockEncoder = {
-      beginComputePass: vi.fn().mockReturnValue({
-        setPipeline: vi.fn(),
-        setBindGroup: vi.fn(),
-        dispatchWorkgroups: vi.fn(),
-        end: vi.fn(),
-      }),
-      beginRenderPass: vi.fn().mockReturnValue({
-        setPipeline: vi.fn(),
-        setBindGroup: vi.fn(),
-        draw: vi.fn(),
-        end: vi.fn(),
-      }),
-      clearBuffer: vi.fn(),
-      copyBufferToBuffer: vi.fn(),
-      finish: vi.fn().mockReturnValue({}),
-    };
-
-    const device = {
-      features: new Set<string>(),
-      createShaderModule: vi.fn().mockReturnValue({}),
-      createBuffer: vi.fn().mockImplementation(mockBuffer),
-      createTexture: vi.fn().mockReturnValue({
-        createView: vi.fn().mockReturnValue({}),
-        destroy: vi.fn(),
-      }),
-      createBindGroupLayout: vi.fn().mockReturnValue({}),
-      createPipelineLayout: vi.fn().mockReturnValue({}),
-      createComputePipeline: vi.fn().mockReturnValue(mockPipeline),
-      createComputePipelineAsync: vi.fn().mockResolvedValue(mockPipeline),
-      createRenderPipeline: vi.fn().mockReturnValue(mockPipeline),
-      createBindGroup: vi.fn().mockReturnValue({}),
-      createCommandEncoder: vi.fn().mockReturnValue(mockEncoder),
-      queue: {
-        writeBuffer: vi.fn(),
-        submit: vi.fn(),
-        onSubmittedWorkDone: vi.fn().mockImplementation(() => workDonePromise),
-      },
-    } as unknown as GPUDevice;
-
-    const pm = new PassManager(device, 16, 16, 'bgra8unorm', 'math', 'resolve', 'hist', {
-      disableTimestampQueries: true,
-    });
+    const { pm, device, targetView, getCompletionStagingBuffers, makeDesc } =
+      createPassManagerTestEnv();
     await Promise.resolve(); // Let background pipeline cache resolve
 
-    const makeDesc = (loadCheckpoint: boolean): RenderFrameDescriptor => ({
-      context: {
-        zr: 0,
-        zi: 0,
-        cr: -0.5,
-        ci: 0,
-        zoom: 1.5,
-        computeMaxIter: 1000,
-        paletteMaxIter: 1000,
-        sliceAngle: 0,
-        exponent: 2,
-        effectiveMathMode: 0,
-        skipIter: 0,
-        debugViewMode: 0,
-      },
-      command: {
-        renderScale: 1.0,
-        stepLimit: 500,
-        loadCheckpoint,
-        advancePingPong: !loadCheckpoint,
-        clearCheckpoint: false,
-        blendWeight: 0.0,
-        jitterX: 0,
-        jitterY: 0,
-      },
-      theme: { themeVersion: 1 } as RenderState,
-    });
-
-    const targetView = {} as GPUTextureView;
+    const [slot0, slot1] = getCompletionStagingBuffers();
+    expect(slot0).toBeDefined();
+    expect(slot1).toBeDefined();
 
     // 1. Frame 1 (previous bookmark): dispatches and starts async completion readback (epoch 1)
+    slot0.setData(new Uint32Array([1]).buffer);
+    const frame1Map = slot0.setNextMapDeferred();
     pm.render(targetView, 16, 16, makeDesc(false));
     expect(pm.didLastFrameDispatch).toBe(true);
+    expect(slot0.mapAsync).toHaveBeenCalledTimes(1);
+    expect(device.queue.onSubmittedWorkDone).not.toHaveBeenCalled();
 
     // 2. Frame 2 (new bookmark jump, !loadCheckpoint) arrives BEFORE epoch 1 readback resolves!
     // Must advance epoch (to 2) and keep isIterationTargetMet = false even when epoch 1 resolves with 1.
+    slot1.setData(new Uint32Array([0]).buffer);
+    const frame2Map = slot1.setNextMapDeferred();
     pm.render(targetView, 16, 16, makeDesc(false));
     expect(pm.isIterationTargetMet).toBe(false);
+    expect(slot1.mapAsync).toHaveBeenCalledTimes(1);
 
     // Resolve epoch 1 readback (returns [1] = completed, but from stale epoch 1!)
-    resolveWorkDone();
+    // and epoch 2 readback (returns [0] = not yet complete).
+    frame1Map.resolve();
+    frame2Map.resolve();
     await pm.waitForCompletion();
 
     expect(pm.isIterationTargetMet).toBe(false);
 
     // 3. Subsequent slice of epoch 2 completes and sets isIterationTargetMet = true
-    workDonePromise = Promise.resolve();
+    slot0.setData(new Uint32Array([1]).buffer);
     pm.render(targetView, 16, 16, makeDesc(true));
     await pm.waitForCompletion();
     expect(pm.isIterationTargetMet).toBe(true);
@@ -244,5 +338,204 @@ describe('PassManager Completion Epoch Isolation', () => {
     expect(pm.isIterationTargetMet).toBe(false);
 
     pm.destroy();
+  });
+
+  it('calls mapAsync immediately without onSubmittedWorkDone for completion and timestamp readbacks', async () => {
+    const {
+      pm,
+      device,
+      mockEncoder,
+      targetView,
+      getCompletionStagingBuffers,
+      getTimestampStagingBuffers,
+      makeDesc,
+    } = createPassManagerTestEnv({
+      features: ['timestamp-query'],
+      disableTimestampQueries: false,
+    });
+    await Promise.resolve();
+
+    const [slot0] = getCompletionStagingBuffers();
+    const [tsStaging] = getTimestampStagingBuffers();
+    expect(tsStaging).toBeDefined();
+
+    tsStaging.setData(new BigInt64Array([1_000_000n, 3_500_000n]).buffer);
+    const tsDeferred = tsStaging.setNextMapDeferred();
+    const compDeferred = slot0.setNextMapDeferred();
+
+    pm.render(targetView, 16, 16, makeDesc(false));
+
+    expect(device.queue.onSubmittedWorkDone).not.toHaveBeenCalled();
+    expect(tsStaging.mapAsync).toHaveBeenCalledTimes(1);
+    expect(tsStaging.mapAsync).toHaveBeenCalledWith(GPUMapMode.READ);
+    expect(slot0.mapAsync).toHaveBeenCalledTimes(1);
+    expect(slot0.mapAsync).toHaveBeenCalledWith(GPUMapMode.READ);
+
+    // While timestamp staging buffer is pending, a second render must not copy into it
+    mockEncoder.resolveQuerySet.mockClear();
+    pm.render(targetView, 16, 16, makeDesc(true));
+    expect(mockEncoder.resolveQuerySet).not.toHaveBeenCalled();
+
+    tsDeferred.resolve();
+    compDeferred.resolve();
+    await pm.waitForCompletion();
+
+    expect(pm.lastMathPassMs).toBeCloseTo(2.5, 5);
+    expect(pm.mathPassTiming.sampleId).toBe(1);
+
+    pm.destroy();
+  });
+
+  it('uses both double-buffered completion staging slots on back-to-back frames without skipping copies', async () => {
+    const { pm, mockEncoder, targetView, getCompletionStagingBuffers, makeDesc } =
+      createPassManagerTestEnv();
+    await Promise.resolve();
+
+    const [slot0, slot1] = getCompletionStagingBuffers();
+    const d0 = slot0.setNextMapDeferred();
+    const d1 = slot1.setNextMapDeferred();
+
+    // Frame 1 uses slot0
+    pm.render(targetView, 16, 16, makeDesc(false));
+    expect(mockEncoder.copyBufferToBuffer).toHaveBeenCalledTimes(1);
+    expect(mockEncoder.copyBufferToBuffer).toHaveBeenLastCalledWith(
+      expect.anything(),
+      0,
+      slot0,
+      0,
+      4,
+    );
+
+    // Frame 2 while slot0 is still in flight uses slot1 (no skipped copy!)
+    pm.render(targetView, 16, 16, makeDesc(true));
+    expect(mockEncoder.copyBufferToBuffer).toHaveBeenCalledTimes(2);
+    expect(mockEncoder.copyBufferToBuffer).toHaveBeenLastCalledWith(
+      expect.anything(),
+      0,
+      slot1,
+      0,
+      4,
+    );
+
+    // Frame 3 while both slots are pending skips copy safely
+    pm.render(targetView, 16, 16, makeDesc(true));
+    expect(mockEncoder.copyBufferToBuffer).toHaveBeenCalledTimes(2);
+
+    // Resolve slot0 -> slot0 becomes available again for Frame 4
+    d0.resolve();
+    await new Promise<void>((r) => setTimeout(r, 0));
+
+    pm.render(targetView, 16, 16, makeDesc(true));
+    expect(mockEncoder.copyBufferToBuffer).toHaveBeenCalledTimes(3);
+    expect(mockEncoder.copyBufferToBuffer).toHaveBeenLastCalledWith(
+      expect.anything(),
+      0,
+      slot0,
+      0,
+      4,
+    );
+
+    d1.resolve();
+    await pm.waitForCompletion();
+    pm.destroy();
+  });
+
+  it('enforces monotonic sequence ordering when same-epoch readbacks resolve out of order', async () => {
+    const { pm, targetView, getCompletionStagingBuffers, makeDesc } = createPassManagerTestEnv();
+    await Promise.resolve();
+
+    const [slot0, slot1] = getCompletionStagingBuffers();
+
+    // Frame 1 (epoch 1, seq 1) -> returns 1, Frame 2 (epoch 1, seq 2) -> returns 0
+    slot0.setData(new Uint32Array([1]).buffer);
+    slot1.setData(new Uint32Array([0]).buffer);
+    const seq1Map = slot0.setNextMapDeferred();
+    const seq2Map = slot1.setNextMapDeferred();
+
+    pm.render(targetView, 16, 16, makeDesc(false));
+    pm.render(targetView, 16, 16, makeDesc(true));
+
+    // Resolve seq 2 BEFORE seq 1
+    seq2Map.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(pm.isIterationTargetMet).toBe(false);
+
+    // Now seq 1 resolves late with [1] — must NOT overwrite newer seq 2's [0]!
+    seq1Map.resolve();
+    await pm.waitForCompletion();
+    expect(pm.isIterationTargetMet).toBe(false);
+
+    // Reverse check: seq 3 returns 0, seq 4 returns 1; resolve seq 4 first, then seq 3
+    slot0.setData(new Uint32Array([0]).buffer);
+    slot1.setData(new Uint32Array([1]).buffer);
+    const seq3Map = slot0.setNextMapDeferred();
+    const seq4Map = slot1.setNextMapDeferred();
+
+    pm.render(targetView, 16, 16, makeDesc(true));
+    pm.render(targetView, 16, 16, makeDesc(true));
+
+    seq4Map.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(pm.isIterationTargetMet).toBe(true);
+
+    seq3Map.resolve();
+    await pm.waitForCompletion();
+    expect(pm.isIterationTargetMet).toBe(true);
+
+    pm.destroy();
+  });
+
+  it('safely handles initGBuffer and destroy mid-flight while completion readbacks are pending', async () => {
+    const { pm, targetView, getCompletionStagingBuffers, makeDesc } = createPassManagerTestEnv();
+    await Promise.resolve();
+
+    // 1. Mid-flight initGBuffer() destroys both old staging buffers and ignores late resolution
+    const [oldSlot0, oldSlot1] = getCompletionStagingBuffers();
+    oldSlot0.setData(new Uint32Array([1]).buffer);
+    oldSlot1.setData(new Uint32Array([1]).buffer);
+    const oldMap0 = oldSlot0.setNextMapDeferred();
+    const oldMap1 = oldSlot1.setNextMapDeferred();
+
+    pm.render(targetView, 16, 16, makeDesc(false));
+    pm.render(targetView, 16, 16, makeDesc(true));
+
+    pm.initGBuffer(32, 32);
+    expect(oldSlot0.destroy).toHaveBeenCalledTimes(1);
+    expect(oldSlot1.destroy).toHaveBeenCalledTimes(1);
+
+    // Simulate one rejected (destroyed) and one resolved (raced microtask) readback
+    oldMap0.reject(new Error('Buffer destroyed'));
+    oldMap1.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(pm.isIterationTargetMet).toBe(false);
+
+    // 2. Mid-flight destroy() cleanly destroys both new staging buffers without unhandled rejections
+    const allSlots = getCompletionStagingBuffers();
+    const [newSlot0, newSlot1] = allSlots.slice(-2);
+    newSlot0.setData(new Uint32Array([1]).buffer);
+    newSlot1.setData(new Uint32Array([1]).buffer);
+    const newMap0 = newSlot0.setNextMapDeferred();
+    const newMap1 = newSlot1.setNextMapDeferred();
+    newSlot1.unmap.mockImplementation(() => {
+      throw new Error('Already destroyed');
+    });
+
+    pm.render(targetView, 32, 32, makeDesc(false));
+    pm.render(targetView, 32, 32, makeDesc(true));
+
+    pm.destroy();
+    expect(newSlot0.destroy).toHaveBeenCalledTimes(1);
+    expect(newSlot1.destroy).toHaveBeenCalledTimes(1);
+
+    newMap0.reject(new Error('Buffer destroyed'));
+    newMap1.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(pm.isIterationTargetMet).toBe(false);
+    expect(await pm.waitForCompletion()).toBe(false);
   });
 });

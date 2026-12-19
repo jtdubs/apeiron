@@ -344,9 +344,7 @@ export class TestRenderSession {
   }
 
   public async readResolved(): Promise<Uint8Array> {
-    if (this.pm.latestMapPromise) {
-      await this.pm.latestMapPromise;
-    }
+    await this.pm.waitForCompletion();
     const buffer = await this.readTextureBytes(this.targetTexture, 4);
     return new Uint8Array(buffer);
   }
@@ -355,9 +353,7 @@ export class TestRenderSession {
     // Flush the queue to ensure pm.render commands are fully submitted
     this.device.queue.submit([]);
 
-    if (this.pm.latestMapPromise) {
-      await this.pm.latestMapPromise;
-    }
+    await this.pm.waitForCompletion();
 
     const gBuffer = this.pm.getActiveGBuffer();
     if (!gBuffer) throw new Error('No active G-Buffer');

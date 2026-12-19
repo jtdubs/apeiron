@@ -6,7 +6,7 @@ Eliminate idle RAF-frame stalls between progressive accumulation samples on fast
 
 ## Batch Sequence
 
-- [ ] **Batch 1: Low-Latency `PassManager` Async Readback & Double-Buffered Completion Staging**
+- [x] **Batch 1: Low-Latency `PassManager` Async Readback & Double-Buffered Completion Staging**
   - **Scope & Primary Files:**
     - `src/engine/PassManager.ts`
     - `src/engine/__tests__/PassManager.spec.ts`
