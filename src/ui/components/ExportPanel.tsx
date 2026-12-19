@@ -1,6 +1,13 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { useStore } from 'zustand';
 import { engineBridge, type ExportProgress } from '../../engine/engineBridge';
-import type { ImageExportFormat } from '../../util/imageEncode';
+import {
+  buildKfrExportFilename,
+  triggerBlobDownload,
+  type ImageExportFormat,
+} from '../../util/imageEncode';
+import { formatKfr } from '../../util/kfrFormat';
+import { isPurePlane, viewportStore } from '../stores/viewportStore';
 
 export type ExportResolutionPresetId = '1080p' | '4k' | '8k' | 'viewport';
 
@@ -70,6 +77,7 @@ function computeProgressPercent(progress: ExportProgress | null): number {
 }
 
 export const ExportPanel: React.FC = () => {
+  const isPurePlaneView = useStore(viewportStore, (s) => isPurePlane(s.sliceAngle));
   const [preset, setPreset] = useState<ExportResolutionPresetId>('4k');
   const [format, setFormat] = useState<ImageExportFormat>('png');
   const [webpQuality, setWebpQuality] = useState<number>(0.92);
@@ -145,6 +153,19 @@ export const ExportPanel: React.FC = () => {
     abortControllerRef.current?.abort();
   };
 
+  const handleExportKfr = () => {
+    const state = viewportStore.getState();
+    const result = formatKfr(state);
+    if (!result.ok) {
+      setStatus({ kind: 'error', message: result.error });
+      return;
+    }
+    const filename = buildKfrExportFilename(state.zoomExp);
+    const blob = new Blob([result.text], { type: 'text/plain;charset=utf-8' });
+    triggerBlobDownload(blob, filename);
+    setStatus({ kind: 'done', message: `Saved ${filename}` });
+  };
+
   const percent = computeProgressPercent(progress);
 
   return (
@@ -194,6 +215,12 @@ export const ExportPanel: React.FC = () => {
             WebP
           </button>
         </div>
+
+        {format === 'png' && (
+          <div className="hud-export-caption" data-testid="export-png-metadata-caption">
+            PNG embeds scene metadata for drag-and-drop reload
+          </div>
+        )}
 
         {format === 'webp' && (
           <div className="hud-export-quality" data-testid="export-webp-quality">
@@ -283,6 +310,20 @@ export const ExportPanel: React.FC = () => {
             Export {format.toUpperCase()}
           </button>
         )}
+        <button
+          type="button"
+          data-testid="export-kfr-btn"
+          className="hud-export-btn is-secondary"
+          disabled={!isPurePlaneView || isExporting}
+          title={
+            !isPurePlaneView
+              ? 'Export .kfr requires a pure Mandelbrot or Julia plane (not an oblique 4D slice)'
+              : 'Export Kalles Fraktaler (.kfr) location file'
+          }
+          onClick={handleExportKfr}
+        >
+          Export .kfr
+        </button>
       </div>
     </div>
   );

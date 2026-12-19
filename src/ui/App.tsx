@@ -3,6 +3,7 @@ import { useStore } from 'zustand';
 import { viewportStore } from './stores/viewportStore';
 import { ApeironViewport } from './components/ApeironViewport';
 import { ApeironHUD } from './components/ApeironHUD';
+import { SceneDropOverlay } from './components/SceneDropOverlay';
 import { TelemetryDashboard } from './components/TelemetryDashboard';
 import { WebGPUFallback } from './components/WebGPUFallback';
 import './App.css';
@@ -25,6 +26,7 @@ function App() {
         {!engineError && <ApeironHUD />}
         <div className="viewport-stage">
           <ApeironViewport key={retryCount} />
+          {!engineError && <SceneDropOverlay />}
           {engineError && <WebGPUFallback error={engineError} onRetry={handleRetry} />}
         </div>
       </div>

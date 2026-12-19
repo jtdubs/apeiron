@@ -7,6 +7,9 @@ import {
   type ExportStillRequest,
   type ExportStillResponse,
 } from '../../../engine/engineBridge';
+import * as imageEncode from '../../../util/imageEncode';
+import { viewportStore } from '../../stores/viewportStore';
+import { floatExpFromNumber } from '../../../util/floatExp';
 
 describe('ExportPanel', () => {
   let exportStillMock: ReturnType<
@@ -17,6 +20,23 @@ describe('ExportPanel', () => {
   >;
 
   beforeEach(() => {
+    viewportStore
+      .getState()
+      .setAnchorsAndDeltas(
+        '0.0',
+        '0.0',
+        '-0.8',
+        '0.156',
+        0,
+        0,
+        0,
+        0,
+        floatExpFromNumber(1.5),
+        0,
+        2.0,
+        0,
+        'planar',
+      );
     exportStillMock = vi
       .fn<(req: ExportStillRequest) => Promise<ExportStillResponse>>()
       .mockResolvedValue({ filename: 'apeiron-3840x2160-z1.50.png' });
@@ -186,5 +206,87 @@ describe('ExportPanel', () => {
     fireEvent.click(exportTab);
     expect(exportTab.getAttribute('aria-selected')).toBe('true');
     expect(getByTestId('export-panel')).not.toBeNull();
+  });
+
+  it('shows the PNG metadata caption only when PNG format is selected', () => {
+    const { getByTestId, queryByTestId } = render(<ExportPanel />);
+    expect(getByTestId('export-png-metadata-caption').textContent).toContain(
+      'PNG embeds scene metadata for drag-and-drop reload',
+    );
+
+    fireEvent.click(getByTestId('export-format-webp'));
+    expect(queryByTestId('export-png-metadata-caption')).toBeNull();
+
+    fireEvent.click(getByTestId('export-format-png'));
+    expect(queryByTestId('export-png-metadata-caption')).not.toBeNull();
+  });
+
+  it('exports a .kfr file via triggerBlobDownload with deterministic filename and status', () => {
+    const downloadSpy = vi
+      .spyOn(imageEncode, 'triggerBlobDownload')
+      .mockImplementation(() => undefined);
+
+    const { getByTestId } = render(<ExportPanel />);
+    const kfrBtn = getByTestId('export-kfr-btn') as HTMLButtonElement;
+    expect(kfrBtn.disabled).toBe(false);
+
+    fireEvent.click(kfrBtn);
+
+    expect(downloadSpy).toHaveBeenCalledTimes(1);
+    const [blob, filename] = downloadSpy.mock.calls[0];
+    expect(blob).toBeInstanceOf(Blob);
+    expect(filename).toBe('apeiron-z1.50.kfr');
+    expect(getByTestId('export-status').textContent).toContain('Saved apeiron-z1.50.kfr');
+  });
+
+  it('disables Export .kfr with an explanatory tooltip on oblique 4D slices', () => {
+    const { getByTestId } = render(<ExportPanel />);
+    const kfrBtn = getByTestId('export-kfr-btn') as HTMLButtonElement;
+    expect(kfrBtn.disabled).toBe(false);
+
+    act(() => {
+      viewportStore
+        .getState()
+        .setAnchorsAndDeltas(
+          '0.0',
+          '0.0',
+          '-0.8',
+          '0.156',
+          0,
+          0,
+          0,
+          0,
+          floatExpFromNumber(1.5),
+          Math.PI / 4,
+          2.0,
+          0,
+          'planar',
+        );
+    });
+
+    expect(kfrBtn.disabled).toBe(true);
+    expect(kfrBtn.title).toMatch(/pure Mandelbrot or Julia plane/i);
+
+    act(() => {
+      viewportStore
+        .getState()
+        .setAnchorsAndDeltas(
+          '0.0',
+          '0.0',
+          '-0.8',
+          '0.156',
+          0,
+          0,
+          0,
+          0,
+          floatExpFromNumber(1.5),
+          Math.PI / 2,
+          2.0,
+          0,
+          'planar',
+        );
+    });
+
+    expect(kfrBtn.disabled).toBe(false);
   });
 });

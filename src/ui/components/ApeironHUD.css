@@ -755,6 +755,13 @@
   margin-top: 10px;
 }
 
+.hud-export-caption {
+  margin-top: 6px;
+  font-size: 11px;
+  line-height: 1.35;
+  color: #94a3b8;
+}
+
 .hud-export-quality-val {
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   color: #cbd5e1;
@@ -817,6 +824,7 @@
 
 .hud-export-actions {
   display: flex;
+  flex-direction: column;
   gap: 8px;
 }
 
@@ -851,4 +859,21 @@
 
 .hud-export-btn.is-cancel:hover {
   background-color: rgba(239, 68, 68, 0.32);
+}
+
+.hud-export-btn.is-secondary {
+  background-color: rgba(255, 255, 255, 0.06);
+  border-color: rgba(255, 255, 255, 0.16);
+  color: #e2e8f0;
+}
+
+.hud-export-btn.is-secondary:hover:not(:disabled) {
+  background-color: rgba(255, 255, 255, 0.12);
+  border-color: rgba(255, 255, 255, 0.28);
+  color: #fff;
+}
+
+.hud-export-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
