@@ -6,4 +6,4 @@ Once 100% of a plan's batches are checked off (`- [x]`) and landed on `main`, th
 
 | Plan | Target Phase / Scope | Status |
 | :--- | :--- | :--- |
-| *(none)* | — | All active plans landed |
+| [track-a-visual-craft-plan.md](track-a-visual-craft-plan.md) | Track A: Resolve-Only Visual Craft | Planned (0/4 batches) |
