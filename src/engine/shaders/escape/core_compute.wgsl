@@ -131,7 +131,7 @@ fn unit_test_state_resume(@builtin(global_invocation_id) global_id: vec3<u32>) {
 
 
 
-@compute @workgroup_size(16, 16)
+@compute @workgroup_size(8, 8)
 fn main_compute(@builtin(global_invocation_id) global_id: vec3<u32>) {
   if (global_id.x >= u32(camera.drs_width) || global_id.y >= u32(camera.drs_height)) {
     return;

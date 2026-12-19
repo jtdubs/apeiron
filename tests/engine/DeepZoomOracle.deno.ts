@@ -106,6 +106,7 @@ async function assertGpuMatchesOracle(
     requireOffsetRef?: boolean;
     requirePeriodic?: boolean;
     requireNonZeroTrap?: boolean;
+    requireCycleBla?: boolean;
   },
 ) {
   const { device, mathShader, resolveShader, histogramShader } = await getShared();
@@ -125,6 +126,7 @@ async function assertGpuMatchesOracle(
     requireOffsetRef,
     requirePeriodic,
     requireNonZeroTrap,
+    requireCycleBla,
   } = opts;
 
   const zoomFe = floatExpFromPowerOf10(zoomExp10, zoomCoeff);
@@ -173,6 +175,10 @@ async function assertGpuMatchesOracle(
   const primaryTrapDcSqExp = payload.primary_trap_dc_sq_exp;
   const criticalCycleStart = payload.critical_cycle_start;
   const criticalCyclePeriod = payload.critical_cycle_period;
+  const primaryCycleBlaOffset = payload.primary_cycle_bla_offset;
+  const primaryCycleBlaLevels = payload.primary_cycle_bla_levels;
+  const criticalCycleBlaOffset = payload.critical_cycle_bla_offset;
+  const criticalCycleBlaLevels = payload.critical_cycle_bla_levels;
   const refOffsetX = { mantissa: payload.ref_offset_x_m, exp: payload.ref_offset_x_exp };
   const refOffsetY = { mantissa: payload.ref_offset_y_m, exp: payload.ref_offset_y_exp };
   const refEscaped = payload.escaped;
@@ -195,6 +201,11 @@ async function assertGpuMatchesOracle(
       throw new Error(
         `[${label}] Expected non-zero interior trap (primaryTrapRSqM > 0), got ${primaryTrapRSqM}`,
       );
+    }
+  }
+  if (requireCycleBla) {
+    if (primaryCycleBlaLevels === 0) {
+      throw new Error(`[${label}] Expected non-zero periodic cycle-doubling BLA levels, got 0`);
     }
   }
 
@@ -318,6 +329,10 @@ async function assertGpuMatchesOracle(
     primaryTrapDcSqExp,
     criticalCycleStart,
     criticalCyclePeriod,
+    primaryCycleBlaOffset,
+    primaryCycleBlaLevels,
+    criticalCycleBlaOffset,
+    criticalCycleBlaLevels,
   });
   pm.render(dummyTarget.createView(), width, height, desc);
   await device.queue.onSubmittedWorkDone();
@@ -920,6 +935,157 @@ Deno.test({
           requireNonZeroTrap: true,
         });
       }
+    }
+  },
+});
+
+Deno.test({
+  name: 'DeepZoom Layer3 GPU: Periodic cycle-doubling BLA on Deep Julia Spiral (Tier 2 & Tier 3)',
+  sanitizeResources: false,
+  sanitizeOps: false,
+  async fn() {
+    const zr =
+      '-0.52750311864353461078974640244491533756674594781170816033987519700320301109745138718922408418720970362852781184464702165676755';
+    const zi =
+      '0.07591217835228786707181419482634804636642219484797802253973259344918689150307895990731838855362083579152177367350923940814690';
+    const cr = '-0.8';
+    const ci = '0.156';
+
+    // Tier 2 (f32) and Tier 3 (ComplexExp) on Deep Julia Spiral (even 4x4 grid avoids the exact
+    // center fixed point dz=0): both exercise the periodic cycle-doubling BLA ladder over the
+    // period-1 repelling fixed point (primary_len = 1).
+    await assertGpuMatchesOracle('Tier2 f32 Deep Julia Spiral (1e-12, period-1 cycle BLA)', {
+      zr,
+      zi,
+      cr,
+      ci,
+      zoomExp10: -12,
+      isJulia: true,
+      width: 4,
+      height: 4,
+      maxIter: 1500,
+      mathMode: 3,
+      requireMixedEscape: false,
+      requirePeriodic: true,
+      requireNonZeroTrap: false,
+      requireCycleBla: true,
+    });
+
+    await assertGpuMatchesOracle('Tier3 ComplexExp Deep Julia Spiral (1e-12, period-1 cycle BLA)', {
+      zr,
+      zi,
+      cr,
+      ci,
+      zoomExp10: -12,
+      isJulia: true,
+      width: 4,
+      height: 4,
+      maxIter: 1500,
+      mathMode: 2,
+      requireMixedEscape: false,
+      requirePeriodic: true,
+      requireNonZeroTrap: false,
+      requireCycleBla: true,
+    });
+
+    // Regression: exact center pixel (dz == 0, where ce_zero().exp == 0) must still take
+    // periodic cycle-doubling BLA instead of failing `dz.exp < z_ref.exp - 3` and single-stepping
+    // all 30,150 iterations. A 1x1 grid at 1e-100 with stepLimit=32 must complete in 1 slice.
+    const { device, mathShader, resolveShader, histogramShader } = await getShared();
+    const zoom100 = floatExpFromPowerOf10(-100, 1.0);
+    const maxIterDeep = 30150;
+    const payload = compute_deep_zoom_payload(
+      cr,
+      ci,
+      zr,
+      zi,
+      zoom100.mantissa,
+      zoom100.exp,
+      maxIterDeep,
+      true,
+      1.0,
+    );
+    const pm = new PassManager(
+      device,
+      1,
+      1,
+      'bgra8unorm',
+      mathShader,
+      resolveShader,
+      histogramShader,
+      {
+        disableTimestampQueries: true,
+      },
+    );
+    await pm.ensurePipeline(1, 2, 0);
+    pm.setDeepZoomOrbits({
+      primaryOrbit: payload.primary_orbit,
+      primaryLen: payload.primary_len,
+      criticalOrbit: payload.critical_orbit,
+      criticalLen: payload.critical_len,
+      primaryBla: payload.primary_bla,
+      primaryBlaOffsets: payload.primary_bla_offsets,
+      criticalBla: payload.critical_bla,
+      criticalBlaOffsets: payload.critical_bla_offsets,
+      primaryCycleStart: payload.primary_cycle_start,
+      primaryCyclePeriod: payload.primary_cycle_period,
+      primaryTrapRSqM: payload.primary_trap_r_sq_m,
+      primaryTrapRSqExp: payload.primary_trap_r_sq_exp,
+      primaryTrapDcSqM: payload.primary_trap_dc_sq_m,
+      primaryTrapDcSqExp: payload.primary_trap_dc_sq_exp,
+      criticalCycleStart: payload.critical_cycle_start,
+      criticalCyclePeriod: payload.critical_cycle_period,
+      primaryCycleBlaOffset: payload.primary_cycle_bla_offset,
+      primaryCycleBlaLevels: payload.primary_cycle_bla_levels,
+      criticalCycleBlaOffset: payload.critical_cycle_bla_offset,
+      criticalCycleBlaLevels: payload.critical_cycle_bla_levels,
+    });
+    payload.free();
+
+    const target = device.createTexture({
+      size: [1, 1, 1],
+      format: 'bgra8unorm',
+      usage: GPUTextureUsage.RENDER_ATTACHMENT,
+    });
+    pm.render(target.createView(), 1, 1, {
+      context: {
+        zr: parseFloat(zr),
+        zi: parseFloat(zi),
+        cr: -0.8,
+        ci: 0.156,
+        zoom: floatExpToNumber(zoom100),
+        zoomExp: zoom100,
+        panOffsetX: { mantissa: 0, exp: 0 },
+        panOffsetY: { mantissa: 0, exp: 0 },
+        orbitVersion: 1,
+        effectiveMathMode: 2,
+        computeMaxIter: maxIterDeep,
+        paletteMaxIter: maxIterDeep,
+        exponent: 2.0,
+        sliceAngle: Math.PI / 2,
+        skipIter: 0,
+        debugViewMode: 0,
+      },
+      command: {
+        renderScale: 1.0,
+        stepLimit: 32,
+        loadCheckpoint: false,
+        advancePingPong: true,
+        clearCheckpoint: true,
+        blendWeight: 0.0,
+        jitterX: 0,
+        jitterY: 0,
+      },
+    });
+    const completedInOneSlice = await pm.waitForCompletion();
+    const gbuf = await readGBufferRGBA32F(device, pm.getActiveGBuffer()!, 1, 1);
+    target.destroy();
+    pm.destroy();
+
+    if (!completedInOneSlice || gbuf[0] !== maxIterDeep) {
+      throw new Error(
+        `Expected exact center pixel (dz == 0) to complete maxIter=${maxIterDeep} in 1 slice (stepLimit=32) via periodic BLA, got completed=${completedInOneSlice}, iter=${gbuf[0]}`,
+      );
     }
   },
 });

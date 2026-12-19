@@ -232,7 +232,9 @@ pub fn evaluate_pixel_perturbation(
                 iter += node.steps;
                 ref_iter += node.steps as usize;
                 if is_periodic && ref_iter >= ref_len {
-                    ref_iter = active_orbit.cycle_start as usize;
+                    let cycle_start = active_orbit.cycle_start as usize;
+                    let cycle_period = active_orbit.cycle_period as usize;
+                    ref_iter = cycle_start + ((ref_iter - cycle_start) % cycle_period);
                 }
                 bla_skips += 1;
                 bla_steps_skipped += node.steps;

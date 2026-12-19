@@ -90,6 +90,7 @@ SA and BTA are replaced with a single linear BLA binary tree built in $O(N)$ tim
   - Mandelbrot: $d_{n+l} = A \cdot d_n + B$
   - Julia: $d_{n+l} = A \cdot d_n$
 - **Zero Silent Overshoot:** A pixel only takes a BLA skip when $|\Delta z|^2 < R^2$ and $n + l \le N_{\text{ref}}$ and $\text{iter} + l \le \text{maxIter}$.
+- **Periodic Cycle-Doubling BLA Ladder:** When a reference orbit terminates in a non-zero limit cycle (`cycle_period > 0` and $Z_i \neq 0$ for all $i \in [\text{cycle\_start}, \text{cycle\_start} + p)$, e.g. repelling Julia fixed points or Misiurewicz points), `build_bla_table` composes one full cycle traversal $M_0$ ($p$ steps) and repeatedly squares $M_k = \text{merge}(M_{k-1}, M_{k-1})$ ($p \cdot 2^k$ steps, up to `MAX_BLA_LEVELS` and `max_iter`). The resulting $O(\log \text{maxIter})$ ladder is appended to `primary_bla` / `critical_bla` with its offset and level count packed into `bla_offsets` (`BLA_OFFSETS_WORDS` in `schema/MemoryLayout.json`). When `ref_iter == active_cycle_start`, both `perturbation_exp.wgsl` and `perturbation_f32.wgsl` (and Rust Layer 2) scan the cycle ladder first, skipping $p \cdot 2^k$ iterations in $O(1)$ while keeping `ref_iter` invariant at `active_cycle_start`. Cycles containing $Z_i = 0$ (superattracting nuclei) intentionally emit 0 cycle-ladder levels.
 
 ## 7. Reference-Orbit Periodicity, GPU Cycle Wrapping & Interior Early-Out
 

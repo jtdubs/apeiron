@@ -73,6 +73,10 @@ pub struct DeepZoomPayload {
     primary_trap_dc_sq_exp: i32,
     critical_cycle_start: u32,
     critical_cycle_period: u32,
+    primary_cycle_bla_offset: u32,
+    primary_cycle_bla_levels: u32,
+    critical_cycle_bla_offset: u32,
+    critical_cycle_bla_levels: u32,
 }
 
 #[wasm_bindgen]
@@ -165,6 +169,22 @@ impl DeepZoomPayload {
     pub fn critical_cycle_period(&self) -> u32 {
         self.critical_cycle_period
     }
+    #[wasm_bindgen(getter)]
+    pub fn primary_cycle_bla_offset(&self) -> u32 {
+        self.primary_cycle_bla_offset
+    }
+    #[wasm_bindgen(getter)]
+    pub fn primary_cycle_bla_levels(&self) -> u32 {
+        self.primary_cycle_bla_levels
+    }
+    #[wasm_bindgen(getter)]
+    pub fn critical_cycle_bla_offset(&self) -> u32 {
+        self.critical_cycle_bla_offset
+    }
+    #[wasm_bindgen(getter)]
+    pub fn critical_cycle_bla_levels(&self) -> u32 {
+        self.critical_cycle_bla_levels
+    }
 }
 
 /// Compute single-reference orbit(s) and linear BLA table(s) for Mandelbrot or Julia deep zoom.
@@ -204,7 +224,7 @@ pub fn compute_deep_zoom_payload(
         compute_max_dc_for_offset(zoom, aspect, selected.ref_offset_x, selected.ref_offset_y)
     };
 
-    let primary_bla = build_bla_table(&selected.primary.points, max_dc, is_julia);
+    let primary_bla = build_bla_table(&selected.primary, max_dc, is_julia, max_iter);
     let primary_trap = compute_interior_trap(
         &selected.primary.points,
         selected.primary.cycle_start,
@@ -215,23 +235,33 @@ pub fn compute_deep_zoom_payload(
     let p_orb = pack_orbit_u32(&selected.primary);
     let p_bla = primary_bla.pack_nodes_u32();
 
-    let (c_orb, c_bla, c_bla_offsets, critical_len, critical_cycle_start, critical_cycle_period) =
-        if let Some(ref critical) = selected.critical {
-            let critical_bla = build_bla_table(&critical.points, FloatExp::ZERO, true);
-            let c_orb = pack_orbit_u32(critical);
-            let c_bla = critical_bla.pack_nodes_u32();
-            let len = critical.points.len() as u32;
-            (
-                c_orb,
-                c_bla,
-                critical_bla.level_offsets,
-                len,
-                critical.cycle_start,
-                critical.cycle_period,
-            )
-        } else {
-            (Vec::new(), Vec::new(), Vec::new(), 0, 0, 0)
-        };
+    let (
+        c_orb,
+        c_bla,
+        c_bla_offsets,
+        critical_len,
+        critical_cycle_start,
+        critical_cycle_period,
+        critical_cycle_bla_offset,
+        critical_cycle_bla_levels,
+    ) = if let Some(ref critical) = selected.critical {
+        let critical_bla = build_bla_table(critical, FloatExp::ZERO, true, max_iter);
+        let c_orb = pack_orbit_u32(critical);
+        let c_bla = critical_bla.pack_nodes_u32();
+        let len = critical.points.len() as u32;
+        (
+            c_orb,
+            c_bla,
+            critical_bla.level_offsets,
+            len,
+            critical.cycle_start,
+            critical.cycle_period,
+            critical_bla.cycle_bla_offset,
+            critical_bla.cycle_bla_levels,
+        )
+    } else {
+        (Vec::new(), Vec::new(), Vec::new(), 0, 0, 0, 0, 0)
+    };
 
     Ok(DeepZoomPayload {
         primary_orbit: js_sys::Uint32Array::from(&p_orb[..]),
@@ -256,6 +286,10 @@ pub fn compute_deep_zoom_payload(
         primary_trap_dc_sq_exp: primary_trap.max_dc_sq.exp,
         critical_cycle_start,
         critical_cycle_period,
+        primary_cycle_bla_offset: primary_bla.cycle_bla_offset,
+        primary_cycle_bla_levels: primary_bla.cycle_bla_levels,
+        critical_cycle_bla_offset,
+        critical_cycle_bla_levels,
     })
 }
 

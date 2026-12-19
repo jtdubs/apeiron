@@ -138,7 +138,8 @@ To ensure smooth 60fps bounds without sacrificing mathematically exact geometry 
 
 `PassManager` integrates asynchronous WebGPU `TimestampQuery` infrastructure surrounding the mathematical accumulation pass.
 
-- Bounding the math execution with GPU timers provides a rolling, non-blocking measure of precise kernel execution times.
+- Bounding the math execution with GPU timers provides a rolling, non-blocking measure of precise kernel execution times, tagged as `MathPassTiming { sampleId, gpuMs, stepLimit, isFirstSlice }` so `RenderOrchestrator` only updates `IterationBudgetController` when a fresh readback resolves (ignoring stale or uninitialized `-1` readings) and extrapolates from the `stepLimit` actually dispatched on the measured pass.
+- `IterationBudgetController` caps single-step upward growth and calibrates a `fullFrameBudget` from slice-0 (`isFirstSlice`) measurements, restoring it on `clearCheckpoint` when a new jittered accumulation sample begins so fast 2 ms tail slices never carry an inflated `stepLimit` into a full-screen pass.
 - These metric points are surfaced to the React UI via a `showPerfHUD` toggle, ensuring that optimization tuning is driven by objective telemetry rather than subjective perception.
 
 ## 5. Impact on Architectural Boundaries

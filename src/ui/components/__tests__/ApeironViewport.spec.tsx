@@ -24,6 +24,12 @@ const { renderFrameMock, initEngineMock } = vi.hoisted(() => {
       resize: vi.fn(),
       destroy: vi.fn(),
       getMathPassMs: vi.fn().mockReturnValue(14),
+      getMathPassTiming: vi.fn().mockReturnValue({
+        sampleId: 1,
+        gpuMs: 14,
+        stepLimit: 1000,
+        isFirstSlice: false,
+      }),
       isIterationTargetMet: vi.fn().mockReturnValue(true),
       didLastFrameDispatch: vi.fn().mockReturnValue(true),
       setOnGlitchesDetected: vi.fn(),

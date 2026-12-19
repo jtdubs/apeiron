@@ -148,8 +148,58 @@ fn calculate_perturbation_f32(
 
     // Fast-path linear BLA skip using unsquared L-infinity bound (|dz|_inf * sqrt(2) < R).
     let num_levels = bla_offsets[select(2u * MAX_BLA_LEVELS, 2u * MAX_BLA_LEVELS + 1u, use_crit)];
+    let cycle_bla_offset = bla_offsets[select(2u * MAX_BLA_LEVELS + 2u, 2u * MAX_BLA_LEVELS + 4u, use_crit)];
+    let cycle_bla_levels = bla_offsets[select(2u * MAX_BLA_LEVELS + 3u, 2u * MAX_BLA_LEVELS + 5u, use_crit)];
     let z_ref_inf = max(abs(z_ref.x), abs(z_ref.y));
 
+    // Fast-path A: Periodic cycle-doubling BLA ladder when at active_cycle_start.
+    if (is_periodic && ref_iter == active_cycle_start && cycle_bla_levels > 0u && dz_inf * 8.0 < z_ref_inf) {
+      let dz_bound = dz_inf * 1.4142136;
+      var skipped = false;
+      for (var l_i: i32 = i32(cycle_bla_levels) - 1; l_i >= 0; l_i -= 1) {
+        let idx = cycle_bla_offset + u32(l_i);
+        var node: DeepBLANode;
+        if (use_crit) {
+          node = critical_bla[idx];
+        } else {
+          node = primary_bla[idx];
+        }
+        let steps = node.steps;
+        if (iter + steps > max_iter) {
+          continue;
+        }
+        if (node.r_sq_m > 0.0) {
+          let r = fe_sqrt_to_f32(node.r_sq_m, node.r_sq_exp);
+          if (dz_bound < r && node.a_exp < 110 && node.b_exp < 110) {
+            let a = ce_to_vec2(ComplexExp(node.a_re, node.a_im, node.a_exp, 0u));
+            let b = ce_to_vec2(ComplexExp(node.b_re, node.b_im, node.b_exp, 0u));
+            if (is_julia) {
+              dz = complex_mul(a, dz);
+              der = complex_mul(a, der);
+            } else {
+              dz = complex_mul(a, dz) + complex_mul(b, dc);
+              let b_scaled = fe_ldexp(1.0, -der_exp) * b;
+              der = complex_mul(a, der) + b_scaled;
+            }
+            let d_inf = max(abs(der.x), abs(der.y));
+            if (d_inf > 1e16) {
+              let fe_d = fe_normalize(d_inf, 0);
+              der = der * fe_ldexp(1.0, -fe_d.exp);
+              der_exp += fe_d.exp;
+            }
+            iter += steps;
+            work_steps += 1u;
+            skipped = true;
+            break;
+          }
+        }
+      }
+      if (skipped) {
+        continue;
+      }
+    }
+
+    // Fast-path B: Standard binary-tree BLA along the orbit prefix/body.
     if (ref_iter > 0u && num_levels > 0u && (is_periodic || ref_iter + 1u < active_len) && dz_inf * 8.0 < z_ref_inf) {
       let dz_bound = dz_inf * 1.4142136;
       let offsets_base = select(0u, MAX_BLA_LEVELS, use_crit);

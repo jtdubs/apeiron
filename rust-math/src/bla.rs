@@ -1,5 +1,7 @@
 use crate::float_exp::{ComplexExp, FloatExp};
 use crate::layout::{DeepBLANode, MAX_BLA_LEVELS};
+use crate::nucleus::{ComplexExp64, FloatExp64};
+use crate::orbit::ReferenceOrbit;
 
 /// Conservative validity epsilon for single-precision (`f32`) BLA linearity:
 /// A 1-step skip drops `dz^2` relative to `2 * Z_n * dz`, so requiring
@@ -8,10 +10,18 @@ const BLA_EPSILON_EXP: i32 = -22;
 
 #[derive(Debug, Clone)]
 pub struct BLATable {
-    /// Flat binary tree of BLA nodes across levels `0 .. level_offsets.len()`.
+    /// Flat binary tree of BLA nodes across levels `0 .. level_offsets.len()`,
+    /// optionally followed by `cycle_bla_levels` power-of-two periodic cycle-doubling
+    /// nodes starting at `cycle_bla_offset`.
     pub nodes: Vec<DeepBLANode>,
     /// Starting index in `nodes` for each level `l` (step size `2^l`).
     pub level_offsets: Vec<u32>,
+    /// Start index of the reference limit cycle (valid when `cycle_bla_levels > 0`).
+    pub cycle_start: u32,
+    /// Starting index in `nodes` for the periodic cycle-doubling ladder (`steps = p * 2^k`).
+    pub cycle_bla_offset: u32,
+    /// Number of levels in the periodic cycle-doubling ladder (`0` if non-periodic or cycle contains zero).
+    pub cycle_bla_levels: u32,
     /// Number of valid orbit points covered by level 0.
     pub orbit_len: usize,
 }
@@ -46,22 +56,198 @@ impl BuildNode {
     }
 }
 
-/// Build an $O(N)$ linear BLA binary tree over a reference orbit `Z[0..N]`.
+#[derive(Clone, Copy)]
+struct BuildNode64 {
+    a: ComplexExp64,
+    b: ComplexExp64,
+    r: FloatExp64,
+    steps: u32,
+}
+
+impl BuildNode64 {
+    #[inline]
+    fn to_layout(self) -> DeepBLANode {
+        let a = ComplexExp::from_float_exps(
+            FloatExp::normalize(self.a.re.m as f32, self.a.re.exp),
+            FloatExp::normalize(self.a.im.m as f32, self.a.im.exp),
+        );
+        let b = ComplexExp::from_float_exps(
+            FloatExp::normalize(self.b.re.m as f32, self.b.re.exp),
+            FloatExp::normalize(self.b.im.m as f32, self.b.im.exp),
+        );
+        let r_sq64 = self.r.mul(self.r);
+        let r_sq = FloatExp::normalize(r_sq64.m as f32, r_sq64.exp);
+        DeepBLANode {
+            a_re: a.re,
+            a_im: a.im,
+            a_exp: a.exp,
+            steps: self.steps,
+            b_re: b.re,
+            b_im: b.im,
+            b_exp: b.exp,
+            r_sq_exp: r_sq.exp,
+            r_sq_m: r_sq.m,
+            pad1: 0,
+            pad2: 0,
+            pad3: 0,
+        }
+    }
+}
+
+#[inline]
+fn merge_nodes_64(
+    x: BuildNode64,
+    y: BuildNode64,
+    max_dc: FloatExp64,
+    is_julia: bool,
+) -> BuildNode64 {
+    let steps = x.steps + y.steps;
+    if x.r.is_zero() || y.r.is_zero() || x.a.is_zero() {
+        return BuildNode64 {
+            a: ComplexExp64::ZERO,
+            b: ComplexExp64::ZERO,
+            r: FloatExp64::ZERO,
+            steps,
+        };
+    }
+
+    let a = y.a.mul(x.a);
+    let b = if is_julia {
+        ComplexExp64::ZERO
+    } else {
+        y.a.mul(x.b).add(y.b)
+    };
+
+    let bx_dc = if is_julia || max_dc.is_zero() || x.b.is_zero() {
+        FloatExp64::ZERO
+    } else {
+        x.b.norm().mul(max_dc)
+    };
+
+    let numer = y.r.sub(bx_dc);
+    let r = if numer.m <= 0.0 {
+        FloatExp64::ZERO
+    } else {
+        let r_from_y = numer.div(x.a.norm());
+        if x.r.lt(r_from_y) {
+            x.r
+        } else {
+            r_from_y
+        }
+    };
+
+    BuildNode64 { a, b, r, steps }
+}
+
+/// Build a power-of-two periodic cycle-doubling BLA ladder over a non-zero reference limit cycle
+/// in 53-bit `ComplexExp64` precision so repeated squaring (`A^(2^k)`) avoids amplifying `f32`
+/// quantization error, rounding each level to `DeepBLANode` (`f32`) only at the end.
+fn build_cycle_bla_ladder(
+    orbit: &ReferenceOrbit,
+    max_iter: u32,
+    max_dc: FloatExp,
+    is_julia: bool,
+) -> Vec<DeepBLANode> {
+    if orbit.cycle_period == 0 || max_iter == 0 {
+        return Vec::new();
+    }
+    let start = orbit.cycle_start as usize;
+    let end = start.saturating_add(orbit.cycle_period as usize);
+    if end > orbit.points.len() || start >= end {
+        return Vec::new();
+    }
+
+    let cycle_f64: Vec<ComplexExp64> =
+        if orbit.cycle_points_f64.len() == orbit.cycle_period as usize {
+            orbit.cycle_points_f64.clone()
+        } else {
+            orbit.points[start..end]
+                .iter()
+                .map(|z| ComplexExp64 {
+                    re: FloatExp64::normalize(z.re as f64, z.exp),
+                    im: FloatExp64::normalize(z.im as f64, z.exp),
+                })
+                .collect()
+        };
+
+    if cycle_f64.iter().any(|z| z.is_zero()) {
+        return Vec::new();
+    }
+
+    let max_dc_64 = FloatExp64::from_float_exp(max_dc);
+    let b_leaf = if is_julia {
+        ComplexExp64::ZERO
+    } else {
+        ComplexExp64::ONE
+    };
+
+    let make_leaf = |z: ComplexExp64| BuildNode64 {
+        a: z.scale_2(1),
+        b: b_leaf,
+        r: z.norm().scale_2(BLA_EPSILON_EXP),
+        steps: 1,
+    };
+
+    // Compose one full traversal of the cycle (steps = cycle_period).
+    let mut acc = make_leaf(cycle_f64[0]);
+    for &z in &cycle_f64[1..] {
+        acc = merge_nodes_64(acc, make_leaf(z), max_dc_64, is_julia);
+        if acc.r.is_zero() {
+            return Vec::new();
+        }
+    }
+    if acc.r.is_zero() || acc.steps > max_iter {
+        return Vec::new();
+    }
+
+    let mut ladder = Vec::with_capacity(MAX_BLA_LEVELS);
+    ladder.push(acc.to_layout());
+
+    // Repeatedly double the cycle node in f64: M_k = merge_nodes_64(M_{k-1}, M_{k-1}).
+    while ladder.len() < MAX_BLA_LEVELS {
+        let Some(next_steps) = acc.steps.checked_mul(2) else {
+            break;
+        };
+        if next_steps > max_iter {
+            break;
+        }
+        let doubled = merge_nodes_64(acc, acc, max_dc_64, is_julia);
+        if doubled.r.is_zero() {
+            break;
+        }
+        ladder.push(doubled.to_layout());
+        acc = doubled;
+    }
+
+    ladder
+}
+
+/// Build an $O(N)$ linear BLA binary tree over a reference orbit `Z[0..N]`,
+/// plus an optional $O(\log \text{max\_iter})$ periodic cycle-doubling ladder
+/// when `orbit.cycle_period > 0` and the cycle contains no zero points.
 ///
 /// - `max_dc`: maximum `|dc|` across the viewport (`FloatExp::ZERO` for Julia sets where `dc = 0`).
 /// - `is_julia`: when true, sets `B = 0` (since `dc = 0` for Julia sets).
-pub fn build_bla_table(orbit: &[ComplexExp], max_dc: FloatExp, is_julia: bool) -> BLATable {
-    let n = orbit.len();
+pub fn build_bla_table(
+    orbit: &ReferenceOrbit,
+    max_dc: FloatExp,
+    is_julia: bool,
+    max_iter: u32,
+) -> BLATable {
+    let n = orbit.points.len();
     if n == 0 {
         return BLATable {
             nodes: Vec::new(),
             level_offsets: Vec::new(),
+            cycle_start: 0,
+            cycle_bla_offset: 0,
+            cycle_bla_levels: 0,
             orbit_len: 0,
         };
     }
 
     let mut level_offsets = Vec::new();
-    let mut flat_nodes = Vec::with_capacity(n * 2);
+    let mut flat_nodes = Vec::with_capacity(n * 2 + MAX_BLA_LEVELS);
 
     // Level 0: single-step linearizations at each reference point Z_i.
     let b_leaf = if is_julia {
@@ -71,7 +257,7 @@ pub fn build_bla_table(orbit: &[ComplexExp], max_dc: FloatExp, is_julia: bool) -
     };
 
     let mut current_level: Vec<BuildNode> = Vec::with_capacity(n);
-    for (i, &z) in orbit.iter().enumerate() {
+    for (i, &z) in orbit.points.iter().enumerate() {
         let a = z.scale_2(1); // 2 * Z_i
                               // Never allow BLA to skip from index 0 (critical point / start) or zero Z_i.
         let r = if i == 0 || z.is_zero() {
@@ -115,9 +301,17 @@ pub fn build_bla_table(orbit: &[ComplexExp], max_dc: FloatExp, is_julia: bool) -
         level += 1;
     }
 
+    let cycle_ladder = build_cycle_bla_ladder(orbit, max_iter, max_dc, is_julia);
+    let cycle_bla_offset = flat_nodes.len() as u32;
+    let cycle_bla_levels = cycle_ladder.len() as u32;
+    flat_nodes.extend(cycle_ladder);
+
     BLATable {
         nodes: flat_nodes,
         level_offsets,
+        cycle_start: orbit.cycle_start,
+        cycle_bla_offset,
+        cycle_bla_levels,
         orbit_len: n,
     }
 }
@@ -412,6 +606,25 @@ impl BLATable {
         remaining_iter: u32,
         allow_exact_end: bool,
     ) -> Option<&DeepBLANode> {
+        // 1. Periodic cycle-doubling ladder when positioned at cycle_start.
+        if allow_exact_end && self.cycle_bla_levels > 0 && ref_iter == self.cycle_start as usize {
+            let base = self.cycle_bla_offset as usize;
+            for level in (0..self.cycle_bla_levels as usize).rev() {
+                let node = &self.nodes[base + level];
+                if node.steps > remaining_iter {
+                    continue;
+                }
+                let r_sq = FloatExp {
+                    m: node.r_sq_m,
+                    exp: node.r_sq_exp,
+                };
+                if !r_sq.is_zero() && dz_norm_sq.lt(r_sq) {
+                    return Some(node);
+                }
+            }
+        }
+
+        // 2. Standard binary-tree BLA lookup along the non-repeating prefix / orbit body.
         if ref_iter == 0 || ref_iter >= self.orbit_len || self.level_offsets.is_empty() {
             return None;
         }

@@ -54,4 +54,37 @@ describe('IterationBudgetController', () => {
     controller.reset();
     expect(controller.getBudget()).toBe(1000);
   });
+
+  it('ignores invalid or missing gpuMs readings (<= 0 or NaN)', () => {
+    expect(controller.update(-1)).toBe(1000);
+    expect(controller.update(0)).toBe(1000);
+    expect(controller.update(Number.NaN)).toBe(1000);
+    expect(controller.getBudget()).toBe(1000);
+  });
+
+  it('extrapolates from measuredStepLimit and caps single-step upward growth', () => {
+    // Even if gpuMs = 1ms (13.3x below target), single-step ratio is capped at 2.5x
+    const afterFast = controller.update(1, 500, false);
+    // refBudget = 500, ideal = 500 * 2.5 = 1250, smoothed = 1000 * 0.55 + 1250 * 0.45 = 1112.5
+    expect(afterFast).toBeGreaterThan(1050);
+    expect(afterFast).toBeLessThan(1200);
+  });
+
+  it('restores calibrated full-frame budget on onNewSample() after tail-slice inflation', () => {
+    // Slice 0 (100% pixels active): stepLimit=1000 took 26.6ms -> calibrated fullFrameBudget ≈ 500
+    controller.update(26.6, 1000, true);
+    const afterSlice0 = controller.getBudget();
+    expect(afterSlice0).toBeLessThan(850);
+
+    // Tail slices (1% pixels active) finish in 2ms, inflating currentBudget well above 500
+    for (let i = 0; i < 10; i++) {
+      controller.update(2.0, controller.getBudget(), false);
+    }
+    expect(controller.getBudget()).toBeGreaterThan(1500);
+
+    // Starting the next accumulation sample restores the calibrated ~500 full-frame budget
+    const nextSampleBudget = controller.onNewSample();
+    expect(nextSampleBudget).toBeLessThanOrEqual(520);
+    expect(nextSampleBudget).toBeGreaterThanOrEqual(480);
+  });
 });

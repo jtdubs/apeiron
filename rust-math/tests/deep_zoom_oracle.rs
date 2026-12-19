@@ -51,7 +51,7 @@ fn assert_grid_matches_oracle(
         (compute_mandelbrot_orbit(&ccr, &cci, max_iter), None)
     };
 
-    let primary_bla = build_bla_table(&primary.points, max_dc, is_julia);
+    let primary_bla = build_bla_table(&primary, max_dc, is_julia, max_iter);
     let primary_trap = compute_interior_trap(
         &primary.points,
         primary.cycle_start,
@@ -61,7 +61,7 @@ fn assert_grid_matches_oracle(
     );
     let critical_bla = critical
         .as_ref()
-        .map(|c| build_bla_table(&c.points, FloatExp::ZERO, true));
+        .map(|c| build_bla_table(c, FloatExp::ZERO, true, max_iter));
 
     let mut total_rebases = 0u32;
     let mut total_bla_skips = 0u32;
@@ -390,7 +390,7 @@ fn test_smart_reference_selection_mandelbrot_escaping_center() {
         naive_orbit.escaped_iter
     );
     let naive_max_dc = compute_max_dc_for_offset(zoom, aspect, FloatExp::ZERO, FloatExp::ZERO);
-    let naive_bla = build_bla_table(&naive_orbit.points, naive_max_dc, false);
+    let naive_bla = build_bla_table(&naive_orbit, naive_max_dc, false, max_iter);
 
     // Smart reference selection: should pick a non-escaping point inside the minibrot
     let smart = select_smart_reference(&zero, &zero, &ccr, &cci, zoom, aspect, max_iter, false);
@@ -406,7 +406,7 @@ fn test_smart_reference_selection_mandelbrot_escaping_center() {
 
     let smart_max_dc =
         compute_max_dc_for_offset(zoom, aspect, smart.ref_offset_x, smart.ref_offset_y);
-    let smart_bla = build_bla_table(&smart.primary.points, smart_max_dc, false);
+    let smart_bla = build_bla_table(&smart.primary, smart_max_dc, false, max_iter);
 
     let mut naive_bla_steps = 0u32;
     let mut smart_bla_steps = 0u32;
@@ -525,11 +525,11 @@ fn test_smart_reference_selection_julia_escaping_center() {
         naive_primary.escaped_iter
     );
 
-    let smart_bla = build_bla_table(&smart.primary.points, FloatExp::ZERO, true);
+    let smart_bla = build_bla_table(&smart.primary, FloatExp::ZERO, true, max_iter);
     let crit_bla = smart
         .critical
         .as_ref()
-        .map(|c| build_bla_table(&c.points, FloatExp::ZERO, true));
+        .map(|c| build_bla_table(c, FloatExp::ZERO, true, max_iter));
 
     for py in 0..height {
         let uv_y = 1.0_f32 - ((py as f32) + 0.5) / (height as f32) * 2.0;
@@ -636,7 +636,7 @@ fn assert_periodic_trap_matches_oracle(
         compute_max_dc_for_offset(zoom, aspect, FloatExp::ZERO, FloatExp::ZERO)
     };
 
-    let primary_bla = build_bla_table(&primary.points, max_dc, is_julia);
+    let primary_bla = build_bla_table(&primary, max_dc, is_julia, max_iter);
     let primary_trap = compute_interior_trap(
         &primary.points,
         primary.cycle_start,
@@ -659,7 +659,7 @@ fn assert_periodic_trap_matches_oracle(
 
     let critical_bla = critical
         .as_ref()
-        .map(|c| build_bla_table(&c.points, FloatExp::ZERO, true));
+        .map(|c| build_bla_table(c, FloatExp::ZERO, true, max_iter));
 
     let oracle_grid = evaluate_grid_oracle(
         center_zr, center_zi, center_cr, center_ci, zoom, is_julia, width, height, max_iter,
@@ -960,5 +960,116 @@ fn test_periodicity_and_trap_attracting_julia_cycles() {
         500,
         Some(2),
         true,
+    );
+}
+
+#[test]
+fn test_periodic_cycle_bla_deep_julia_spiral_1e100() {
+    // 125-digit repelling fixed point z = (1 - sqrt(1 - 4c)) / 2 for c = -0.8 + 0.156i
+    // (cycle_start = 0, cycle_period = 1, primary.points.len() == 1).
+    let zr = "-0.52750311864353461078974640244491533756674594781170816033987519700320301109745138718922408418720970362852781184464702165676755";
+    let zi = "0.07591217835228786707181419482634804636642219484797802253973259344918689150307895990731838855362083579152177367350923940814690";
+    let cr = "-0.8";
+    let ci = "0.156";
+    let zoom = FloatExp::from_power_of_10(-100, 1.0);
+    let max_iter = 6000u32;
+
+    let frac_limbs = frac_limbs_for_zoom(zoom);
+    let czr = Fixed::from_decimal_str(zr, frac_limbs).unwrap();
+    let czi = Fixed::from_decimal_str(zi, frac_limbs).unwrap();
+    let ccr = Fixed::from_decimal_str(cr, frac_limbs).unwrap();
+    let cci = Fixed::from_decimal_str(ci, frac_limbs).unwrap();
+
+    let (primary, critical) = compute_julia_orbits(&czr, &czi, &ccr, &cci, max_iter);
+    assert_eq!(primary.cycle_start, 0);
+    assert_eq!(primary.cycle_period, 1);
+    assert_eq!(primary.points.len(), 1);
+
+    let primary_bla = build_bla_table(&primary, FloatExp::ZERO, true, max_iter);
+    assert!(
+        primary_bla.cycle_bla_levels >= 12,
+        "Expected >= 12 periodic cycle-doubling BLA levels for max_iter=6000, got {}",
+        primary_bla.cycle_bla_levels
+    );
+
+    let critical_bla = build_bla_table(&critical, FloatExp::ZERO, true, max_iter);
+
+    // Superattracting cycle containing Z_0 = 0 must NOT build a periodic cycle ladder.
+    let basilica = compute_mandelbrot_orbit(
+        &Fixed::from_decimal_str("-1", 4).unwrap(),
+        &Fixed::from_decimal_str("0", 4).unwrap(),
+        200,
+    );
+    assert_eq!(basilica.cycle_period, 2);
+    let basilica_bla = build_bla_table(&basilica, FloatExp::from_f32(1e-3), false, 200);
+    assert_eq!(basilica_bla.cycle_bla_levels, 0);
+
+    // Verify 3x3 grid against Layer 1 arbitrary-precision oracle and confirm >90% BLA step skip.
+    let width = 3usize;
+    let height = 3usize;
+    let oracle_grid =
+        evaluate_grid_oracle(zr, zi, cr, ci, zoom, true, width, height, max_iter).unwrap();
+
+    let mut total_iters = 0u64;
+    let mut total_bla_steps = 0u64;
+    for py in 0..height {
+        let uv_y = 1.0_f32 - ((py as f32) + 0.5) / (height as f32) * 2.0;
+        let dy_fe = zoom.mul(FloatExp::from_f32(uv_y));
+        for px in 0..width {
+            let uv_x = ((px as f32) + 0.5) / (width as f32) * 2.0 - 1.0;
+            let dx_fe = zoom.mul(FloatExp::from_f32(uv_x));
+            let delta = ComplexExp::from_float_exps(dx_fe, dy_fe);
+
+            let res_no_bla = evaluate_pixel_perturbation(
+                &primary,
+                None,
+                None,
+                Some(&critical),
+                None,
+                delta,
+                max_iter,
+                true,
+            );
+            let res = evaluate_pixel_perturbation(
+                &primary,
+                Some(&primary_bla),
+                None,
+                Some(&critical),
+                Some(&critical_bla),
+                delta,
+                max_iter,
+                true,
+            );
+            let oracle = oracle_grid[py * width + px];
+            assert_eq!(
+                res.escaped, oracle.escaped,
+                "Deep Julia Spiral escape mismatch at ({px},{py})"
+            );
+            // At 1e-100 (~3600 linear spiral steps before escaping), f64 cycle-doubling BLA
+            // avoids 3600x f32 single-step rounding drift, so it is at least as accurate as
+            // (and typically much closer to the 125-digit oracle than) non-BLA f32 stepping.
+            let diff_bla = res.iter.abs_diff(oracle.iter);
+            let diff_no_bla = res_no_bla.iter.abs_diff(oracle.iter);
+            assert!(
+                diff_bla <= diff_no_bla.max(8),
+                "Deep Julia Spiral periodic BLA diverged worse than non-BLA at ({px},{py}): bla={} (diff={}), no_bla={} (diff={}), oracle={}",
+                res.iter,
+                diff_bla,
+                res_no_bla.iter,
+                diff_no_bla,
+                oracle.iter
+            );
+            total_iters += res.iter as u64;
+            total_bla_steps += res.bla_steps_skipped as u64;
+        }
+    }
+
+    let skip_ratio = (total_bla_steps as f64) / (total_iters as f64);
+    assert!(
+        skip_ratio > 0.90,
+        "Expected periodic cycle BLA to skip >90% of iterations on Deep Julia Spiral, got {:.1}% ({}/{})",
+        skip_ratio * 100.0,
+        total_bla_steps,
+        total_iters
     );
 }

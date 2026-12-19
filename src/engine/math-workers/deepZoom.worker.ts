@@ -65,6 +65,10 @@ export interface DeepZoomOrbitResponse {
   primaryTrapDcSqExp: number;
   criticalCycleStart: number;
   criticalCyclePeriod: number;
+  primaryCycleBlaOffset: number;
+  primaryCycleBlaLevels: number;
+  criticalCycleBlaOffset: number;
+  criticalCycleBlaLevels: number;
   escapedIter: number;
   escaped: boolean;
   cacheHit?: boolean;
@@ -158,6 +162,10 @@ async function handleDeepZoomOrbit(req: DeepZoomOrbitRequest): Promise<void> {
       primaryTrapDcSqExp: cached.primaryTrapDcSqExp,
       criticalCycleStart: cached.criticalCycleStart,
       criticalCyclePeriod: cached.criticalCyclePeriod,
+      primaryCycleBlaOffset: cached.primaryCycleBlaOffset,
+      primaryCycleBlaLevels: cached.primaryCycleBlaLevels,
+      criticalCycleBlaOffset: cached.criticalCycleBlaOffset,
+      criticalCycleBlaLevels: cached.criticalCycleBlaLevels,
       escapedIter: cached.escapedIter,
       escaped: cached.escaped,
       cacheHit: true,
@@ -204,6 +212,10 @@ async function handleDeepZoomOrbit(req: DeepZoomOrbitRequest): Promise<void> {
   const primaryTrapDcSqExp = payload.primary_trap_dc_sq_exp;
   const criticalCycleStart = payload.critical_cycle_start;
   const criticalCyclePeriod = payload.critical_cycle_period;
+  const primaryCycleBlaOffset = payload.primary_cycle_bla_offset;
+  const primaryCycleBlaLevels = payload.primary_cycle_bla_levels;
+  const criticalCycleBlaOffset = payload.critical_cycle_bla_offset;
+  const criticalCycleBlaLevels = payload.critical_cycle_bla_levels;
   const escapedIter = payload.escaped_iter;
   const escaped = payload.escaped;
   const refOffsetX: FloatExp = {
@@ -246,6 +258,10 @@ async function handleDeepZoomOrbit(req: DeepZoomOrbitRequest): Promise<void> {
     primaryTrapDcSqExp,
     criticalCycleStart,
     criticalCyclePeriod,
+    primaryCycleBlaOffset,
+    primaryCycleBlaLevels,
+    criticalCycleBlaOffset,
+    criticalCycleBlaLevels,
     escapedIter,
     escaped,
   });
@@ -278,6 +294,10 @@ async function handleDeepZoomOrbit(req: DeepZoomOrbitRequest): Promise<void> {
     primaryTrapDcSqExp,
     criticalCycleStart,
     criticalCyclePeriod,
+    primaryCycleBlaOffset,
+    primaryCycleBlaLevels,
+    criticalCycleBlaOffset,
+    criticalCycleBlaLevels,
     escapedIter,
     escaped,
     cacheHit: false,

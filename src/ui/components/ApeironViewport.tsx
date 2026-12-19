@@ -409,7 +409,7 @@ export const ApeironViewport: React.FC = () => {
           const descriptor = orchestrator.tick(
             state,
             theme,
-            engine.getMathPassMs(),
+            engine.getMathPassTiming(),
             engine.isIterationTargetMet(),
             canvas?.width ?? 1,
             canvas?.height ?? 1,
@@ -503,6 +503,10 @@ export const ApeironViewport: React.FC = () => {
           primaryTrapDcSqExp: res.primaryTrapDcSqExp,
           criticalCycleStart: res.criticalCycleStart,
           criticalCyclePeriod: res.criticalCyclePeriod,
+          primaryCycleBlaOffset: res.primaryCycleBlaOffset,
+          primaryCycleBlaLevels: res.primaryCycleBlaLevels,
+          criticalCycleBlaOffset: res.criticalCycleBlaOffset,
+          criticalCycleBlaLevels: res.criticalCycleBlaLevels,
         });
         viewportStore
           .getState()
@@ -655,6 +659,10 @@ export const ApeironViewport: React.FC = () => {
               primaryTrapDcSqExp: orbitRes.primaryTrapDcSqExp,
               criticalCycleStart: orbitRes.criticalCycleStart,
               criticalCyclePeriod: orbitRes.criticalCyclePeriod,
+              primaryCycleBlaOffset: orbitRes.primaryCycleBlaOffset,
+              primaryCycleBlaLevels: orbitRes.primaryCycleBlaLevels,
+              criticalCycleBlaOffset: orbitRes.criticalCycleBlaOffset,
+              criticalCycleBlaLevels: orbitRes.criticalCycleBlaLevels,
             };
             exportContext = buildMathContext(
               {

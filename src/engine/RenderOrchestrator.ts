@@ -4,6 +4,7 @@ import type { RenderFrameDescriptor } from './RenderFrameDescriptor';
 import { ProgressiveRenderScheduler } from './ProgressiveRenderScheduler';
 import { AdaptiveDRSController } from './AdaptiveDRS';
 import { IterationBudgetController } from './IterationBudgetController';
+import type { MathPassTiming } from './PassManager';
 import { buildMathContext } from '../ui/stores/mathContextAdapter';
 import { TelemetryRegistry, type TelemetryChannel } from './debug/TelemetryRegistry';
 import { isPerturbationMathMode, resolveEffectiveMathMode } from './mathTier';
@@ -13,6 +14,7 @@ export class RenderOrchestrator {
   private adrs = new AdaptiveDRSController();
   private budget = new IterationBudgetController(14);
   private wasInteracting = false;
+  private lastTimingSampleId = 0;
 
   private devChannels: {
     budget: TelemetryChannel;
@@ -65,7 +67,7 @@ export class RenderOrchestrator {
   public tick(
     state: ViewportState,
     theme: RenderState,
-    gpuMs: number,
+    timing: MathPassTiming,
     isTargetMet: boolean,
     canvasWidth: number,
     canvasHeight: number,
@@ -74,6 +76,10 @@ export class RenderOrchestrator {
   ): RenderFrameDescriptor | null {
     const isInteracting = state.interactionState !== 'STATIC';
     const renderDpr = window.devicePixelRatio || 1;
+    const hasFreshTiming = timing.sampleId !== this.lastTimingSampleId && timing.gpuMs > 0;
+    if (hasFreshTiming) {
+      this.lastTimingSampleId = timing.sampleId;
+    }
 
     const effectiveMathMode = resolveEffectiveMathMode(state, theme);
 
@@ -100,7 +106,7 @@ export class RenderOrchestrator {
     let stepLimit = 1000;
 
     if (isInteracting) {
-      const adrsState = this.adrs.update(gpuMs, targetIter);
+      const adrsState = this.adrs.update(timing.gpuMs, targetIter);
       snapshotRenderScale = adrsState.renderScale / renderDpr;
       interactMaxIterOverride = isPerturbMode ? state.paletteMaxIter : adrsState.effectiveMaxIter;
 
@@ -112,7 +118,9 @@ export class RenderOrchestrator {
       this.devChannels.adrsIter.set(interactMaxIterOverride);
       this.devChannels.budget.set(stepLimit);
     } else {
-      stepLimit = this.budget.update(Math.max(1, gpuMs));
+      stepLimit = hasFreshTiming
+        ? this.budget.update(timing.gpuMs, timing.stepLimit, timing.isFirstSlice)
+        : this.budget.getBudget();
 
       this.devChannels.adrsScale.set(1.0);
       this.devChannels.adrsIter.set(0);
@@ -146,6 +154,19 @@ export class RenderOrchestrator {
 
     if (!command) {
       return null;
+    }
+
+    // Prevent tail-slice budget inflation (or a prior lightweight bookmark) from slamming
+    // a fresh 100%-active-pixel slice 0 with an oversized stepLimit.
+    if (!isInteracting) {
+      if (!command.loadCheckpoint) {
+        this.budget.reset();
+        command.stepLimit = this.budget.getBudget();
+        this.devChannels.budget.set(command.stepLimit);
+      } else if (command.clearCheckpoint) {
+        command.stepLimit = this.budget.onNewSample();
+        this.devChannels.budget.set(command.stepLimit);
+      }
     }
 
     return {

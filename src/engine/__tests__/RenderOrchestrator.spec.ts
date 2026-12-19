@@ -1,11 +1,21 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { RenderOrchestrator } from '../RenderOrchestrator';
+import type { MathPassTiming } from '../PassManager';
 import type { ViewportState } from '../../ui/stores/viewportStore';
 import type { RenderState } from '../../ui/stores/renderStore';
 import * as adapter from '../../ui/stores/mathContextAdapter';
 
 // Stub out window to avoid reference errors in headless
 vi.stubGlobal('window', { devicePixelRatio: 1 });
+
+function makeTiming(
+  sampleId: number,
+  gpuMs: number,
+  stepLimit = 1000,
+  isFirstSlice = false,
+): MathPassTiming {
+  return { sampleId, gpuMs, stepLimit, isFirstSlice };
+}
 
 describe('RenderOrchestrator f32 Precision Transition', () => {
   let state: ViewportState;
@@ -40,7 +50,7 @@ describe('RenderOrchestrator f32 Precision Transition', () => {
     // Spy on the builder to intercept the computed math mode
     const spy = vi.spyOn(adapter, 'buildMathContext');
 
-    orchestrator.tick(state, theme, 16.6, true, 800, 600, 1);
+    orchestrator.tick(state, theme, makeTiming(1, 16.6), true, 800, 600, 1);
 
     expect(spy).toHaveBeenCalled();
     const callArgs = spy.mock.calls[0];
@@ -54,17 +64,17 @@ describe('RenderOrchestrator f32 Precision Transition', () => {
     const orchestrator = new RenderOrchestrator();
 
     // Force non-interacting and target met so it transitions out of initial frame
-    const desc1 = orchestrator.tick(state, theme, 16.6, true, 800, 600, 1);
+    const desc1 = orchestrator.tick(state, theme, makeTiming(1, 16.6), true, 800, 600, 1);
     expect(desc1?.command.loadCheckpoint).toBe(false); // First slice
 
     // Second tick without change should accumulate/deepen and load checkpoint
-    const desc2 = orchestrator.tick(state, theme, 16.6, true, 800, 600, 1);
+    const desc2 = orchestrator.tick(state, theme, makeTiming(2, 16.6), true, 800, 600, 1);
     expect(desc2?.command.loadCheckpoint).toBe(true);
 
     // Third tick with exponent tweak
     state.exponent = 2.01;
     const spy = vi.spyOn(adapter, 'buildMathContext');
-    const desc3 = orchestrator.tick(state, theme, 16.6, true, 800, 600, 1);
+    const desc3 = orchestrator.tick(state, theme, makeTiming(3, 16.6), true, 800, 600, 1);
 
     expect(spy).toHaveBeenCalled();
     const callArgs = spy.mock.calls[spy.mock.calls.length - 1];
@@ -83,18 +93,68 @@ describe('RenderOrchestrator f32 Precision Transition', () => {
     state.paletteMaxIter = 150;
 
     // Frame 1: initial DEEPENING frame, but PassManager skips dispatch (async pipeline compiling)
-    const desc1 = orchestrator.tick(state, theme, 16.6, false, 800, 600, 1, false);
+    const desc1 = orchestrator.tick(state, theme, makeTiming(0, -1), false, 800, 600, 1, false);
     expect(desc1?.command.blendWeight).toBe(0.0);
 
     // Frame 2: previous frame did NOT dispatch (didLastFrameDispatch = false).
     // Even though stepLimit (1000) >= computeMaxIter (150), we must NOT jump to ACCUMULATING
     // (blendWeight = 0.5) against an uninitialized zeroed G-Buffer.
-    const desc2 = orchestrator.tick(state, theme, 16.6, false, 800, 600, 1, false);
+    const desc2 = orchestrator.tick(state, theme, makeTiming(0, -1), false, 800, 600, 1, false);
     expect(desc2?.command.blendWeight).toBe(0.0);
 
     // Frame 3: Frame 2 actually dispatched (didLastFrameDispatch = true), so now we can
     // transition to ACCUMULATING with blendWeight = 0.5.
-    const desc3 = orchestrator.tick(state, theme, 16.6, false, 800, 600, 1, true);
+    const desc3 = orchestrator.tick(state, theme, makeTiming(1, 12.0), false, 800, 600, 1, true);
     expect(desc3?.command.blendWeight).toBe(0.5);
+  });
+
+  it('ignores stale timestamp samples and restores calibrated budget on new accumulation samples', () => {
+    const orchestrator = new RenderOrchestrator();
+    state.paletteMaxIter = 20000;
+
+    // Frame 1 (sample 0, slice 0): starts at baseline 1000 with no timestamp yet
+    const f1 = orchestrator.tick(state, theme, makeTiming(0, -1), false, 800, 600, 1);
+    expect(f1?.command.stepLimit).toBe(1000);
+
+    // Frame 2: slice-0 timestamp arrives (26.6ms for 1000 steps -> calibrated fullFrameBudget ≈ 500)
+    const f2 = orchestrator.tick(state, theme, makeTiming(1, 26.6, 1000, true), false, 800, 600, 1);
+    const budgetAfterSlice0 = f2!.command.stepLimit;
+    expect(budgetAfterSlice0).toBeLessThan(1000);
+
+    // Frame 3: SAME stale sampleId=1 repeats -> budget must NOT change again
+    const f3 = orchestrator.tick(state, theme, makeTiming(1, 26.6, 1000, true), false, 800, 600, 1);
+    expect(f3?.command.stepLimit).toBe(budgetAfterSlice0);
+
+    // Frames 4..10: tail slices finish in 2ms, inflating stepLimit
+    let sampleId = 2;
+    let lastBudget = budgetAfterSlice0;
+    for (let i = 0; i < 7; i++) {
+      const f = orchestrator.tick(
+        state,
+        theme,
+        makeTiming(sampleId++, 2.0, lastBudget, false),
+        false,
+        800,
+        600,
+        1,
+      );
+      lastBudget = f!.command.stepLimit;
+    }
+    expect(lastBudget).toBeGreaterThan(1000);
+
+    // Next accumulation sample starts (isTargetMet=true -> clearCheckpoint=true):
+    // stepLimit must snap back to the calibrated ~500 full-frame budget, NOT carry tail inflation!
+    const nextSample = orchestrator.tick(
+      state,
+      theme,
+      makeTiming(sampleId, 2.0, lastBudget, false),
+      true,
+      800,
+      600,
+      1,
+    );
+    expect(nextSample?.command.clearCheckpoint).toBe(true);
+    expect(nextSample?.command.stepLimit).toBeLessThanOrEqual(520);
+    expect(nextSample?.command.stepLimit).toBeGreaterThanOrEqual(480);
   });
 });

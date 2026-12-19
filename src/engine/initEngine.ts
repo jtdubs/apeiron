@@ -1,6 +1,6 @@
 import type { MathContext, RenderFrameDescriptor } from './RenderFrameDescriptor';
 import type { RenderState } from '../ui/stores/renderStore';
-import { PassManager, type DeepZoomOrbitPayload } from './PassManager';
+import { PassManager, type DeepZoomOrbitPayload, type MathPassTiming } from './PassManager';
 import {
   renderOffscreenTiled,
   type OffscreenExportOptions,
@@ -25,6 +25,7 @@ export interface ApeironEngine {
   resize: () => void;
   destroy: () => void;
   getMathPassMs: () => number;
+  getMathPassTiming: () => MathPassTiming;
   isIterationTargetMet: () => boolean;
   didLastFrameDispatch: () => boolean;
 }
@@ -143,8 +144,19 @@ export async function initEngine(
     cachedOrbits = undefined;
   };
 
+  const EMPTY_TIMING: MathPassTiming = {
+    sampleId: 0,
+    gpuMs: -1,
+    stepLimit: 0,
+    isFirstSlice: false,
+  };
+
   const getMathPassMs = () => {
     return passManager ? passManager.lastMathPassMs : -1;
+  };
+
+  const getMathPassTiming = (): MathPassTiming => {
+    return passManager ? passManager.mathPassTiming : EMPTY_TIMING;
   };
 
   const isIterationTargetMet = () => {
@@ -166,6 +178,7 @@ export async function initEngine(
     resize,
     destroy,
     getMathPassMs,
+    getMathPassTiming,
     isIterationTargetMet,
     didLastFrameDispatch,
   };

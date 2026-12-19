@@ -1,6 +1,7 @@
 import type { RenderFrameDescriptor } from './RenderFrameDescriptor';
 import { FLOAT_EXP_ZERO, floatExpFromNumber } from '../util/floatExp';
 import {
+  BLA_OFFSETS_WORDS,
   CameraParams_SIZE,
   CheckpointState_SIZE,
   COMPLEX_EXP_WORDS,
@@ -151,7 +152,7 @@ export class AccumulationPass {
     });
     mathPass.setPipeline(pipeline);
     mathPass.setBindGroup(0, bindGroup);
-    mathPass.dispatchWorkgroups(Math.ceil(renderWidth / 16), Math.ceil(renderHeight / 16));
+    mathPass.dispatchWorkgroups(Math.ceil(renderWidth / 8), Math.ceil(renderHeight / 8));
     mathPass.end();
   }
 }
@@ -377,6 +378,17 @@ export class PresentationPass {
 
 // ─── PassManager ─────────────────────────────────────────────────────────────
 
+export interface MathPassTiming {
+  /** Monotonic sample counter, incremented only when a new GPU timestamp readback resolves. */
+  sampleId: number;
+  /** GPU math pass duration in milliseconds (-1 if no timestamp has resolved yet). */
+  gpuMs: number;
+  /** The stepLimit dispatched on the measured pass. */
+  stepLimit: number;
+  /** True if the measured pass started a fresh full-frame sample (slice 0). */
+  isFirstSlice: boolean;
+}
+
 export interface PassManagerOptions {
   /** Skip GPU timestamp query setup (used by deterministic offscreen renderers). */
   disableTimestampQueries?: boolean;
@@ -399,6 +411,10 @@ export interface DeepZoomOrbitPayload {
   primaryTrapDcSqExp?: number;
   criticalCycleStart?: number;
   criticalCyclePeriod?: number;
+  primaryCycleBlaOffset?: number;
+  primaryCycleBlaLevels?: number;
+  criticalCycleBlaOffset?: number;
+  criticalCycleBlaLevels?: number;
 }
 
 export class PassManager {
@@ -438,7 +454,12 @@ export class PassManager {
   private resolveBuffer: GPUBuffer | null = null;
   private stagingBuffer: GPUBuffer | null = null;
   private isQueryReady = true;
-  private _lastMathPassMs = -1;
+  private _mathPassTiming: MathPassTiming = {
+    sampleId: 0,
+    gpuMs: -1,
+    stepLimit: 0,
+    isFirstSlice: false,
+  };
 
   private completionFlagBuffer: GPUBuffer | null = null;
   private completionStagingBuffer: GPUBuffer | null = null;
@@ -452,7 +473,11 @@ export class PassManager {
   public latestMapPromise: Promise<void> | null = null;
 
   public get lastMathPassMs(): number {
-    return this._lastMathPassMs;
+    return this._mathPassTiming.gpuMs;
+  }
+
+  public get mathPassTiming(): MathPassTiming {
+    return this._mathPassTiming;
   }
 
   public get isIterationTargetMet(): boolean {
@@ -492,7 +517,7 @@ export class PassManager {
     // Initialize minimal dummy orbit + BLA storage buffers so bind group 0 is always valid.
     const dummyOrbitBytes = COMPLEX_EXP_WORDS * 4;
     const dummyBlaBytes = DEEP_BLA_NODE_WORDS * 4;
-    const blaOffsetsBytes = (2 * MAX_BLA_LEVELS + 2) * 4;
+    const blaOffsetsBytes = BLA_OFFSETS_WORDS * 4;
     this.primaryOrbitBuffer = device.createBuffer({
       size: dummyOrbitBytes,
       usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
@@ -555,6 +580,10 @@ export class PassManager {
       primaryTrapDcSqExp = 0,
       criticalCycleStart = 0,
       criticalCyclePeriod = 0,
+      primaryCycleBlaOffset = 0,
+      primaryCycleBlaLevels = 0,
+      criticalCycleBlaOffset = 0,
+      criticalCycleBlaLevels = 0,
     } = payload;
     const minOrbitBytes = COMPLEX_EXP_WORDS * 4;
     const pBytes = Math.max(primaryOrbit.byteLength, minOrbitBytes);
@@ -640,7 +669,7 @@ export class PassManager {
       );
     }
 
-    const packedOffsets = new Uint32Array(2 * MAX_BLA_LEVELS + 2);
+    const packedOffsets = new Uint32Array(BLA_OFFSETS_WORDS);
     const pLevels = Math.min(primaryBlaOffsets ? primaryBlaOffsets.length : 0, MAX_BLA_LEVELS);
     for (let i = 0; i < pLevels; i++) {
       packedOffsets[i] = primaryBlaOffsets![i];
@@ -651,6 +680,10 @@ export class PassManager {
     }
     packedOffsets[2 * MAX_BLA_LEVELS] = pLevels;
     packedOffsets[2 * MAX_BLA_LEVELS + 1] = cLevels;
+    packedOffsets[2 * MAX_BLA_LEVELS + 2] = primaryCycleBlaOffset;
+    packedOffsets[2 * MAX_BLA_LEVELS + 3] = primaryCycleBlaLevels;
+    packedOffsets[2 * MAX_BLA_LEVELS + 4] = criticalCycleBlaOffset;
+    packedOffsets[2 * MAX_BLA_LEVELS + 5] = criticalCycleBlaLevels;
     this.device.queue.writeBuffer(this.blaOffsetsBuffer, 0, packedOffsets);
   }
 
@@ -1063,6 +1096,8 @@ export class PassManager {
 
     if (queryActive && this.stagingBuffer) {
       const staging = this.stagingBuffer;
+      const measuredStepLimit = desc.command.stepLimit;
+      const measuredIsFirstSlice = desc.command.advancePingPong && desc.command.renderScale >= 1.0;
       this.device.queue
         .onSubmittedWorkDone()
         .then(() => {
@@ -1081,7 +1116,13 @@ export class PassManager {
               const arrayBuffer = staging.getMappedRange();
               const view = new BigInt64Array(arrayBuffer);
               const time = Number(view[1] - view[0]);
-              this._lastMathPassMs = time / 1000000.0;
+              const gpuMs = time / 1000000.0;
+              this._mathPassTiming = {
+                sampleId: this._mathPassTiming.sampleId + 1,
+                gpuMs,
+                stepLimit: measuredStepLimit,
+                isFirstSlice: measuredIsFirstSlice,
+              };
               staging.unmap();
               this.isQueryReady = true;
             })

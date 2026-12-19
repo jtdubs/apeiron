@@ -3,6 +3,7 @@
     "COMPLEX_EXP_WORDS": { "value": 4, "type": "u32" },
     "DEEP_BLA_NODE_WORDS": { "value": 12, "type": "u32" },
     "MAX_BLA_LEVELS": { "value": 24, "type": "u32" },
+    "BLA_OFFSETS_WORDS": { "value": 54, "type": "u32" },
     "HISTOGRAM_BINS": { "value": 1024, "type": "u32" },
     "HISTOGRAM_ATOMIC_HEADER_WORDS": { "value": 4, "type": "u32" }
   },

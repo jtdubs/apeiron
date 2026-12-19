@@ -356,6 +356,10 @@ Deno.test({
       primaryTrapDcSqExp: payload.primary_trap_dc_sq_exp,
       criticalCycleStart: payload.critical_cycle_start,
       criticalCyclePeriod: payload.critical_cycle_period,
+      primaryCycleBlaOffset: payload.primary_cycle_bla_offset,
+      primaryCycleBlaLevels: payload.primary_cycle_bla_levels,
+      criticalCycleBlaOffset: payload.critical_cycle_bla_offset,
+      criticalCycleBlaLevels: payload.critical_cycle_bla_levels,
     };
     const refOffsetX = { mantissa: payload.ref_offset_x_m, exp: payload.ref_offset_x_exp };
     const refOffsetY = { mantissa: payload.ref_offset_y_m, exp: payload.ref_offset_y_exp };

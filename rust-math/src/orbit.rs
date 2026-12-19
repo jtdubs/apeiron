@@ -1,5 +1,6 @@
 use crate::fixed::Fixed;
 use crate::float_exp::{ComplexExp, FloatExp};
+use crate::nucleus::ComplexExp64;
 use crate::oracle::evaluate_pixel_perturbation;
 
 /// Escape radius squared (`16^2 = 256.0`) matching Apeiron's smooth-iteration / DE shaders.
@@ -30,6 +31,10 @@ pub struct ReferenceOrbit {
     /// Period of the detected limit cycle (`0` if non-periodic).
     /// When `cycle_period > 0`, `points.len() == (cycle_start + cycle_period) as usize`.
     pub cycle_period: u32,
+    /// Full 53-bit `ComplexExp64` samples of `Z[cycle_start .. cycle_start + cycle_period]`
+    /// (populated when `cycle_period > 0` and the cycle does not start at `Z_0 = 0`), used to
+    /// build drift-free `f64` periodic cycle-doubling BLA ladders.
+    pub cycle_points_f64: Vec<ComplexExp64>,
 }
 
 /// Compute a single arbitrary-precision reference orbit:
@@ -139,12 +144,34 @@ pub fn compute_reference_orbit(
         Fixed::add_into(&next_y, c_i, &mut zy);
     }
 
+    // Populate 53-bit ComplexExp64 cycle points when Brent detected a non-zero-start limit cycle
+    // (at loop break, `(tx, ty)` holds `Z[cycle_start]` to full `Fixed` precision).
+    let mut cycle_points_f64 = Vec::new();
+    if cycle_period > 0 && !(cycle_start == 0 && starts_at_zero) {
+        cycle_points_f64.reserve(cycle_period as usize);
+        let mut cx = tx;
+        let mut cy = ty;
+        for step in 0..cycle_period {
+            cycle_points_f64.push(ComplexExp64::from_fixed(&cx, &cy));
+            if step + 1 < cycle_period {
+                Fixed::add_into(&cx, &cy, &mut sum_xy);
+                Fixed::sub_into(&cx, &cy, &mut diff_xy);
+                Fixed::mul_into(&sum_xy, &diff_xy, &mut next_x, &mut scratch);
+                Fixed::mul_into(&cx, &cy, &mut next_y, &mut scratch);
+                next_y.shl1_in_place();
+                Fixed::add_into(&next_x, c_r, &mut cx);
+                Fixed::add_into(&next_y, c_i, &mut cy);
+            }
+        }
+    }
+
     ReferenceOrbit {
         points,
         escaped,
         escaped_iter,
         cycle_start,
         cycle_period,
+        cycle_points_f64,
     }
 }
 
