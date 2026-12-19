@@ -16,6 +16,8 @@ export const ApeironSettingsPanel: React.FC<{
   const [activeTab, setActiveTab] = useState<SettingsPanelTab>(initialTab);
   const state = useStore(renderStore);
   const viewportState = useStore(viewportStore);
+  const rawRollDeg = Math.round(((viewportState.roll * 180) / Math.PI) * 10) / 10;
+  const rollDeg = rawRollDeg === 0 ? 0 : rawRollDeg;
 
   return (
     <div className="hud-settings-panel">
@@ -95,6 +97,69 @@ export const ApeironSettingsPanel: React.FC<{
                 </button>
               ))}
             </div>
+          </div>
+
+          {/* Camera Projection & Roll */}
+          <div className="hud-settings-section">
+            <div className="hud-settings-label">Camera</div>
+            <div
+              className="hud-settings-segmented"
+              role="group"
+              aria-label="Projection"
+              style={{ marginBottom: 10 }}
+            >
+              <button
+                type="button"
+                aria-pressed={viewportState.projectionMode === 'planar'}
+                className={`hud-settings-seg-btn ${
+                  viewportState.projectionMode === 'planar' ? 'is-active' : ''
+                }`}
+                onClick={() => viewportState.setProjectionMode('planar')}
+              >
+                Planar
+              </button>
+              <button
+                type="button"
+                aria-pressed={viewportState.projectionMode === 'expmap'}
+                className={`hud-settings-seg-btn ${
+                  viewportState.projectionMode === 'expmap' ? 'is-active' : ''
+                }`}
+                onClick={() => viewportState.setProjectionMode('expmap')}
+              >
+                Exp Map
+              </button>
+            </div>
+
+            <div className="hud-settings-flex-row">
+              <span>Roll (°)</span>
+              <div className="hud-settings-roll-controls">
+                <ScrubbableNumber
+                  value={rollDeg}
+                  onChange={(deg) => viewportState.setRoll((deg * Math.PI) / 180)}
+                  min={-180}
+                  max={180}
+                  step={1}
+                  format={(v) => `${Math.round(v * 10) / 10}`}
+                  onInteractionStart={() => viewportState.setInteractionState('INTERACT_SAFE')}
+                  onInteractionEnd={() => viewportState.setInteractionState('STATIC')}
+                />
+                <button
+                  type="button"
+                  className="hud-small-btn"
+                  disabled={viewportState.roll === 0}
+                  onClick={() => viewportState.resetRoll()}
+                  title="Reset camera roll to 0° (R)"
+                >
+                  Reset
+                </button>
+              </div>
+            </div>
+
+            {viewportState.projectionMode === 'expmap' && (
+              <div className="hud-settings-hint" data-testid="camera-expmap-hint">
+                Drag horizontally to dive · vertically to rotate · Find Nucleus to anchor spirals
+              </div>
+            )}
           </div>
 
           {/* Theme Pipeline */}

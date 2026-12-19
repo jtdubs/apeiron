@@ -548,8 +548,26 @@
   transition: background-color 0.15s;
 }
 
-.hud-small-btn:hover {
+.hud-small-btn:hover:not(:disabled) {
   background-color: rgba(255, 255, 255, 0.16);
+}
+
+.hud-small-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.hud-settings-roll-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.hud-settings-hint {
+  margin-top: 8px;
+  font-size: 11px;
+  line-height: 1.35;
+  color: #94a3b8;
 }
 
 .hud-full-precision-panel {

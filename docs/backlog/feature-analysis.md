@@ -63,22 +63,13 @@ Replaced raw G-Buffer subpixel mixing (`mix(prev, out_val, blend_weight)`) with 
 
 ---
 
-## Track C — Camera Projections (2D Roll + Exponential Map)
+## Track C — Camera Projections (2D Roll + Exponential Map) *(Shipped)*
 
-**Goal:** Unify all 2D screen-to-complex-plane transforms in one clean projection seam.
-
-### 1. 2D Viewport Roll (In-Plane Rotation)
-- **Math:** Rotate normalized `(uv_x, uv_y)` by `camera.roll` before scaling in [`core_compute.wgsl`](../../src/engine/shaders/escape/core_compute.wgsl); rotate screen-space normals `(nx, ny)` by `-roll` in `core_render.wgsl` so 3D light direction stays fixed in screen space; rotate pan/box-zoom drag vectors in [`viewportStore.ts`](../../src/ui/stores/viewportStore.ts).
-- **Value:** Essential for framing deep spirals and minibrots cleanly (especially for 4K/8K exports).
-
-### 2. Exponential Map (Log-Polar / Mercator View)
-- **Math:** Instead of linear offset $\Delta c = (x + iy) \cdot s$, map viewport coordinates conformally as $\Delta c = \exp(x + i y)$ around the active anchor (typically a minibrot nucleus or Misiurewicz spiral center).
-  - Horizontal axis $x$ spans orders of magnitude of zoom ($\ln r$); vertical axis $y \in [0, 2\pi)$ wraps angle $\theta$.
-  - Because $w \mapsto e^w$ is **holomorphic (conformal)**, local angles, DE, and 3D normals remain mathematically valid (with a simple chain-rule factor $|e^w|$ on DE).
-  - Works natively with `ComplexExp` perturbation + BLA across hundreds of orders of magnitude.
-- **Value:** Turns an entire deep-zoom tunnel (`1e0` → `1e-100`) into a single scrollable panoramic strip—and directly lays the mathematical groundwork for ultra-fast **exponential-map zoom movies** in [animation.md](animation.md).
-
-**UI Footprint:** Moderate—needs a roll input/gesture (e.g., `Shift+Drag` or drawer scrub) and a projection toggle (`Planar` / `Exponential Map`). Flagged for the HUD budget review.
+**Shipped Architecture:**
+Unified all 2D screen-to-complex-plane transforms behind a modular conformal projection seam (`src/engine/shaders/math/projection.wgsl`) supporting **2D Viewport Roll** and **Exponential Map (Log-Polar / Mercator View)** across all 4 compute tiers (`f32`, `DS`, `Perturb F32`, `Perturb Exp`) and tiled offscreen exports:
+- **2D Viewport Roll:** Rotates screen-space coordinates by `roll` in `projection.wgsl`, applies `-roll` normal rotation in `core_compute.wgsl` (keeping 3D lighting screen-fixed with zero changes to `core_render.wgsl`), rotates planar pan/wheel/pinch/box-zoom deltas via `rotateScreenNdcToWorld`, and uses rotation-safe `max_dc` bounds in Rust & `OrbitLruCache`.
+- **Exponential Map (Log-Polar / Mercator):** Conformal $\Delta c = \text{scale} \cdot \exp(u + i\theta)$ with overflow/underflow-free `exp2` decomposition, pole-locked reference orbits (`ref_offset = (0, 0)`), widened strip `max_dc` (`zoom * exp(π * aspect)`), shifted auto-tier thresholds (`1e-2` / `1e-8` → `Perturb Exp`), and conformal DE rescaling + normal rotation.
+- **Zero-Chrome UX:** Controls live strictly in a new **Camera** section of the Settings Drawer (`Planar` / `Exp Map` segmented toggle, `Roll (°)` scrubber + `Reset`, contextual Exp Map hint) paired with conflict-free shortcuts (`Q`/`E` roll, `Shift+Q/E` fine roll, `R` reset, `Shift+Wheel`, 2-finger touch twist, and tunnel-scroll drag/wheel in Exp Map mode). URL serialization (`rl` / `pm`) preserves camera roll and projection cleanly.
 
 ---
 

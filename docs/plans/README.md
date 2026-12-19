@@ -6,4 +6,4 @@ Once 100% of a plan's batches are checked off (`- [x]`) and landed on `main`, th
 
 | Plan | Target Phase / Scope | Status |
 | :--- | :--- | :--- |
-| [camera-projections-plan.md](camera-projections-plan.md) | Track C — Camera Projections (2D Roll + Exponential Map) | In Progress (3/4 batches) |
+| *(none)* | — | All active plans landed |

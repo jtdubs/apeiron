@@ -75,6 +75,7 @@ const HUDMathTierBadge: React.FC = () => {
       hasDeepOrbit: s.hasDeepOrbit,
       zoom: s.zoom,
       zoomExp: s.zoomExp,
+      projectionMode: s.projectionMode,
       isWorkerBusy: s.isWorkerBusy,
     })),
   );
@@ -652,19 +653,28 @@ export const ApeironHUD: React.FC = () => {
   const [shareCopied, setShareCopied] = useState(false);
   const shareTimerRef = useRef<number | null>(null);
 
-  const { zoomExp, interactionTool, exponent, sliceAngle, lastNucleusResult, isHudHidden } =
-    useStore(
-      viewportStore,
-      useShallow((s) => ({
-        zoomExp: s.zoomExp,
-        interactionTool: s.interactionTool,
-        exponent: s.exponent,
-        sliceAngle: s.sliceAngle,
-        lastNucleusResult: s.lastNucleusResult,
-        isHudHidden: s.isHudHidden,
-      })),
-    );
+  const {
+    zoomExp,
+    interactionTool,
+    projectionMode,
+    exponent,
+    sliceAngle,
+    lastNucleusResult,
+    isHudHidden,
+  } = useStore(
+    viewportStore,
+    useShallow((s) => ({
+      zoomExp: s.zoomExp,
+      interactionTool: s.interactionTool,
+      projectionMode: s.projectionMode,
+      exponent: s.exponent,
+      sliceAngle: s.sliceAngle,
+      lastNucleusResult: s.lastNucleusResult,
+      isHudHidden: s.isHudHidden,
+    })),
+  );
   const deepLocked = isDeepZoomLocked(zoomExp);
+  const isExpmap = projectionMode === 'expmap';
   const canFindNucleus = isPureMandelbrotPlane(exponent, sliceAngle);
 
   useEffect(() => {
@@ -693,8 +703,11 @@ export const ApeironHUD: React.FC = () => {
       }
       if (!e.ctrlKey && !e.metaKey && !e.altKey && !isEditableTarget(e.target)) {
         if (e.key === 'b' || e.key === 'B') {
-          e.preventDefault();
           const state = viewportStore.getState();
+          if (state.projectionMode === 'expmap') {
+            return;
+          }
+          e.preventDefault();
           state.setInteractionTool(state.interactionTool === 'box-zoom' ? 'pan' : 'box-zoom');
           return;
         }
@@ -796,15 +809,19 @@ export const ApeironHUD: React.FC = () => {
               type="button"
               onClick={() => {
                 const state = viewportStore.getState();
+                if (state.projectionMode === 'expmap') return;
                 state.setInteractionTool(state.interactionTool === 'box-zoom' ? 'pan' : 'box-zoom');
               }}
-              className={`hud-icon-btn ${interactionTool === 'box-zoom' ? 'is-active' : ''}`}
+              disabled={isExpmap}
+              className={`hud-icon-btn ${!isExpmap && interactionTool === 'box-zoom' ? 'is-active' : ''}`}
               aria-label="Box-Zoom Tool (B)"
-              aria-pressed={interactionTool === 'box-zoom'}
+              aria-pressed={!isExpmap && interactionTool === 'box-zoom'}
               title={
-                interactionTool === 'box-zoom'
-                  ? 'Box-Zoom Active (B to exit, Shift+Drag anytime)'
-                  : 'Box-Zoom Tool (B, or Shift+Drag)'
+                isExpmap
+                  ? 'Box-Zoom is unavailable in Exponential Map mode'
+                  : interactionTool === 'box-zoom'
+                    ? 'Box-Zoom Active (B to exit, Shift+Drag anytime)'
+                    : 'Box-Zoom Tool (B, or Shift+Drag)'
               }
               data-testid="hud-box-zoom-btn"
             >
