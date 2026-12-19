@@ -38,15 +38,22 @@ fn split_f32(a: f32) -> vec2<f32> {
 // -----------------------------------------------------
 
 fn opaque_f32(v: f32) -> f32 {
-    // Force the compiler to evaluate this into a register by creating a dependency
-    // on a uniform value that it cannot resolve at compile time.
-    // This breaks algebraic fast-math optimizations (like (a+b)-a = b)
-    // which otherwise completely destroy double-single error recovery.
-    var ret = v;
-    if (camera.skip_iter < -100.0) {
-        ret += 1.0;
-    }
-    return ret;
+    // Force the compiler to materialize `v` as a rounded IEEE-754 f32 across a
+    // float->u32->float domain boundary using a runtime uniform bit-shift.
+    //
+    // Why not `if (camera.skip_iter < -100.0) { ret += 1.0; }`?
+    // Mobile Vulkan shader compilers (Mali, Adreno, PowerVR) lower that branch to
+    // `v + select(0.0, 1.0, cond)` and then algebraically reassociate `(a + b + k) - a`
+    // into `b + k`, collapsing TwoSum and Dekker-split error terms to 0 and degrading
+    // Double-Single precision back to 24-bit f32.
+    //
+    // Why `camera.is_julia >> 1u` instead of `select(0u, 1u, cond)`?
+    // `camera.is_julia` is strictly 0u or 1u, so `camera.is_julia >> 1u` is always 0u at
+    // runtime, yet carries 31 statically unknown bits and is not a `select` of constants
+    // (preventing LLVM foldOpIntoSelect). A bitwise XOR in u32 space cannot commute with
+    // or reassociate across f32 +/-/* and blocks FMA contraction across the barrier.
+    let zero_mask = camera.is_julia >> 1u;
+    return bitcast<f32>(bitcast<u32>(v) ^ zero_mask);
 }
 
 fn ds_add(a: DSFloat, b: DSFloat) -> DSFloat {

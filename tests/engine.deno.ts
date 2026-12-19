@@ -720,3 +720,108 @@ Deno.test({
     }
   },
 });
+
+Deno.test({
+  name: 'DS Feigenbaum Point maintains sub-f32-ULP horizontal resolution against f64 reference',
+  sanitizeOps: false,
+  async fn() {
+    const state = await initSharedState();
+    if (!state) return;
+
+    const { harness } = state;
+
+    // Feigenbaum Point in portrait aspect ratio (matching mobile viewport):
+    // Horizontal span is 2 * aspect * zoom = 3.5e-6 across 32 pixels (~1.09e-7/px < f32 ULP ~1.19e-7
+    // at cr = -1.401155189). If DS precision collapses to f32, adjacent columns quantize into
+    // solid horizontal bars and diverge sharply from the f64 reference.
+    const cr = -1.4011551890920506;
+    const ci = 0.0;
+    const zoom = 3.5e-6;
+    const maxIter = 2000;
+    const width = 32;
+    const height = 64;
+    const aspect = width / height;
+
+    const session = harness.createSession(width, height);
+    await session.ensurePipeline(1.0, 1.0, 0.0);
+    session.renderFrame({
+      context: {
+        zr: 0,
+        zi: 0,
+        cr,
+        ci,
+        zoom,
+        computeMaxIter: maxIter,
+        paletteMaxIter: maxIter,
+        sliceAngle: 0,
+        exponent: 2,
+        effectiveMathMode: 1,
+      },
+      command: {
+        stepLimit: maxIter,
+        loadCheckpoint: false,
+        clearCheckpoint: true,
+      },
+    });
+
+    const gBuffer = await session.readGBuffer();
+    session.destroy();
+
+    let totalCompared = 0;
+    let mismatches = 0;
+    let subUlpPairs = 0;
+    let subUlpDistinct = 0;
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        const uvX = Math.fround(((x + 0.5) / width) * 2.0 - 1.0);
+        const uvY = Math.fround(1.0 - ((y + 0.5) / height) * 2.0);
+        const cRe = cr + Math.fround(Math.fround(uvX * aspect) * Math.fround(zoom));
+        const cIm = ci + Math.fround(uvY * Math.fround(zoom));
+
+        let zx = 0.0;
+        let zy = 0.0;
+        let refIter = 0;
+        while (refIter < maxIter && zx * zx + zy * zy <= 4.0) {
+          const nx = zx * zx - zy * zy + cRe;
+          zy = 2.0 * zx * zy + cIm;
+          zx = nx;
+          refIter++;
+        }
+
+        const gpuIter = gBuffer[(y * width + x) * 4];
+        if (refIter < maxIter - 10) {
+          totalCompared++;
+          if (Math.abs(Math.floor(gpuIter) - refIter) > 2) {
+            mismatches++;
+          }
+          if (x > 0) {
+            const prevUvX = Math.fround(((x - 0.5) / width) * 2.0 - 1.0);
+            const prevCRe = cr + Math.fround(Math.fround(prevUvX * aspect) * Math.fround(zoom));
+            if (Math.fround(cRe) === Math.fround(prevCRe)) {
+              subUlpPairs++;
+              const prevGpuIter = gBuffer[(y * width + (x - 1)) * 4];
+              if (Math.abs(gpuIter - prevGpuIter) > 1e-3) {
+                subUlpDistinct++;
+              }
+            }
+          }
+        }
+      }
+    }
+
+    if (totalCompared === 0 || subUlpPairs === 0) {
+      throw new Error('Test setup error: expected escaping pixels and sub-f32-ULP pairs');
+    }
+    const mismatchRate = mismatches / totalCompared;
+    if (mismatchRate > 0.05) {
+      throw new Error(
+        `DS Feigenbaum Point diverged from f64 reference on ${mismatches}/${totalCompared} (${(mismatchRate * 100).toFixed(2)}%) escaping pixels`,
+      );
+    }
+    if (subUlpDistinct === 0) {
+      throw new Error(
+        `DS Feigenbaum Point collapsed to f32 horizontal quantization (0/${subUlpPairs} same-f32-ULP pixel pairs had distinct escape values)`,
+      );
+    }
+  },
+});
