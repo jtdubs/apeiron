@@ -66,10 +66,7 @@ export interface FindMisiurewiczRequest {
 }
 
 export type DeepZoomWorkerRequest =
-  | DeepZoomOrbitRequest
-  | FindNucleusRequest
-  | RefineNucleusRequest
-  | FindMisiurewiczRequest;
+  DeepZoomOrbitRequest | FindNucleusRequest | RefineNucleusRequest | FindMisiurewiczRequest;
 
 export interface DeepZoomOrbitResponse {
   type: 'deep-zoom';
@@ -143,10 +140,7 @@ export interface FindMisiurewiczResponse {
 }
 
 export type DeepZoomWorkerResponse =
-  | DeepZoomOrbitResponse
-  | FindNucleusResponse
-  | RefineNucleusResponse
-  | FindMisiurewiczResponse;
+  DeepZoomOrbitResponse | FindNucleusResponse | RefineNucleusResponse | FindMisiurewiczResponse;
 
 let wasmInitPromise: Promise<unknown> | null = null;
 const orbitCache = new OrbitLruCache();

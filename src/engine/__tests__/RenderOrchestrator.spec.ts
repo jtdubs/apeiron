@@ -359,7 +359,7 @@ describe('RenderOrchestrator f32 Precision Transition', () => {
     const sample2 = orchestrator.tick(
       state,
       theme,
-      makeTiming(sampleId++, 0.5, 30_150, false),
+      makeTiming(sampleId, 0.5, 30_150, false),
       false,
       800,
       600,

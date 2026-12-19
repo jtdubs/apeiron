@@ -27,7 +27,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v7
         with:
-          node-version: '22'
+          node-version: '26'
           cache: 'npm'
 
       - name: Install Rust toolchain
@@ -41,15 +41,10 @@ jobs:
         with:
           workspaces: rust-math -> target
 
-      - name: Install wasm-pack
-        uses: jetli/wasm-pack-action@v0.4.0
-        with:
-          version: 'latest'
-
-      - name: Install cargo-deny and mdBook
+      - name: Install wasm-pack, cargo-deny, and mdBook
         uses: taiki-e/install-action@v2
         with:
-          tool: cargo-deny,mdbook
+          tool: wasm-pack,cargo-deny,mdbook
 
       - name: Install npm dependencies
         run: npm ci

@@ -36,7 +36,8 @@ export const ScrubbableNumber: React.FC<ScrubbableNumberProps> = ({
   onInteractionEnd,
 }) => {
   const canTextEdit = allowTextEdit && Boolean(onChange);
-  const [isEditing, setIsEditing] = useState(false);
+  const [isEditingState, setIsEditingState] = useState(false);
+  const isEditing = canTextEdit && isEditingState;
   const [inputValue, setInputValue] = useState(value.toString());
   const inputRef = useRef<HTMLInputElement>(null);
   const spanRef = useRef<HTMLSpanElement>(null);
@@ -55,18 +56,21 @@ export const ScrubbableNumber: React.FC<ScrubbableNumberProps> = ({
     onInteractionStart,
     onInteractionEnd,
   });
-  stateRef.current = {
-    value,
-    isEditing,
-    isLogScale,
-    step,
-    min,
-    max,
-    onChange,
-    onDelta,
-    onInteractionStart,
-    onInteractionEnd,
-  };
+
+  useEffect(() => {
+    stateRef.current = {
+      value,
+      isEditing,
+      isLogScale,
+      step,
+      min,
+      max,
+      onChange,
+      onDelta,
+      onInteractionStart,
+      onInteractionEnd,
+    };
+  });
 
   useEffect(() => {
     if (isEditing && inputRef.current) {
@@ -74,12 +78,6 @@ export const ScrubbableNumber: React.FC<ScrubbableNumberProps> = ({
       inputRef.current.select();
     }
   }, [isEditing]);
-
-  useEffect(() => {
-    if (!canTextEdit && isEditing) {
-      setIsEditing(false);
-    }
-  }, [canTextEdit, isEditing]);
 
   useEffect(() => {
     const el = spanRef.current;
@@ -202,11 +200,11 @@ export const ScrubbableNumber: React.FC<ScrubbableNumberProps> = ({
   const handleDoubleClick = () => {
     if (!canTextEdit) return;
     setInputValue(value.toString());
-    setIsEditing(true);
+    setIsEditingState(true);
   };
 
   const handleBlur = () => {
-    setIsEditing(false);
+    setIsEditingState(false);
     const parsed = parseFloat(inputValue);
     if (!isNaN(parsed) && onChange) {
       onChange(Math.max(min, Math.min(max, parsed)));
@@ -218,7 +216,7 @@ export const ScrubbableNumber: React.FC<ScrubbableNumberProps> = ({
     if (e.key === 'Enter') {
       handleBlur();
     } else if (e.key === 'Escape') {
-      setIsEditing(false);
+      setIsEditingState(false);
     }
   };
 

@@ -888,7 +888,7 @@ Deno.test({
       // orders of magnitude per call) so the decimal anchor has full guard digits at zoomExp10.
       let cr = c.seedCr;
       let ci = '0';
-      let period = 0;
+      let period: number;
       let curExp10 = c.seedExp10;
       while (true) {
         const searchZoom = floatExpFromPowerOf10(curExp10, 1.0);

@@ -71,8 +71,7 @@ export interface KfrViewportInput {
 }
 
 export type KfrExportResult =
-  | { readonly ok: true; readonly text: string }
-  | { readonly ok: false; readonly error: string };
+  { readonly ok: true; readonly text: string } | { readonly ok: false; readonly error: string };
 
 /**
  * Validates an arbitrary-precision decimal anchor string against the same grammar

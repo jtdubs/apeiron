@@ -140,7 +140,7 @@ export class RenderOrchestrator {
 
     let snapshotRenderScale = 1.0;
     let interactMaxIterOverride: number | null = null;
-    let stepLimit = 1000;
+    let stepLimit: number;
     const dynamicMaxBudget = Math.min(
       HARD_MAX_BUDGET,
       Math.max(DEFAULT_MAX_BUDGET, state.paletteMaxIter),

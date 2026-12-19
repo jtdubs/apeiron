@@ -33,7 +33,7 @@
             rustToolchain
           ] ++ (with pkgs; [
             deno
-            nodejs
+            nodejs_26
             pkg-config
             python3
             rust-analyzer
