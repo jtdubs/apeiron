@@ -11,7 +11,11 @@ import {
 import type { MathPassTiming } from './PassManager';
 import { buildMathContext } from '../ui/stores/mathContextAdapter';
 import { TelemetryRegistry, type TelemetryChannel } from './debug/TelemetryRegistry';
-import { isPerturbationMathMode, resolveEffectiveMathMode } from './mathTier';
+import {
+  isPerturbationMathMode,
+  isWaitingForInitialOrbit,
+  resolveEffectiveMathMode,
+} from './mathTier';
 
 export class RenderOrchestrator {
   private scheduler = new ProgressiveRenderScheduler();
@@ -147,9 +151,10 @@ export class RenderOrchestrator {
       snapshotRenderScale = adrsState.renderScale / renderDpr;
       interactMaxIterOverride = isPerturbMode ? state.paletteMaxIter : adrsState.effectiveMaxIter;
 
-      stepLimit = isPerturbMode
-        ? Math.max(adrsState.effectiveMaxIter, 500)
-        : adrsState.effectiveMaxIter;
+      // In perturbation mode, keep stepLimit aligned with computeMaxIter (paletteMaxIter)
+      // so interactive single-pass frames (loadCheckpoint=false) never yield -2.0 solid black
+      // below the escape floor; let ADRS shed load via renderScale instead.
+      stepLimit = isPerturbMode ? state.paletteMaxIter : adrsState.effectiveMaxIter;
 
       this.devChannels.adrsScale.set(adrsState.renderScale);
       this.devChannels.adrsIter.set(interactMaxIterOverride);
@@ -203,11 +208,17 @@ export class RenderOrchestrator {
     }
     this.wasColorCycling = isCycling;
 
-    // Feed FSM (never stall on worker busy — inline Zhuoran rebasing renders smoothly with panOffset)
+    // When jumping to a deep-zoom location where perturbation is required and the Rust worker is
+    // actively computing the initial reference orbit (hasDeepOrbit === false), wait briefly in
+    // REBASING_WAIT rather than dispatching a multi-second throwaway DS pass. Once hasDeepOrbit
+    // is true, never stall on worker busy — inline Zhuoran rebasing renders smoothly with panOffset.
+    const waitingForInitialOrbit = isWaitingForInitialOrbit(state, theme);
+
+    // Feed FSM
     const command = this.scheduler.update(
       context,
       isInteracting,
-      false,
+      waitingForInitialOrbit,
       canvasSizeVersion,
       theme.themeVersion,
       snapshotRenderScale,

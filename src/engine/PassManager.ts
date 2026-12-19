@@ -750,6 +750,10 @@ export class PassManager {
     return this._didLastFrameDispatch;
   }
 
+  public get isComputeInFlight(): boolean {
+    return this.completionStagingSlots.some((slot) => slot.pending);
+  }
+
   constructor(
     device: GPUDevice,
     width: number,
@@ -1650,14 +1654,16 @@ export class PassManager {
       this.presentPass.execute(commandEncoder, targetView, resolveBindGroup0);
     }
 
+    const submitTimeMs = performance.now();
+    const measuredStepLimit = desc.command.stepLimit;
+    const measuredIsFirstSlice =
+      (!desc.command.loadCheckpoint || desc.command.clearCheckpoint) &&
+      desc.command.renderScale >= 1.0;
+
     this.device.queue.submit([commandEncoder.finish()]);
 
     if (queryActive && this.stagingBuffer) {
       const staging = this.stagingBuffer;
-      const measuredStepLimit = desc.command.stepLimit;
-      const measuredIsFirstSlice =
-        (!desc.command.loadCheckpoint || desc.command.clearCheckpoint) &&
-        desc.command.renderScale >= 1.0;
       staging
         .mapAsync(GPUMapMode.READ)
         .then(() => {
@@ -1692,6 +1698,7 @@ export class PassManager {
       const staging = completionSlot.buffer;
       const readbackEpoch = this.completionEpoch;
       const dispatchSeq = ++this.completionDispatchSeq;
+      const useWallClockTiming = this.querySet === null;
       const readback = staging
         .mapAsync(GPUMapMode.READ)
         .then(() => {
@@ -1710,6 +1717,15 @@ export class PassManager {
           ) {
             this._isIterationTargetMet = arr[0] === 1;
             this.lastAppliedCompletionSeq = dispatchSeq;
+            if (useWallClockTiming) {
+              const wallMs = Math.max(0.5, performance.now() - submitTimeMs);
+              this._mathPassTiming = {
+                sampleId: this._mathPassTiming.sampleId + 1,
+                gpuMs: wallMs,
+                stepLimit: measuredStepLimit,
+                isFirstSlice: measuredIsFirstSlice,
+              };
+            }
           }
           try {
             staging.unmap();

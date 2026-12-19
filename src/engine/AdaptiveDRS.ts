@@ -44,8 +44,14 @@ export class AdaptiveDRSController {
 
     if (gpuMs > this.targetMs * 1.1) {
       // Shed load immediately: Step down renderScale first, then interaction maxIter.
+      // On severe spikes (> 2x targetMs), drop renderScale proportionally (pixel count scales
+      // as scale^2) so mobile GPUs recover in 1-2 frames instead of stalling for 8 frames.
       if (this.renderScale > this.minScale) {
-        this.renderScale = Math.max(this.minScale, this.renderScale - 0.1);
+        const scaleStep =
+          gpuMs > this.targetMs * 2.0
+            ? Math.max(0.1, this.renderScale * (1.0 - Math.sqrt(this.targetMs / gpuMs)))
+            : 0.1;
+        this.renderScale = Math.max(this.minScale, this.renderScale - scaleStep);
       } else if (this.maxIter > this.minIter) {
         this.maxIter = Math.max(this.minIter, this.maxIter - iterStep);
       }

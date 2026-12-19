@@ -31,6 +31,7 @@ vi.mock('../../../engine/initEngine', () => ({
     }),
     isIterationTargetMet: vi.fn().mockReturnValue(true),
     didLastFrameDispatch: vi.fn().mockReturnValue(true),
+    isComputeInFlight: vi.fn().mockReturnValue(false),
     setOnGlitchesDetected: vi.fn(),
   })),
 }));

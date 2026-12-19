@@ -134,4 +134,15 @@ describe('AdaptiveDRSController', () => {
     const state = adrs.update(5, 200);
     expect(state.renderScale).toBeCloseTo(0.6); // degraded again
   });
+
+  it('drops renderScale proportionally on severe GPU spikes (> 2x target)', () => {
+    // 200ms frame vs 14ms target -> sqrt(14/200) ≈ 0.265 -> drops directly near minScale in 1 frame
+    const state = adrs.update(200, 4140);
+    expect(state.renderScale).toBeLessThan(0.35);
+    expect(state.renderScale).toBeGreaterThanOrEqual(0.25);
+
+    // Second severe spike clamps cleanly to minScale
+    const state2 = adrs.update(200, 4140);
+    expect(state2.renderScale).toBeCloseTo(0.25);
+  });
 });

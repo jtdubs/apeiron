@@ -44,6 +44,7 @@ export interface ApeironEngine {
   getMathPassTiming: () => MathPassTiming;
   isIterationTargetMet: () => boolean;
   didLastFrameDispatch: () => boolean;
+  isComputeInFlight: () => boolean;
 }
 
 export async function initEngine(
@@ -251,6 +252,10 @@ export async function initEngine(
     return passManager ? passManager.didLastFrameDispatch : false;
   };
 
+  const isComputeInFlight = () => {
+    return passManager ? passManager.isComputeInFlight : false;
+  };
+
   return {
     device,
     adapter,
@@ -267,5 +272,6 @@ export async function initEngine(
     getMathPassTiming,
     isIterationTargetMet,
     didLastFrameDispatch,
+    isComputeInFlight,
   };
 }

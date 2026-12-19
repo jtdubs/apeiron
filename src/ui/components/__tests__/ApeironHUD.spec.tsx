@@ -76,6 +76,19 @@ describe('ApeironHUD Deep-Zoom Controls & Bookmarks', () => {
     });
     expect(getByTestId('hud-math-tier-badge').textContent).toBe('Perturb F32');
     expect(getByTestId('hud-worker-busy')).not.toBeNull();
+    // Already has a deep orbit (panning/rebasing), so the full-screen loading overlay must stay hidden
+    expect(queryByTestId('hud-orbit-loading-overlay')).toBeNull();
+
+    // Jumping to a new deep bookmark (hasDeepOrbit=false, isWorkerBusy=true) shows immediate loading feedback
+    act(() => {
+      viewportStore.setState({
+        zoom: 5e-14,
+        zoomExp: floatExpFromPowerOf10(-14, 5),
+        hasDeepOrbit: false,
+        isWorkerBusy: true,
+      });
+    });
+    expect(getByTestId('hud-orbit-loading-overlay')).not.toBeNull();
 
     act(() => {
       viewportStore.setState({
@@ -87,6 +100,7 @@ describe('ApeironHUD Deep-Zoom Controls & Bookmarks', () => {
     });
     expect(getByTestId('hud-math-tier-badge').textContent).toBe('Perturb Exp');
     expect(queryByTestId('hud-worker-busy')).toBeNull();
+    expect(queryByTestId('hud-orbit-loading-overlay')).toBeNull();
   });
 
   it('locks fixed focus coordinate and text entry below 1e-12 while keeping active focus and zoom scrubbable', () => {

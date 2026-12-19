@@ -11,7 +11,11 @@ import type { ViewportState } from '../stores/viewportStore';
 import { renderStore } from '../stores/renderStore';
 import { promoteRenderModeForDeepZoom } from '../stores/renderModeHelper';
 import { engineBridge } from '../../engine/engineBridge';
-import { formatMathTierLabel, resolveEffectiveMathMode } from '../../engine/mathTier';
+import {
+  formatMathTierLabel,
+  isWaitingForInitialOrbit,
+  resolveEffectiveMathMode,
+} from '../../engine/mathTier';
 import { floatExpCompare, floatExpFormat } from '../../util/floatExp';
 import { serializeState } from '../../util/urlSync';
 import { ScrubbableNumber } from './ScrubbableNumber';
@@ -70,6 +74,40 @@ const formatTruncatedAnchor = (raw: string): string => {
   const num = parseFloat(raw);
   if (!Number.isFinite(num)) return raw;
   return num.toFixed(6);
+};
+
+const OrbitLoadingOverlay: React.FC = () => {
+  const viewport = useStore(
+    viewportStore,
+    useShallow((s) => ({
+      exponent: s.exponent,
+      sliceAngle: s.sliceAngle,
+      hasDeepOrbit: s.hasDeepOrbit,
+      zoom: s.zoom,
+      zoomExp: s.zoomExp,
+      projectionMode: s.projectionMode,
+      isWorkerBusy: s.isWorkerBusy,
+    })),
+  );
+  const renderMode = useStore(renderStore, (s) => s.renderMode);
+
+  if (!isWaitingForInitialOrbit(viewport, { renderMode })) {
+    return null;
+  }
+
+  return (
+    <div
+      className="hud-orbit-loading-scrim"
+      data-testid="hud-orbit-loading-overlay"
+      role="status"
+      aria-live="polite"
+    >
+      <div className="hud-orbit-loading-pill">
+        <span className="hud-tier-busy" aria-hidden="true" />
+        <span>Computing reference orbit…</span>
+      </div>
+    </div>
+  );
 };
 
 const HUDMathTierBadge: React.FC = () => {
@@ -1229,6 +1267,7 @@ export const ApeironHUD: React.FC = () => {
         )}
       </div>
 
+      <OrbitLoadingOverlay />
       {isBookmarksOpen && <BookmarksNavigator onClose={() => setIsBookmarksOpen(false)} />}
     </>
   );

@@ -64,6 +64,31 @@ export function isPerturbationMathMode(mode: EffectiveMathMode): boolean {
   return mode === 2 || mode === 3;
 }
 
+/**
+ * Returns true when the viewport requires perturbation and the Rust worker is actively
+ * computing the initial reference orbit (`hasDeepOrbit === false && isWorkerBusy === true`).
+ * Used as the single source of truth for both `REBASING_WAIT` gating in `RenderOrchestrator`
+ * and the non-blocking loading scrim in `ApeironHUD`.
+ */
+export function isWaitingForInitialOrbit(
+  viewport: MathTierViewportInput & { isWorkerBusy?: boolean },
+  render: MathTierRenderInput,
+): boolean {
+  if (viewport.hasDeepOrbit || !viewport.isWorkerBusy) {
+    return false;
+  }
+  if (viewport.exponent !== 2.0 || !isPurePlane(viewport.sliceAngle)) {
+    return false;
+  }
+  const isExpmap = viewport.projectionMode === 'expmap';
+  const zoomExp = viewport.zoomExp ?? floatExpFromNumber(viewport.zoom);
+  const perturbThreshold = isExpmap ? EXPMAP_PERTURB_THRESHOLD : DEEP_ZOOM_PERTURB_THRESHOLD;
+  return (
+    render.renderMode === 'perturbation' ||
+    (render.renderMode === 'auto' && floatExpCompare(zoomExp, perturbThreshold) < 0)
+  );
+}
+
 export function formatMathTierLabel(mode: EffectiveMathMode): string {
   switch (mode) {
     case 0:

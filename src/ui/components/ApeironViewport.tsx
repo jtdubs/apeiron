@@ -674,6 +674,15 @@ export const ApeironViewport: React.FC = () => {
             }
           }
 
+          // GPU queue backpressure: wait for the active compute pass to complete before
+          // scheduling another so slow/mobile GPUs never pile up multi-second command backlogs
+          // and IterationBudgetController / ADRS always receive fresh timing before the next slice.
+          if (engine.isComputeInFlight()) {
+            registry.commitFrame();
+            requestRef.current = requestAnimationFrame(loop);
+            return;
+          }
+
           const state = viewportStore.getState();
           const theme = renderStore.getState();
 

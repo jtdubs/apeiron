@@ -60,6 +60,7 @@ const { renderFrameMock, exportStillMock, setCacheLayersMock, initEngineMock } =
         }),
         isIterationTargetMet: vi.fn().mockReturnValue(true),
         didLastFrameDispatch: vi.fn().mockReturnValue(true),
+        isComputeInFlight: vi.fn().mockReturnValue(false),
         setOnGlitchesDetected: vi.fn(),
       };
     }),
@@ -815,6 +816,7 @@ describe('ApeironViewport Orchestration', () => {
           }),
           isIterationTargetMet: vi.fn().mockReturnValue(true),
           didLastFrameDispatch: vi.fn().mockReturnValue(true),
+          isComputeInFlight: vi.fn().mockReturnValue(false),
         };
       },
     );

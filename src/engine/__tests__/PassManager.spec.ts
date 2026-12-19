@@ -401,6 +401,37 @@ describe('PassManager Completion Epoch Isolation', () => {
     pm.destroy();
   });
 
+  it('tracks isComputeInFlight and falls back to wall-clock timing when timestamp-query is unavailable', async () => {
+    const { pm, device, targetView, getCompletionStagingBuffers, makeDesc } =
+      createPassManagerTestEnv({
+        features: [],
+        disableTimestampQueries: true,
+      });
+    await Promise.resolve();
+
+    const [slot0] = getCompletionStagingBuffers();
+    expect(pm.isComputeInFlight).toBe(false);
+    expect(pm.mathPassTiming.gpuMs).toBe(-1);
+
+    slot0.setData(new Uint32Array([1]).buffer);
+    const compDeferred = slot0.setNextMapDeferred();
+
+    pm.render(targetView, 16, 16, makeDesc(false));
+    expect(pm.isComputeInFlight).toBe(true);
+    expect(device.queue.onSubmittedWorkDone).not.toHaveBeenCalled();
+
+    compDeferred.resolve();
+    await pm.waitForCompletion();
+
+    expect(pm.isComputeInFlight).toBe(false);
+    expect(pm.mathPassTiming.sampleId).toBe(1);
+    expect(pm.mathPassTiming.gpuMs).toBeGreaterThanOrEqual(0.5);
+    expect(pm.mathPassTiming.stepLimit).toBe(500);
+    expect(pm.mathPassTiming.isFirstSlice).toBe(true);
+
+    pm.destroy();
+  });
+
   it('uses both double-buffered completion staging slots on back-to-back frames without skipping copies', async () => {
     const { pm, mockEncoder, targetView, getCompletionStagingBuffers, makeDesc } =
       createPassManagerTestEnv();

@@ -4,6 +4,7 @@ import type { MathPassTiming } from '../PassManager';
 import type { ViewportState } from '../../ui/stores/viewportStore';
 import type { RenderState } from '../../ui/stores/renderStore';
 import * as adapter from '../../ui/stores/mathContextAdapter';
+import { floatExpFromNumber } from '../../util/floatExp';
 
 // Stub out window to avoid reference errors in headless
 vi.stubGlobal('window', { devicePixelRatio: 1 });
@@ -614,5 +615,52 @@ describe('RenderOrchestrator Color Cycling', () => {
     expect(settleFrame?.command.commitCachedCount).toBe(4);
     expect(settleFrame?.command.clearAccum).toBe(true);
     expect(settleFrame?.command.writeToScratch).toBe(true);
+  });
+
+  it('waits in REBASING_WAIT instead of dispatching a throwaway DS pass while initial deep orbit is in flight', () => {
+    const orchestrator = new RenderOrchestrator();
+    state = {
+      ...state,
+      zoom: 5e-14,
+      zoomExp: floatExpFromNumber(5e-14),
+      paletteMaxIter: 4140,
+      hasDeepOrbit: false,
+      isWorkerBusy: true,
+      interactionState: 'STATIC',
+    };
+
+    // While worker is computing the initial Seahorse Valley orbit, skip throwaway DS compute
+    const waiting = orchestrator.tick(state, theme, makeTiming(0, -1), false, 800, 600, 1);
+    expect(waiting).toBeNull();
+
+    // Once orbit arrives, dispatch Perturb F32 immediately
+    state = { ...state, hasDeepOrbit: true, isWorkerBusy: false };
+    const ready = orchestrator.tick(state, theme, makeTiming(0, -1), false, 800, 600, 1);
+    expect(ready).not.toBeNull();
+    expect(ready?.context.effectiveMathMode).toBe(3);
+  });
+
+  it('keeps perturbation interactive stepLimit at paletteMaxIter so panning never yields solid black', () => {
+    const orchestrator = new RenderOrchestrator();
+    state = {
+      ...state,
+      zoom: 5e-14,
+      zoomExp: floatExpFromNumber(5e-14),
+      paletteMaxIter: 4140,
+      hasDeepOrbit: true,
+      interactionState: 'INTERACT_FAST',
+    };
+
+    // Simulate repeated severe GPU spikes so ADRS sheds renderScale to minScale and drops effectiveMaxIter
+    let desc = null;
+    for (let i = 1; i <= 10; i++) {
+      desc = orchestrator.tick(state, theme, makeTiming(i, 200, 4140, true), false, 800, 600, 1);
+    }
+
+    expect(desc).not.toBeNull();
+    expect(desc?.context.effectiveMathMode).toBe(3);
+    expect(desc?.command.renderScale).toBeCloseTo(0.25);
+    expect(desc?.command.stepLimit).toBe(4140);
+    expect(desc?.context.computeMaxIter).toBe(4140);
   });
 });

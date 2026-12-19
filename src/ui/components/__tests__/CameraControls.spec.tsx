@@ -41,6 +41,7 @@ const { exportStillMock, initEngineMock } = vi.hoisted(() => {
       }),
       isIterationTargetMet: vi.fn().mockReturnValue(true),
       didLastFrameDispatch: vi.fn().mockReturnValue(true),
+      isComputeInFlight: vi.fn().mockReturnValue(false),
     })),
   };
 });
