@@ -43,6 +43,23 @@ describe('ProgressiveRenderScheduler', () => {
     expect(contextsEqual(ctxA, ctxC)).toBe(false);
     expect(contextsEqual(ctxA, ctxAngle)).toBe(false);
     expect(contextsEqual(ctxA, ctxDebug)).toBe(false);
+
+    // Roll & projectionMode defaults and invalidation
+    const ctxDefaultExplicit = createMockContext({
+      zr: 1.0,
+      sliceAngle: 0.0,
+      roll: 0,
+      projectionMode: 'planar',
+    });
+    const ctxRolled = createMockContext({ zr: 1.0, sliceAngle: 0.0, roll: 0.25 });
+    const ctxExpmap = createMockContext({
+      zr: 1.0,
+      sliceAngle: 0.0,
+      projectionMode: 'expmap',
+    });
+    expect(contextsEqual(ctxA, ctxDefaultExplicit)).toBe(true);
+    expect(contextsEqual(ctxA, ctxRolled)).toBe(false);
+    expect(contextsEqual(ctxA, ctxExpmap)).toBe(false);
   });
 
   it('handles INVALIDATED state gracefully (geometry changed)', () => {

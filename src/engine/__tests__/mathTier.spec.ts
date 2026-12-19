@@ -138,4 +138,69 @@ describe('mathTier', () => {
       ).toBe(0);
     });
   });
+
+  describe('resolveEffectiveMathMode (expmap projection)', () => {
+    it('shifts auto-tier thresholds up by 10^3 (f32 -> DS at 1e-2, DS -> Perturb Exp at 1e-8)', () => {
+      // Shallow (>= 1e-2) stays F32
+      expect(
+        resolveEffectiveMathMode(makeViewport({ zoom: 2e-2, projectionMode: 'expmap' }), {
+          renderMode: 'auto',
+        }),
+      ).toBe(0);
+
+      // Below 1e-2 shifts to DS (whereas planar stays F32 at 5e-3)
+      expect(
+        resolveEffectiveMathMode(makeViewport({ zoom: 5e-3, projectionMode: 'planar' }), {
+          renderMode: 'auto',
+        }),
+      ).toBe(0);
+      expect(
+        resolveEffectiveMathMode(makeViewport({ zoom: 5e-3, projectionMode: 'expmap' }), {
+          renderMode: 'auto',
+        }),
+      ).toBe(1);
+
+      // Below 1e-8 with deep orbit routes directly to Perturb Exp (mode 2), never Perturb F32 (mode 3)
+      const zoomExp = floatExpFromPowerOf10(-9);
+      expect(
+        resolveEffectiveMathMode(
+          makeViewport({ zoomExp, hasDeepOrbit: true, projectionMode: 'planar' }),
+          { renderMode: 'auto' },
+        ),
+      ).toBe(1);
+      expect(
+        resolveEffectiveMathMode(
+          makeViewport({ zoomExp, hasDeepOrbit: true, projectionMode: 'expmap' }),
+          { renderMode: 'auto' },
+        ),
+      ).toBe(2);
+
+      // Without deep orbit, falls back to DS
+      expect(
+        resolveEffectiveMathMode(
+          makeViewport({ zoomExp, hasDeepOrbit: false, projectionMode: 'expmap' }),
+          { renderMode: 'auto' },
+        ),
+      ).toBe(1);
+    });
+
+    it('routes manual perturbation in expmap directly to Perturb Exp (mode 2)', () => {
+      expect(
+        resolveEffectiveMathMode(
+          makeViewport({ zoom: 1.5, hasDeepOrbit: true, projectionMode: 'expmap' }),
+          { renderMode: 'perturbation' },
+        ),
+      ).toBe(2);
+      expect(
+        resolveEffectiveMathMode(
+          makeViewport({
+            zoomExp: floatExpFromPowerOf10(-20),
+            hasDeepOrbit: true,
+            projectionMode: 'expmap',
+          }),
+          { renderMode: 'perturbation' },
+        ),
+      ).toBe(2);
+    });
+  });
 });

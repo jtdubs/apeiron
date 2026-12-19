@@ -1,5 +1,7 @@
 import {
   DEEP_ZOOM_PERTURB_THRESHOLD,
+  EXPMAP_DS_THRESHOLD,
+  EXPMAP_PERTURB_THRESHOLD,
   isPurePlane,
   type ViewportState,
 } from '../ui/stores/viewportStore';
@@ -13,6 +15,7 @@ export type MathTierViewportInput = Pick<
   'exponent' | 'sliceAngle' | 'hasDeepOrbit' | 'zoom'
 > & {
   zoomExp?: ViewportState['zoomExp'];
+  projectionMode?: ViewportState['projectionMode'];
 };
 
 export type MathTierRenderInput = Pick<RenderState, 'renderMode'>;
@@ -30,17 +33,21 @@ export function resolveEffectiveMathMode(
 ): EffectiveMathMode {
   const canPerturb =
     viewport.exponent === 2.0 && isPurePlane(viewport.sliceAngle) && viewport.hasDeepOrbit;
+  const isExpmap = viewport.projectionMode === 'expmap';
   const zoomExp = viewport.zoomExp ?? floatExpFromNumber(viewport.zoom);
-  const wantsDeepPerturb = floatExpCompare(zoomExp, DEEP_ZOOM_PERTURB_THRESHOLD) < 0;
-  // Tier 2 native hardware f32 perturbation covers 1e-11 .. 1e-28 (exp >= -93);
-  // Tier 3 ComplexExp perturbation covers 1e-28 .. 1e-1000+.
-  const canUseF32Perturb = zoomExp.exp >= -93;
+  const perturbThreshold = isExpmap ? EXPMAP_PERTURB_THRESHOLD : DEEP_ZOOM_PERTURB_THRESHOLD;
+  const dsThreshold = isExpmap ? EXPMAP_DS_THRESHOLD : 1e-5;
+  const wantsDeepPerturb = floatExpCompare(zoomExp, perturbThreshold) < 0;
+  // Tier 2 native hardware f32 perturbation covers 1e-11 .. 1e-28 (exp >= -93) in planar mode;
+  // Exponential Map routes perturbation directly to Tier 3 (Perturb Exp) so the deep end
+  // of the log-polar strip never underflows f32.
+  const canUseF32Perturb = !isExpmap && zoomExp.exp >= -93;
 
   if (render.renderMode === 'auto') {
     if (wantsDeepPerturb && canPerturb) {
       return canUseF32Perturb ? 3 : 2;
     }
-    if (viewport.zoom < 1e-5 && viewport.exponent === 2.0) {
+    if (viewport.zoom < dsThreshold && viewport.exponent === 2.0) {
       return 1; // DS
     }
     return 0; // f32

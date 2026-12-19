@@ -1,3 +1,5 @@
+import { rotateScreenNdcToWorld } from './projection';
+
 export const BOX_ZOOM_MIN_PX_MOUSE = 8;
 export const BOX_ZOOM_MIN_PX_TOUCH = 12;
 
@@ -90,11 +92,13 @@ export function computeAspectLockedBox(
 /**
  * Converts a screen-space aspect-locked box rectangle and viewport dimensions
  * into `(ndcDx, ndcDy, zoomFactor)` parameters for `viewportStore.panAndZoom`.
+ * When `roll` is non-zero, rotates the center offset into world-space NDC.
  */
 export function boxRectToViewportTransform(
   box: BoxZoomRect,
   viewWidth: number,
   viewHeight: number,
+  roll: number = 0,
 ): BoxZoomTransform {
   if (viewWidth <= 0 || viewHeight <= 0 || box.width <= 0 || box.height <= 0) {
     return { ndcDx: 0, ndcDy: 0, zoomFactor: 1 };
@@ -106,10 +110,11 @@ export function boxRectToViewportTransform(
   const ndcCx = (centerX / viewWidth) * 2.0 - 1.0;
   const ndcCy = -((centerY / viewHeight) * 2.0 - 1.0);
   const aspect = viewWidth / viewHeight;
+  const { dx, dy } = rotateScreenNdcToWorld(ndcCx * aspect, ndcCy, roll);
 
   return {
-    ndcDx: ndcCx * aspect,
-    ndcDy: ndcCy,
+    ndcDx: dx,
+    ndcDy: dy,
     zoomFactor: box.height / viewHeight,
   };
 }

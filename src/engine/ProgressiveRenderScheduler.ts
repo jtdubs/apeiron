@@ -27,6 +27,8 @@ export function contextsEqual(a: MathContext, b: MathContext): boolean {
     a.paletteMaxIter === b.paletteMaxIter &&
     a.exponent === b.exponent &&
     a.sliceAngle === b.sliceAngle &&
+    (a.roll ?? 0) === (b.roll ?? 0) &&
+    (a.projectionMode ?? 'planar') === (b.projectionMode ?? 'planar') &&
     a.skipIter === b.skipIter &&
     a.debugViewMode === b.debugViewMode
   );

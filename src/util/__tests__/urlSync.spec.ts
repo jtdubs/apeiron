@@ -9,7 +9,7 @@ describe('urlSync', () => {
     // Reset stores to a known baseline
     viewportStore
       .getState()
-      .setAnchorsAndDeltas('0.0', '0.0', '-0.8', '0.156', 0, 0, 0, 0, 1.5, 0, 2.0);
+      .setAnchorsAndDeltas('0.0', '0.0', '-0.8', '0.156', 0, 0, 0, 0, 1.5, 0, 2.0, 0, 'planar');
     const rs = renderStore.getState();
     rs.setPalette(
       THEMES.watermelon.a,
@@ -309,5 +309,57 @@ describe('urlSync', () => {
     expect(restored.colorSpace).toBe('oklch');
     expect(restored.aoStrength).toBe(0.8);
     expect(restored.rimIntensity).toBe(0.7);
+  });
+
+  it('round-trips non-zero roll and expmap projectionMode, and omits defaults', () => {
+    // Default roll=0 and projectionMode='planar' are omitted from serialized payload
+    const defaultParsed = JSON.parse(atob(serializeState()));
+    expect(defaultParsed.v.rl).toBeUndefined();
+    expect(defaultParsed.v.pm).toBeUndefined();
+
+    // Set non-zero roll and expmap projection
+    viewportStore.getState().setRoll(Math.PI / 3);
+    viewportStore.getState().setProjectionMode('expmap');
+
+    const hash = serializeState();
+    const parsed = JSON.parse(atob(hash));
+    expect(parsed.v.rl).toBeCloseTo(Math.PI / 3, 12);
+    expect(parsed.v.pm).toBe('expmap');
+
+    // Reset to planar + 0 roll
+    viewportStore.getState().setRoll(0);
+    viewportStore.getState().setProjectionMode('planar');
+    expect(viewportStore.getState().roll).toBe(0);
+    expect(viewportStore.getState().projectionMode).toBe('planar');
+
+    // Deserialize restores both roll and projectionMode
+    expect(deserializeState(hash)).toBe(true);
+    expect(viewportStore.getState().roll).toBeCloseTo(Math.PI / 3, 12);
+    expect(viewportStore.getState().projectionMode).toBe('expmap');
+  });
+
+  it('resets roll to 0 and projectionMode to planar when deserializing a legacy URL without rl/pm', () => {
+    viewportStore.getState().setRoll(-1.2);
+    viewportStore.getState().setProjectionMode('expmap');
+
+    const legacyPayload = {
+      v: {
+        azr: '0.0',
+        azi: '0.0',
+        acr: '-0.75',
+        aci: '0.1',
+        dzr: 0,
+        dzi: 0,
+        dcr: 0,
+        dci: 0,
+        z: 0.5,
+        sa: 0,
+        e: 2,
+      },
+    };
+
+    expect(deserializeState(btoa(JSON.stringify(legacyPayload)))).toBe(true);
+    expect(viewportStore.getState().roll).toBe(0);
+    expect(viewportStore.getState().projectionMode).toBe('planar');
   });
 });

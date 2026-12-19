@@ -1,6 +1,7 @@
-import { viewportStore } from '../ui/stores/viewportStore';
+import { viewportStore, type ProjectionMode } from '../ui/stores/viewportStore';
 import { renderStore, THEMES, type ColoringMode, type ColorSpace } from '../ui/stores/renderStore';
 import { normalizeFloatExp } from './floatExp';
+import { normalizeRoll } from './projection';
 
 let syncTimeout: number | null = null;
 let isInitializing = false;
@@ -20,6 +21,8 @@ export interface SerializedState {
     ze?: [number, number];
     sa: number;
     e: number;
+    rl?: number;
+    pm?: ProjectionMode;
   };
   r: {
     pn: string;
@@ -79,6 +82,8 @@ export function serializeState(): string {
       ze: [v.zoomExp.mantissa, v.zoomExp.exp],
       sa: v.sliceAngle,
       e: v.exponent,
+      ...(v.roll !== 0 && { rl: v.roll }),
+      ...(v.projectionMode !== 'planar' && { pm: v.projectionMode }),
     },
     r: {
       pn: r.paletteName,
@@ -127,6 +132,11 @@ export function deserializeState(hash: string): boolean {
         Array.isArray(state.v.ze) && state.v.ze.length === 2
           ? normalizeFloatExp(state.v.ze[0], state.v.ze[1])
           : state.v.z;
+      const parsedRoll =
+        typeof state.v.rl === 'number' && Number.isFinite(state.v.rl)
+          ? normalizeRoll(state.v.rl)
+          : 0;
+      const parsedProjectionMode: ProjectionMode = state.v.pm === 'expmap' ? 'expmap' : 'planar';
       viewportStore
         .getState()
         .setAnchorsAndDeltas(
@@ -141,6 +151,8 @@ export function deserializeState(hash: string): boolean {
           parsedZoom,
           state.v.sa,
           state.v.e,
+          parsedRoll,
+          parsedProjectionMode,
         );
     }
 

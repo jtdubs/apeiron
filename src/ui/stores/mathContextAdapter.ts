@@ -45,6 +45,8 @@ export function buildMathContext(
     orbitVersion: state.orbitVersion,
     sliceAngle: state.sliceAngle,
     exponent: state.exponent,
+    roll: state.roll,
+    projectionMode: state.projectionMode,
     effectiveMathMode,
     computeColoringMode: theme.coloringMode === 'stripe' ? 1 : 0,
     skipIter,

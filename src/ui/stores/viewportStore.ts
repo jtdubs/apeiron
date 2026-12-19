@@ -13,8 +13,13 @@ import {
   floatExpSub,
   floatExpToNumber,
 } from '../../util/floatExp';
+import { normalizeRoll } from '../../util/projection';
+
+export type ProjectionMode = 'planar' | 'expmap';
 
 export const DEEP_ZOOM_PERTURB_THRESHOLD = floatExpFromNumber(1e-11);
+export const EXPMAP_PERTURB_THRESHOLD = floatExpFromNumber(1e-8);
+export const EXPMAP_DS_THRESHOLD = 1e-2;
 export const DEEP_ZOOM_LOCK_THRESHOLD = floatExpFromNumber(1e-12);
 export const MIN_DEEP_ZOOM_EXP = floatExpFromPowerOf10(-1000);
 export const MAX_ZOOM_EXP = floatExpFromNumber(5.0);
@@ -85,6 +90,10 @@ export interface ViewportState {
   /** Convenience f64 scale derived from zoomExp (underflows to 0 below ~5e-324). */
   zoom: number;
   exponent: number;
+  /** 2D viewport roll angle in radians, normalized to `(-Math.PI, Math.PI]`. */
+  roll: number;
+  /** Screen-to-complex-plane projection mode. */
+  projectionMode: ProjectionMode;
   paletteMaxIter: number;
 
   interactionState: 'STATIC' | 'INTERACT_SAFE' | 'INTERACT_FAST';
@@ -106,6 +115,10 @@ export interface ViewportState {
   setIsWorkerBusy: (busy: boolean) => void;
   setLastNucleusResult: (result: NucleusStatus | null) => void;
   setEngineError: (error: WebGPUErrorInfo | null) => void;
+  setRoll: (roll: number) => void;
+  adjustRoll: (deltaRad: number) => void;
+  resetRoll: () => void;
+  setProjectionMode: (mode: ProjectionMode) => void;
   snapToNucleus: (cr: string, ci: string, period: number) => void;
   applyDeepOrbitAnchor: (
     newCr: string,
@@ -129,6 +142,8 @@ export interface ViewportState {
     zoom: number | FloatExp,
     sliceAngle: number,
     exponent: number,
+    roll?: number,
+    projectionMode?: ProjectionMode,
   ) => void;
   panAndZoom: (ndcDx: number, ndcDy: number, deltaZoom: number, deltaAngle: number) => void;
   updateViewport: (deltaX: number, deltaY: number, deltaZoom: number, deltaAngle: number) => void;
@@ -158,6 +173,8 @@ export const viewportStore = createStore<ViewportState>((set) => ({
   zoomExp: INITIAL_ZOOM_EXP,
   zoom: 1.5,
   exponent: 2.0,
+  roll: 0,
+  projectionMode: 'planar',
   paletteMaxIter: calculateMaxIter(INITIAL_ZOOM_EXP),
 
   interactionState: 'STATIC',
@@ -193,6 +210,21 @@ export const viewportStore = createStore<ViewportState>((set) => ({
   setIsWorkerBusy: (isWorkerBusy) => set({ isWorkerBusy }),
   setLastNucleusResult: (lastNucleusResult) => set({ lastNucleusResult }),
   setEngineError: (engineError) => set({ engineError }),
+  setRoll: (roll) => set({ roll: normalizeRoll(roll) }),
+  adjustRoll: (deltaRad) => set((state) => ({ roll: normalizeRoll(state.roll + deltaRad) })),
+  resetRoll: () => set({ roll: 0 }),
+  setProjectionMode: (mode) =>
+    set((state) => {
+      if (state.projectionMode === mode) {
+        return state;
+      }
+      return {
+        projectionMode: mode,
+        hasDeepOrbit: false,
+        lastNucleusResult: null,
+        ...(mode === 'expmap' ? { interactionTool: 'pan' as const } : {}),
+      };
+    }),
   snapToNucleus: (cr, ci, period) =>
     set({
       anchorCr: cr,
@@ -234,13 +266,27 @@ export const viewportStore = createStore<ViewportState>((set) => ({
       orbitVersion: state.orbitVersion + 1,
     })),
 
-  setAnchorsAndDeltas: (azr, azi, acr, aci, dzr, dzi, dcr, dci, zoom, sliceAngle, exponent) => {
+  setAnchorsAndDeltas: (
+    azr,
+    azi,
+    acr,
+    aci,
+    dzr,
+    dzi,
+    dcr,
+    dci,
+    zoom,
+    sliceAngle,
+    exponent,
+    roll,
+    projectionMode,
+  ) => {
     const zoomExp = typeof zoom === 'number' ? floatExpFromNumber(zoom) : zoom;
     const zoomNum = typeof zoom === 'number' ? zoom : floatExpToNumber(zoom);
     const isJulia = Math.abs(sliceAngle - Math.PI / 2) < 1e-4;
     const panOffsetX = floatExpFromNumber(isJulia ? dzr : dcr);
     const panOffsetY = floatExpFromNumber(isJulia ? dzi : dci);
-    return set({
+    return set((state) => ({
       anchorZr: azr,
       anchorZi: azi,
       anchorCr: acr,
@@ -258,9 +304,12 @@ export const viewportStore = createStore<ViewportState>((set) => ({
       zoom: zoomNum,
       sliceAngle,
       exponent,
+      roll: roll !== undefined ? normalizeRoll(roll) : state.roll,
+      projectionMode: projectionMode !== undefined ? projectionMode : state.projectionMode,
+      ...(projectionMode === 'expmap' ? { interactionTool: 'pan' as const } : {}),
       paletteMaxIter: calculateMaxIter(zoomExp),
       lastNucleusResult: null,
-    });
+    }));
   },
 
   panAndZoom: (ndcDx, ndcDy, deltaZoom, deltaAngle) =>

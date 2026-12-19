@@ -51,7 +51,7 @@ Operational implementation plan for **Track C** of [docs/backlog/feature-analysi
   - **Verification Tier:** Tier 2 (`npm run presubmit`).
   - **Suggested Worktree Name:** `.worktrees/camera-proj-wgsl`
 
-- [ ] **Batch 3: Host Camera State, Tier Routing, Box-Zoom Rotation & URL Serialization**
+- [x] **Batch 3: Host Camera State, Tier Routing, Box-Zoom Rotation & URL Serialization**
   - **Scope & Primary Files:**
     - `src/ui/stores/viewportStore.ts`: Add `ProjectionMode = 'planar' | 'expmap'`, `EXPMAP_PERTURB_THRESHOLD = floatExpFromNumber(1e-8)`, `roll: number` (radians wrapped to `(-π, π]`), `projectionMode: ProjectionMode`, and actions `setRoll`, `adjustRoll`, `resetRoll`, `setProjectionMode` (marking `hasDeepOrbit: false` when toggling projection and resetting `interactionTool: 'pan'` when entering `'expmap'`). Optional `roll`/`projectionMode` arguments on `setAnchorsAndDeltas` MUST preserve existing `state.roll`/`state.projectionMode` when `undefined` so HUD zoom/slice/exponent edits never wipe camera roll/projection.
     - `src/util/projection.ts` *(new)*: Pure coordinate helpers (`normalizeRoll`, `rotateScreenNdcToWorld`, `expMapDragToZoomAndRoll` using `zoomFactor = Math.exp((-2 * Math.PI * dx) / height)` and `deltaRoll = (2 * Math.PI * dy) / height`) keeping math decoupled from React/DOM.

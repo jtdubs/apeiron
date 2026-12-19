@@ -147,6 +147,32 @@ describe('boxZoom geometry and coordinate mapping', () => {
     expect(bottomLeft.zoomFactor).toBeCloseTo(0.5, 8);
   });
 
+  it('rotates box center offset into world-space NDC when viewport roll is non-zero', () => {
+    // Top-right quarter box: screen offset = (+0.5 * ASPECT, +0.5)
+    const box = { left: 800, top: 0, width: 800, height: 450 };
+
+    // +90° roll: (x, y) -> (-y, x)
+    const rolled90 = boxRectToViewportTransform(box, VIEW_W, VIEW_H, Math.PI / 2);
+    expect(rolled90.ndcDx).toBeCloseTo(-0.5, 8);
+    expect(rolled90.ndcDy).toBeCloseTo(0.5 * ASPECT, 8);
+    expect(rolled90.zoomFactor).toBeCloseTo(0.5, 8);
+
+    // 180° roll: (x, y) -> (-x, -y)
+    const rolled180 = boxRectToViewportTransform(box, VIEW_W, VIEW_H, Math.PI);
+    expect(rolled180.ndcDx).toBeCloseTo(-0.5 * ASPECT, 8);
+    expect(rolled180.ndcDy).toBeCloseTo(-0.5, 8);
+    expect(rolled180.zoomFactor).toBeCloseTo(0.5, 8);
+
+    // Arbitrary roll angle preserves offset length and matches exact rotation
+    const angle = 0.6;
+    const sx = 0.5 * ASPECT;
+    const sy = 0.5;
+    const rolled = boxRectToViewportTransform(box, VIEW_W, VIEW_H, angle);
+    expect(rolled.ndcDx).toBeCloseTo(sx * Math.cos(angle) - sy * Math.sin(angle), 8);
+    expect(rolled.ndcDy).toBeCloseTo(sx * Math.sin(angle) + sy * Math.cos(angle), 8);
+    expect(rolled.zoomFactor).toBeCloseTo(0.5, 8);
+  });
+
   it('returns identity transform for degenerate box or viewport', () => {
     expect(
       boxRectToViewportTransform({ left: 0, top: 0, width: 0, height: 0 }, VIEW_W, VIEW_H),
