@@ -38,7 +38,10 @@ describe('ApeironHUD Deep-Zoom Controls & Bookmarks', () => {
       isWorkerBusy: false,
       interactionTool: 'pan',
       lastNucleusResult: null,
+      roll: 0,
+      projectionMode: 'planar',
     });
+    viewportStore.getState().resetHistoryToCurrent();
     renderStore.getState().setRenderMode('auto');
     renderStore.getState().setColorCycleEnabled(false);
   });
@@ -466,5 +469,98 @@ describe('ApeironHUD Deep-Zoom Controls & Bookmarks', () => {
     // Uppercase C toggles back off
     fireEvent.keyDown(window, { key: 'C' });
     expect(renderStore.getState().colorCycleEnabled).toBe(false);
+  });
+
+  it('supports keyboard and mouse side-button navigation history shortcuts, Zen Mode, editable guards, and renderMode promotion', () => {
+    render(<ApeironHUD />);
+
+    // Push a deep-zoom preset onto navigation history
+    const seahorse = DEEP_ZOOM_PRESETS.find((p) => p.id === 'seahorse-valley')!;
+    act(() => {
+      applyDeepZoomPreset(seahorse);
+    });
+    expect(viewportStore.getState().anchorCr).toBe(seahorse.anchorCr);
+    expect(viewportStore.getState().canGoBack).toBe(true);
+    expect(viewportStore.getState().canGoForward).toBe(false);
+
+    // 1) Alt+ArrowLeft steps Back; Alt+ArrowRight steps Forward
+    fireEvent.keyDown(window, { key: 'ArrowLeft', altKey: true });
+    expect(viewportStore.getState().anchorCr).toBe('-0.8');
+    expect(viewportStore.getState().canGoBack).toBe(false);
+    expect(viewportStore.getState().canGoForward).toBe(true);
+
+    // Manually force f32 before stepping Forward into deep zoom -> must promote to 'auto'
+    renderStore.getState().setRenderMode('f32');
+    fireEvent.keyDown(window, { key: 'ArrowRight', altKey: true });
+    expect(viewportStore.getState().anchorCr).toBe(seahorse.anchorCr);
+    expect(renderStore.getState().renderMode).toBe('auto');
+
+    // 2) Meta+[ / Meta+] and Cmd/Ctrl+Z / Cmd/Ctrl+Shift+Z / Ctrl+Y
+    fireEvent.keyDown(window, { key: '[', metaKey: true });
+    expect(viewportStore.getState().anchorCr).toBe('-0.8');
+
+    fireEvent.keyDown(window, { key: ']', metaKey: true });
+    expect(viewportStore.getState().anchorCr).toBe(seahorse.anchorCr);
+
+    fireEvent.keyDown(window, { key: 'z', ctrlKey: true });
+    expect(viewportStore.getState().anchorCr).toBe('-0.8');
+
+    fireEvent.keyDown(window, { key: 'z', ctrlKey: true, shiftKey: true });
+    expect(viewportStore.getState().anchorCr).toBe(seahorse.anchorCr);
+
+    fireEvent.keyDown(window, { key: 'z', metaKey: true });
+    expect(viewportStore.getState().anchorCr).toBe('-0.8');
+
+    fireEvent.keyDown(window, { key: 'y', ctrlKey: true });
+    expect(viewportStore.getState().anchorCr).toBe(seahorse.anchorCr);
+
+    // 3) Mouse side buttons 3 (Back) and 4 (Forward)
+    fireEvent.mouseUp(window, { button: 3 });
+    expect(viewportStore.getState().anchorCr).toBe('-0.8');
+    fireEvent.mouseUp(window, { button: 4 });
+    expect(viewportStore.getState().anchorCr).toBe(seahorse.anchorCr);
+
+    // 4) Editable targets must NEVER be hijacked by Cmd/Ctrl+Z, Alt+ArrowLeft, or side buttons
+    const input = document.createElement('input');
+    document.body.appendChild(input);
+    try {
+      fireEvent.keyDown(input, { key: 'z', metaKey: true });
+      fireEvent.keyDown(input, { key: 'z', ctrlKey: true });
+      fireEvent.keyDown(input, { key: 'ArrowLeft', altKey: true });
+      fireEvent.mouseUp(input, { button: 3 });
+      expect(viewportStore.getState().anchorCr).toBe(seahorse.anchorCr);
+    } finally {
+      document.body.removeChild(input);
+    }
+
+    // 5) Shortcuts remain active in Zen Mode (isHudHidden === true)
+    act(() => {
+      viewportStore.getState().setIsHudHidden(true);
+    });
+    fireEvent.keyDown(window, { key: 'ArrowLeft', altKey: true });
+    expect(viewportStore.getState().anchorCr).toBe('-0.8');
+    fireEvent.keyDown(window, { key: 'ArrowRight', altKey: true });
+    expect(viewportStore.getState().anchorCr).toBe(seahorse.anchorCr);
+  });
+
+  it('records navigation history on ScrubbableNumber double-click text edit commit', () => {
+    const { getByTestId } = render(<ApeironHUD />);
+    const focusCRow = getByTestId('hud-focus-c');
+    const cReScrubber = focusCRow.querySelectorAll('[title*="double-click to edit"]')[0];
+
+    expect(viewportStore.getState().canGoBack).toBe(false);
+
+    fireEvent.doubleClick(cReScrubber);
+    const input = focusCRow.querySelector('input')!;
+    expect(input).not.toBeNull();
+    fireEvent.change(input, { target: { value: '-0.25' } });
+    fireEvent.blur(input);
+
+    expect(viewportStore.getState().anchorCr).toBe('-0.25');
+    expect(viewportStore.getState().canGoBack).toBe(true);
+
+    // Stepping back restores the prior Focus C
+    fireEvent.keyDown(window, { key: 'ArrowLeft', altKey: true });
+    expect(viewportStore.getState().anchorCr).toBe('-0.8');
   });
 });

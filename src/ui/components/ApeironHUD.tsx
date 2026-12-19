@@ -4,6 +4,7 @@ import { useShallow } from 'zustand/react/shallow';
 import { isDeepZoomLocked, isPureMandelbrotPlane, viewportStore } from '../stores/viewportStore';
 import type { ViewportState } from '../stores/viewportStore';
 import { renderStore } from '../stores/renderStore';
+import { promoteRenderModeForDeepZoom } from '../stores/renderModeHelper';
 import { engineBridge } from '../../engine/engineBridge';
 import { formatMathTierLabel, resolveEffectiveMathMode } from '../../engine/mathTier';
 import { floatExpFormat } from '../../util/floatExp';
@@ -314,7 +315,11 @@ const HUDCoordinates: React.FC<HUDCoordinatesProps> = ({
           allowTextEdit={!deepLocked}
           format={deepLocked ? () => formatTruncatedAnchor(rawX) : (v) => v.toFixed(6)}
           onInteractionStart={() => viewportStore.getState().setInteractionState('INTERACT_SAFE')}
-          onInteractionEnd={() => viewportStore.getState().setInteractionState('STATIC')}
+          onInteractionEnd={() => {
+            const s = viewportStore.getState();
+            s.setInteractionState('STATIC');
+            s.recordNavigationSnapshot();
+          }}
         />
         <span style={{ margin: '0 4px' }}>{imSign}</span>
         <ScrubbableNumber
@@ -325,7 +330,11 @@ const HUDCoordinates: React.FC<HUDCoordinatesProps> = ({
           allowTextEdit={!deepLocked}
           format={deepLocked ? () => absImFormatted : (v) => Math.abs(v).toFixed(6)}
           onInteractionStart={() => viewportStore.getState().setInteractionState('INTERACT_SAFE')}
-          onInteractionEnd={() => viewportStore.getState().setInteractionState('STATIC')}
+          onInteractionEnd={() => {
+            const s = viewportStore.getState();
+            s.setInteractionState('STATIC');
+            s.recordNavigationSnapshot();
+          }}
         />
         i )
       </span>
@@ -384,7 +393,11 @@ const HUDCoordinates: React.FC<HUDCoordinatesProps> = ({
           allowTextEdit={!deepLocked}
           format={() => floatExpFormat(state.zoomExp, 2)}
           onInteractionStart={() => viewportStore.getState().setInteractionState('INTERACT_SAFE')}
-          onInteractionEnd={() => viewportStore.getState().setInteractionState('STATIC')}
+          onInteractionEnd={() => {
+            const s = viewportStore.getState();
+            s.setInteractionState('STATIC');
+            s.recordNavigationSnapshot();
+          }}
         />
         {deepLocked && (
           <button
@@ -458,7 +471,11 @@ const HUDEquation = () => {
             step={0.01}
             format={(v) => v.toFixed(2)}
             onInteractionStart={() => viewportStore.getState().setInteractionState('INTERACT_SAFE')}
-            onInteractionEnd={() => viewportStore.getState().setInteractionState('STATIC')}
+            onInteractionEnd={() => {
+              const s = viewportStore.getState();
+              s.setInteractionState('STATIC');
+              s.recordNavigationSnapshot();
+            }}
           />
         </sup>
         <span> + c</span>
@@ -499,6 +516,7 @@ const HUDLens = () => {
   const toCPlane = () => {
     const s = viewportStore.getState();
     setAnchorsAndDeltas('0.0', '0.0', '-0.8', '0.156', 0.0, 0.0, 0.0, 0.0, 1.5, 0, s.exponent);
+    viewportStore.getState().recordNavigationSnapshot();
   };
 
   const toZPlane = () => {
@@ -516,6 +534,7 @@ const HUDLens = () => {
       Math.PI / 2,
       s.exponent,
     );
+    viewportStore.getState().recordNavigationSnapshot();
   };
 
   return (
@@ -598,7 +617,9 @@ const HUDLens = () => {
               window.removeEventListener('pointermove', onMove);
               window.removeEventListener('pointerup', onUp);
               window.removeEventListener('pointercancel', onUp);
-              viewportStore.getState().setInteractionState('STATIC');
+              const s = viewportStore.getState();
+              s.setInteractionState('STATIC');
+              s.recordNavigationSnapshot();
             };
             window.addEventListener('pointermove', onMove);
             window.addEventListener('pointerup', onUp);
@@ -686,6 +707,15 @@ export const ApeironHUD: React.FC = () => {
       );
     };
 
+    const stepHistory = (direction: 'back' | 'forward') => {
+      const state = viewportStore.getState();
+      const moved = direction === 'back' ? state.navigateBack() : state.navigateForward();
+      if (moved) {
+        const next = viewportStore.getState();
+        promoteRenderModeForDeepZoom(next.zoomExp, next.projectionMode);
+      }
+    };
+
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'F10') {
         e.preventDefault();
@@ -701,7 +731,44 @@ export const ApeironHUD: React.FC = () => {
           return;
         }
       }
-      if (!e.ctrlKey && !e.metaKey && !e.altKey && !isEditableTarget(e.target)) {
+      if (isEditableTarget(e.target)) {
+        return;
+      }
+      if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
+        if (e.key === 'ArrowLeft') {
+          e.preventDefault();
+          stepHistory('back');
+          return;
+        }
+        if (e.key === 'ArrowRight') {
+          e.preventDefault();
+          stepHistory('forward');
+          return;
+        }
+      }
+      if (e.metaKey && !e.ctrlKey && !e.altKey) {
+        if (e.key === '[') {
+          e.preventDefault();
+          stepHistory('back');
+          return;
+        }
+        if (e.key === ']') {
+          e.preventDefault();
+          stepHistory('forward');
+          return;
+        }
+      }
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && (e.key === 'z' || e.key === 'Z')) {
+        e.preventDefault();
+        stepHistory(e.shiftKey ? 'forward' : 'back');
+        return;
+      }
+      if (e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && (e.key === 'y' || e.key === 'Y')) {
+        e.preventDefault();
+        stepHistory('forward');
+        return;
+      }
+      if (!e.ctrlKey && !e.metaKey && !e.altKey) {
         if (e.key === 'b' || e.key === 'B') {
           const state = viewportStore.getState();
           if (state.projectionMode === 'expmap') {
@@ -729,8 +796,24 @@ export const ApeironHUD: React.FC = () => {
         }
       }
     };
+
+    const handleMouseUp = (e: MouseEvent) => {
+      if (isEditableTarget(e.target)) return;
+      if (e.button === 3) {
+        e.preventDefault();
+        stepHistory('back');
+      } else if (e.button === 4) {
+        e.preventDefault();
+        stepHistory('forward');
+      }
+    };
+
     window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
+    window.addEventListener('mouseup', handleMouseUp);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('mouseup', handleMouseUp);
+    };
   }, []);
 
   useEffect(() => {

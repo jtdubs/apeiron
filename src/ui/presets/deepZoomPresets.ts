@@ -1,5 +1,5 @@
-import { DEEP_ZOOM_PERTURB_THRESHOLD, viewportStore } from '../stores/viewportStore';
-import { renderStore } from '../stores/renderStore';
+import { viewportStore } from '../stores/viewportStore';
+import { promoteRenderModeForDeepZoom } from '../stores/renderModeHelper';
 import {
   type FloatExp,
   floatExpCompare,
@@ -476,26 +476,20 @@ export function filterPresets(
  * Preserves the user's active palette, coloring mode, and surface settings.
  */
 export function applyDeepZoomPreset(preset: DeepZoomPreset): void {
-  viewportStore
-    .getState()
-    .setAnchorsAndDeltas(
-      preset.anchorZr,
-      preset.anchorZi,
-      preset.anchorCr,
-      preset.anchorCi,
-      0.0,
-      0.0,
-      0.0,
-      0.0,
-      preset.zoomExp,
-      preset.sliceAngle,
-      preset.exponent,
-    );
-
-  if (floatExpCompare(preset.zoomExp, DEEP_ZOOM_PERTURB_THRESHOLD) < 0) {
-    const renderState = renderStore.getState();
-    if (renderState.renderMode === 'f32' || renderState.renderMode === 'ds') {
-      renderState.setRenderMode('auto');
-    }
-  }
+  const store = viewportStore.getState();
+  store.setAnchorsAndDeltas(
+    preset.anchorZr,
+    preset.anchorZi,
+    preset.anchorCr,
+    preset.anchorCi,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    preset.zoomExp,
+    preset.sliceAngle,
+    preset.exponent,
+  );
+  promoteRenderModeForDeepZoom(preset.zoomExp, viewportStore.getState().projectionMode);
+  viewportStore.getState().recordNavigationSnapshot();
 }

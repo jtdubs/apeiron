@@ -17,6 +17,7 @@ describe('urlSync', () => {
     viewportStore
       .getState()
       .setAnchorsAndDeltas('0.0', '0.0', '-0.8', '0.156', 0, 0, 0, 0, 1.5, 0, 2.0, 0, 'planar');
+    viewportStore.getState().resetHistoryToCurrent();
     const rs = renderStore.getState();
     rs.setPalette(
       THEMES.watermelon.a,
@@ -451,5 +452,44 @@ describe('urlSync', () => {
 
     replaceStateSpy.mockRestore();
     vi.useRealTimers();
+  });
+
+  it('resets navigation history on initial hash load and records a snapshot on mid-session hashchange', () => {
+    // Prepare two distinct URL hashes
+    viewportStore
+      .getState()
+      .setAnchorsAndDeltas('0.0', '0.0', '-1.25', '0.05', 0, 0, 0, 0, 0.25, 0, 2.0, 0, 'planar');
+    const startupHash = '#' + serializeState();
+
+    viewportStore
+      .getState()
+      .setAnchorsAndDeltas('0.0', '0.0', '-0.5', '0.5', 0, 0, 0, 0, 0.1, 0, 2.0, 0, 'planar');
+    const secondHash = '#' + serializeState();
+
+    // Seed an earlier history entry (distinct from beforeEach root '-0.8') to verify initUrlSync clears it
+    viewportStore.getState().recordNavigationSnapshot();
+    expect(viewportStore.getState().canGoBack).toBe(true);
+
+    // Startup with shared URL hash: URL location becomes the history root (canGoBack === false)
+    window.location.hash = startupHash;
+    initUrlSync();
+
+    expect(viewportStore.getState().anchorCr).toBe('-1.25');
+    expect(viewportStore.getState().canGoBack).toBe(false);
+    expect(viewportStore.getState().canGoForward).toBe(false);
+
+    // Mid-session hashchange records a new history snapshot so Back returns to startupHash
+    window.location.hash = secondHash;
+    window.dispatchEvent(new HashChangeEvent('hashchange'));
+
+    expect(viewportStore.getState().anchorCr).toBe('-0.5');
+    expect(viewportStore.getState().canGoBack).toBe(true);
+
+    expect(viewportStore.getState().navigateBack()).toBe(true);
+    expect(viewportStore.getState().anchorCr).toBe('-1.25');
+    expect(viewportStore.getState().canGoBack).toBe(false);
+    expect(viewportStore.getState().canGoForward).toBe(true);
+
+    window.location.hash = '';
   });
 });

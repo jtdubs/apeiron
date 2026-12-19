@@ -403,7 +403,10 @@ export const ApeironSettingsPanel: React.FC<{
                 className={`hud-settings-seg-btn ${
                   viewportState.projectionMode === 'planar' ? 'is-active' : ''
                 }`}
-                onClick={() => viewportState.setProjectionMode('planar')}
+                onClick={() => {
+                  viewportState.setProjectionMode('planar');
+                  viewportStore.getState().recordNavigationSnapshot();
+                }}
               >
                 Planar
               </button>
@@ -413,7 +416,10 @@ export const ApeironSettingsPanel: React.FC<{
                 className={`hud-settings-seg-btn ${
                   viewportState.projectionMode === 'expmap' ? 'is-active' : ''
                 }`}
-                onClick={() => viewportState.setProjectionMode('expmap')}
+                onClick={() => {
+                  viewportState.setProjectionMode('expmap');
+                  viewportStore.getState().recordNavigationSnapshot();
+                }}
               >
                 Exp Map
               </button>
@@ -430,13 +436,20 @@ export const ApeironSettingsPanel: React.FC<{
                   step={1}
                   format={(v) => `${Math.round(v * 10) / 10}`}
                   onInteractionStart={() => viewportState.setInteractionState('INTERACT_SAFE')}
-                  onInteractionEnd={() => viewportState.setInteractionState('STATIC')}
+                  onInteractionEnd={() => {
+                    const s = viewportStore.getState();
+                    s.setInteractionState('STATIC');
+                    s.recordNavigationSnapshot();
+                  }}
                 />
                 <button
                   type="button"
                   className="hud-small-btn"
                   disabled={viewportState.roll === 0}
-                  onClick={() => viewportState.resetRoll()}
+                  onClick={() => {
+                    viewportState.resetRoll();
+                    viewportStore.getState().recordNavigationSnapshot();
+                  }}
                   title="Reset camera roll to 0° (R)"
                 >
                   Reset

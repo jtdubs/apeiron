@@ -62,7 +62,7 @@ Operational batch plan for **Track D** of [docs/backlog/feature-analysis.md](../
   - **Verification Tier**: `Tier 1: Pure Host`
   - **Suggested Worktree Name**: `.worktrees/track-d-png-metadata`
 
-- [ ] **Batch 3: Navigation History Stack & Keyboard/Mouse Shortcuts**
+- [x] **Batch 3: Navigation History Stack & Keyboard/Mouse Shortcuts**
   - **Scope & Primary Files**:
     - Create `src/ui/stores/navigationHistory.ts` — pure bounded ring-stack (`DEFAULT_HISTORY_LIMIT = 50`) for `ViewportHistoryEntry` (`anchorZr/Zi/Cr/Ci`, `deltaZr/Zi/Cr/Ci`, `panOffsetX/Y`, `zoomExp`, `sliceAngle`, `exponent`, `roll`, `projectionMode`):
       - `push(entry)` (deduplicates consecutive identical snapshots, truncates forward stack on branch, drops oldest entry when exceeding capacity).

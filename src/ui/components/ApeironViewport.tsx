@@ -41,6 +41,7 @@ import {
 
 const KEY_ROLL_SPEED_RAD_PER_SEC = (60 * Math.PI) / 180;
 const KEY_ROLL_FINE_SPEED_RAD_PER_SEC = (15 * Math.PI) / 180;
+const WHEEL_HISTORY_COALESCE_MS = 600;
 
 export const ApeironViewport: React.FC = () => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -66,7 +67,9 @@ export const ApeironViewport: React.FC = () => {
     let lastCentroid = { x: 0, y: 0 };
     let lastDistance = 0;
     let lastAngle = 0;
+    let pointerDidMutateViewport = false;
     let wheelTimeoutId: number | null = null;
+    let wheelHistoryTimeoutId: number | null = null;
     const heldRollKeys = new Set<'q' | 'e'>();
     let rollShiftHeld = false;
     const initialRect = canvas.getBoundingClientRect();
@@ -128,6 +131,14 @@ export const ApeironViewport: React.FC = () => {
           viewportStore.getState().setInteractionState('STATIC');
         }
       }, 150);
+    };
+
+    const scheduleWheelHistoryCommit = () => {
+      if (wheelHistoryTimeoutId !== null) window.clearTimeout(wheelHistoryTimeoutId);
+      wheelHistoryTimeoutId = window.setTimeout(() => {
+        wheelHistoryTimeoutId = null;
+        viewportStore.getState().recordNavigationSnapshot();
+      }, WHEEL_HISTORY_COALESCE_MS);
     };
 
     const isEditableTarget = (target: EventTarget | null): boolean => {
@@ -216,6 +227,7 @@ export const ApeironViewport: React.FC = () => {
       }
 
       if (activePointers.size === 1) {
+        pointerDidMutateViewport = false;
         const s = viewportStore.getState();
         const isExpmap = s.projectionMode === 'expmap';
         const isSliceRotate =
@@ -326,23 +338,30 @@ export const ApeironViewport: React.FC = () => {
         if (deltaAngle !== 0) {
           s.adjustRoll(deltaAngle);
         }
+        pointerDidMutateViewport = true;
       } else if (isMiddleMouseDragging) {
         const sliceAngleDelta = (dx / rect.width) * Math.PI;
-        s.panAndZoom(0, 0, 1.0, sliceAngleDelta);
+        if (sliceAngleDelta !== 0) {
+          s.panAndZoom(0, 0, 1.0, sliceAngleDelta);
+          pointerDidMutateViewport = true;
+        }
       } else if (activePointers.size === 1) {
         if (isExpmap) {
           const { zoomFactor, deltaRoll } = expMapDragToZoomAndRoll(dx, dy, rect.height);
           if (zoomFactor !== 1) {
             s.panAndZoom(0, 0, zoomFactor, 0.0);
+            pointerDidMutateViewport = true;
           }
           if (deltaRoll !== 0) {
             s.adjustRoll(deltaRoll);
+            pointerDidMutateViewport = true;
           }
-        } else {
+        } else if (dx !== 0 || dy !== 0) {
           const rawNdcDx = -2.0 * (dx / rect.width) * (rect.width / rect.height);
           const rawNdcDy = 2.0 * (dy / rect.height);
           const { dx: ndcDx, dy: ndcDy } = rotateScreenNdcToWorld(rawNdcDx, rawNdcDy, s.roll);
           s.panAndZoom(ndcDx, ndcDy, 1.0, 0.0);
+          pointerDidMutateViewport = true;
         }
       }
 
@@ -375,6 +394,7 @@ export const ApeironViewport: React.FC = () => {
             if (boxZoomPointerType === 'touch') {
               s.setInteractionTool('pan');
             }
+            viewportStore.getState().recordNavigationSnapshot();
           }
         }
         cancelBoxZoom(false);
@@ -396,6 +416,10 @@ export const ApeironViewport: React.FC = () => {
       }
       if (activePointers.size === 0 && heldRollKeys.size === 0) {
         viewportStore.getState().setInteractionState('STATIC');
+      }
+      if (activePointers.size === 0 && pointerDidMutateViewport) {
+        pointerDidMutateViewport = false;
+        viewportStore.getState().recordNavigationSnapshot();
       }
       if (e.pointerType === 'mouse') {
         isMiddleMouseDragging = false;
@@ -440,7 +464,9 @@ export const ApeironViewport: React.FC = () => {
         }
       } else if (e.key === 'r' || e.key === 'R') {
         e.preventDefault();
-        viewportStore.getState().resetRoll();
+        const s = viewportStore.getState();
+        s.resetRoll();
+        s.recordNavigationSnapshot();
       }
     };
 
@@ -455,7 +481,9 @@ export const ApeironViewport: React.FC = () => {
         if (heldRollKeys.delete(rollKey)) {
           rollShiftHeld = e.shiftKey;
           if (heldRollKeys.size === 0 && activePointers.size === 0) {
-            viewportStore.getState().setInteractionState('STATIC');
+            const s = viewportStore.getState();
+            s.setInteractionState('STATIC');
+            s.recordNavigationSnapshot();
           }
         }
       }
@@ -466,13 +494,16 @@ export const ApeironViewport: React.FC = () => {
       heldRollKeys.clear();
       rollShiftHeld = false;
       if (hadHeldKeys && activePointers.size === 0) {
-        viewportStore.getState().setInteractionState('STATIC');
+        const s = viewportStore.getState();
+        s.setInteractionState('STATIC');
+        s.recordNavigationSnapshot();
       }
     };
 
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
       const s = viewportStore.getState();
+      scheduleWheelHistoryCommit();
 
       if (e.shiftKey) {
         const delta = Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX;
@@ -799,7 +830,9 @@ export const ApeironViewport: React.FC = () => {
           }
 
           if (result.converged) {
-            viewportStore.getState().snapToNucleus(result.cr, result.ci, result.period);
+            const store = viewportStore.getState();
+            store.snapToNucleus(result.cr, result.ci, result.period);
+            store.recordNavigationSnapshot();
           } else {
             viewportStore.getState().setLastNucleusResult({ period: 0, converged: false });
           }
@@ -1067,6 +1100,7 @@ export const ApeironViewport: React.FC = () => {
         cancelAnimationFrame(requestRef.current);
       }
       if (wheelTimeoutId) window.clearTimeout(wheelTimeoutId);
+      if (wheelHistoryTimeoutId !== null) window.clearTimeout(wheelHistoryTimeoutId);
       if (resizeTimeoutId) window.clearTimeout(resizeTimeoutId);
 
       unsubViewport();

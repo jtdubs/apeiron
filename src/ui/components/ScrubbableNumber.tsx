@@ -210,6 +210,7 @@ export const ScrubbableNumber: React.FC<ScrubbableNumberProps> = ({
     const parsed = parseFloat(inputValue);
     if (!isNaN(parsed) && onChange) {
       onChange(Math.max(min, Math.min(max, parsed)));
+      onInteractionEnd?.();
     }
   };
 

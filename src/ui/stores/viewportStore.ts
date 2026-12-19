@@ -14,6 +14,7 @@ import {
   floatExpToNumber,
 } from '../../util/floatExp';
 import { normalizeRoll } from '../../util/projection';
+import { NavigationHistory, type ViewportHistoryEntry } from './navigationHistory';
 
 export type ProjectionMode = 'planar' | 'expmap';
 
@@ -105,6 +106,8 @@ export interface ViewportState {
   isWorkerBusy: boolean;
   lastNucleusResult: NucleusStatus | null;
   engineError: WebGPUErrorInfo | null;
+  canGoBack: boolean;
+  canGoForward: boolean;
 
   setInteractionState: (state: 'STATIC' | 'INTERACT_SAFE' | 'INTERACT_FAST') => void;
   setInteractionTool: (tool: InteractionTool) => void;
@@ -115,6 +118,10 @@ export interface ViewportState {
   setIsWorkerBusy: (busy: boolean) => void;
   setLastNucleusResult: (result: NucleusStatus | null) => void;
   setEngineError: (error: WebGPUErrorInfo | null) => void;
+  recordNavigationSnapshot: () => void;
+  resetHistoryToCurrent: () => void;
+  navigateBack: () => boolean;
+  navigateForward: () => boolean;
   setRoll: (roll: number) => void;
   adjustRoll: (deltaRad: number) => void;
   resetRoll: () => void;
@@ -150,6 +157,94 @@ export interface ViewportState {
 }
 
 const INITIAL_ZOOM_EXP = floatExpFromNumber(1.5);
+
+const INITIAL_HISTORY_ENTRY: ViewportHistoryEntry = {
+  anchorZr: '0.0',
+  anchorZi: '0.0',
+  anchorCr: '-0.8',
+  anchorCi: '0.156',
+  deltaZr: 0.0,
+  deltaZi: 0.0,
+  deltaCr: 0.0,
+  deltaCi: 0.0,
+  panOffsetX: FLOAT_EXP_ZERO,
+  panOffsetY: FLOAT_EXP_ZERO,
+  zoomExp: INITIAL_ZOOM_EXP,
+  sliceAngle: 0.0,
+  exponent: 2.0,
+  roll: 0,
+  projectionMode: 'planar',
+};
+
+const navigationHistory = new NavigationHistory(INITIAL_HISTORY_ENTRY);
+
+function extractHistoryEntry(
+  state: Pick<
+    ViewportState,
+    | 'anchorZr'
+    | 'anchorZi'
+    | 'anchorCr'
+    | 'anchorCi'
+    | 'deltaZr'
+    | 'deltaZi'
+    | 'deltaCr'
+    | 'deltaCi'
+    | 'panOffsetX'
+    | 'panOffsetY'
+    | 'zoomExp'
+    | 'sliceAngle'
+    | 'exponent'
+    | 'roll'
+    | 'projectionMode'
+  >,
+): ViewportHistoryEntry {
+  return {
+    anchorZr: state.anchorZr,
+    anchorZi: state.anchorZi,
+    anchorCr: state.anchorCr,
+    anchorCi: state.anchorCi,
+    deltaZr: state.deltaZr,
+    deltaZi: state.deltaZi,
+    deltaCr: state.deltaCr,
+    deltaCi: state.deltaCi,
+    panOffsetX: state.panOffsetX,
+    panOffsetY: state.panOffsetY,
+    zoomExp: state.zoomExp,
+    sliceAngle: state.sliceAngle,
+    exponent: state.exponent,
+    roll: state.roll,
+    projectionMode: state.projectionMode,
+  };
+}
+
+function buildRestoredViewportPatch(entry: ViewportHistoryEntry) {
+  return {
+    anchorZr: entry.anchorZr,
+    anchorZi: entry.anchorZi,
+    anchorCr: entry.anchorCr,
+    anchorCi: entry.anchorCi,
+    deltaZr: entry.deltaZr,
+    deltaZi: entry.deltaZi,
+    deltaCr: entry.deltaCr,
+    deltaCi: entry.deltaCi,
+    panOffsetX: entry.panOffsetX,
+    panOffsetY: entry.panOffsetY,
+    refOffsetX: FLOAT_EXP_ZERO,
+    refOffsetY: FLOAT_EXP_ZERO,
+    hasDeepOrbit: false,
+    zoomExp: entry.zoomExp,
+    zoom: floatExpToNumber(entry.zoomExp),
+    sliceAngle: entry.sliceAngle,
+    exponent: entry.exponent,
+    roll: entry.roll,
+    projectionMode: entry.projectionMode,
+    ...(entry.projectionMode === 'expmap' ? { interactionTool: 'pan' as const } : {}),
+    paletteMaxIter: calculateMaxIter(entry.zoomExp),
+    lastNucleusResult: null,
+    canGoBack: navigationHistory.canGoBack,
+    canGoForward: navigationHistory.canGoForward,
+  };
+}
 
 export const viewportStore = createStore<ViewportState>((set) => ({
   anchorZr: '0.0',
@@ -190,6 +285,8 @@ export const viewportStore = createStore<ViewportState>((set) => ({
   isWorkerBusy: false,
   lastNucleusResult: null,
   engineError: null,
+  canGoBack: false,
+  canGoForward: false,
 
   setInteractionState: (interactionState) => set({ interactionState }),
   setInteractionTool: (interactionTool) => set({ interactionTool }),
@@ -210,6 +307,43 @@ export const viewportStore = createStore<ViewportState>((set) => ({
   setIsWorkerBusy: (isWorkerBusy) => set({ isWorkerBusy }),
   setLastNucleusResult: (lastNucleusResult) => set({ lastNucleusResult }),
   setEngineError: (engineError) => set({ engineError }),
+  recordNavigationSnapshot: () =>
+    set((state) => {
+      navigationHistory.push(extractHistoryEntry(state));
+      if (
+        state.canGoBack === navigationHistory.canGoBack &&
+        state.canGoForward === navigationHistory.canGoForward
+      ) {
+        return state;
+      }
+      return {
+        canGoBack: navigationHistory.canGoBack,
+        canGoForward: navigationHistory.canGoForward,
+      };
+    }),
+  resetHistoryToCurrent: () =>
+    set((state) => {
+      navigationHistory.reset(extractHistoryEntry(state));
+      if (!state.canGoBack && !state.canGoForward) {
+        return state;
+      }
+      return {
+        canGoBack: false,
+        canGoForward: false,
+      };
+    }),
+  navigateBack: () => {
+    const target = navigationHistory.back();
+    if (!target) return false;
+    set(buildRestoredViewportPatch(target));
+    return true;
+  },
+  navigateForward: () => {
+    const target = navigationHistory.forward();
+    if (!target) return false;
+    set(buildRestoredViewportPatch(target));
+    return true;
+  },
   setRoll: (roll) => set({ roll: normalizeRoll(roll) }),
   adjustRoll: (deltaRad) => set((state) => ({ roll: normalizeRoll(state.roll + deltaRad) })),
   resetRoll: () => set({ roll: 0 }),
@@ -249,22 +383,42 @@ export const viewportStore = createStore<ViewportState>((set) => ({
     refOffsetX = FLOAT_EXP_ZERO,
     refOffsetY = FLOAT_EXP_ZERO,
   ) =>
-    set((state) => ({
-      anchorCr: newCr,
-      anchorCi: newCi,
-      anchorZr: newZr,
-      anchorZi: newZi,
-      deltaCr: 0.0,
-      deltaCi: 0.0,
-      deltaZr: 0.0,
-      deltaZi: 0.0,
-      panOffsetX: floatExpSub(state.panOffsetX, appliedPanX),
-      panOffsetY: floatExpSub(state.panOffsetY, appliedPanY),
-      refOffsetX,
-      refOffsetY,
-      hasDeepOrbit: true,
-      orbitVersion: state.orbitVersion + 1,
-    })),
+    set((state) => {
+      const nextPanOffsetX = floatExpSub(state.panOffsetX, appliedPanX);
+      const nextPanOffsetY = floatExpSub(state.panOffsetY, appliedPanY);
+      const preFoldEntry = extractHistoryEntry(state);
+      if (navigationHistory.matchesCurrent(preFoldEntry)) {
+        navigationHistory.replaceCurrent({
+          ...preFoldEntry,
+          anchorCr: newCr,
+          anchorCi: newCi,
+          anchorZr: newZr,
+          anchorZi: newZi,
+          deltaCr: 0.0,
+          deltaCi: 0.0,
+          deltaZr: 0.0,
+          deltaZi: 0.0,
+          panOffsetX: nextPanOffsetX,
+          panOffsetY: nextPanOffsetY,
+        });
+      }
+      return {
+        anchorCr: newCr,
+        anchorCi: newCi,
+        anchorZr: newZr,
+        anchorZi: newZi,
+        deltaCr: 0.0,
+        deltaCi: 0.0,
+        deltaZr: 0.0,
+        deltaZi: 0.0,
+        panOffsetX: nextPanOffsetX,
+        panOffsetY: nextPanOffsetY,
+        refOffsetX,
+        refOffsetY,
+        hasDeepOrbit: true,
+        orbitVersion: state.orbitVersion + 1,
+      };
+    }),
 
   setAnchorsAndDeltas: (
     azr,

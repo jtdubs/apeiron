@@ -133,7 +133,10 @@ describe('ApeironViewport Orchestration', () => {
       lastNucleusResult: null,
       engineError: null,
       isTelemetryOpen: false,
+      roll: 0,
+      projectionMode: 'planar',
     });
+    viewportStore.getState().resetHistoryToCurrent();
     renderStore.setState({
       liveCacheMode: 'auto',
       resolvedLiveCacheLayers: 1,
@@ -975,5 +978,149 @@ describe('ApeironViewport Orchestration', () => {
       options!.onCacheLayersChanged!(1);
     });
     expect(renderStore.getState().resolvedLiveCacheLayers).toBe(1);
+  });
+
+  it('records navigation history on pan settle, box-zoom commit, wheel/Shift+Wheel coalesce, roll key release, R reset, and nucleus snap', async () => {
+    const { container } = render(<ApeironViewport />);
+    const canvas = container.querySelector('canvas')!;
+    canvas.getBoundingClientRect = vi
+      .fn()
+      .mockReturnValue({ left: 0, top: 0, width: 1000, height: 1000 });
+
+    expect(viewportStore.getState().canGoBack).toBe(false);
+
+    // 1) Pointer pan drag settles on pointerup
+    fireEvent.pointerDown(canvas, {
+      pointerId: 1,
+      pointerType: 'mouse',
+      button: 0,
+      clientX: 500,
+      clientY: 500,
+    });
+    fireEvent.pointerMove(canvas, {
+      pointerId: 1,
+      pointerType: 'mouse',
+      clientX: 600,
+      clientY: 500,
+    });
+    expect(viewportStore.getState().canGoBack).toBe(false);
+    fireEvent.pointerUp(canvas, { pointerId: 1, pointerType: 'mouse', button: 0 });
+    expect(viewportStore.getState().canGoBack).toBe(true);
+    const pannedDeltaCr = viewportStore.getState().deltaCr;
+    expect(pannedDeltaCr).not.toBe(0);
+
+    // 2) Wheel zoom coalesces multiple ticks into a single history snapshot after 600ms
+    fireEvent.wheel(canvas, { deltaY: -100, clientX: 500, clientY: 500 });
+    fireEvent.wheel(canvas, { deltaY: -100, clientX: 500, clientY: 500 });
+    act(() => {
+      vi.advanceTimersByTime(600);
+    });
+    const zoomedValue = viewportStore.getState().zoom;
+    expect(zoomedValue).toBeLessThan(1.5);
+
+    // 3) Shift+Wheel roll coalesces after 600ms
+    fireEvent.wheel(canvas, { deltaY: 100, shiftKey: true, clientX: 500, clientY: 500 });
+    act(() => {
+      vi.advanceTimersByTime(600);
+    });
+    const rolledValue = viewportStore.getState().roll;
+    expect(rolledValue).not.toBe(0);
+
+    // 4) R key resets roll and records immediately
+    fireEvent.keyDown(window, { key: 'r' });
+    expect(viewportStore.getState().roll).toBe(0);
+
+    // Step back -> restores rolledValue
+    expect(viewportStore.getState().navigateBack()).toBe(true);
+    expect(viewportStore.getState().roll).toBeCloseTo(rolledValue, 6);
+
+    // Step back -> restores zoomedValue with roll=0
+    expect(viewportStore.getState().navigateBack()).toBe(true);
+    expect(viewportStore.getState().roll).toBe(0);
+    expect(viewportStore.getState().zoom).toBeCloseTo(zoomedValue, 6);
+
+    // Step back -> restores panned position
+    expect(viewportStore.getState().navigateBack()).toBe(true);
+    expect(viewportStore.getState().deltaCr).toBeCloseTo(pannedDeltaCr, 6);
+
+    // 5) Nucleus snap records a snapshot
+    const searchPromise = engineBridge.findNucleus();
+    const req = workerPostMessage.mock.calls[0][0] as { requestId: number };
+    await act(async () => {
+      createdWorker!.onmessage!({
+        data: {
+          type: 'find-nucleus',
+          requestId: req.requestId,
+          cr: '-1.75487766624669276',
+          ci: '0.0',
+          period: 3,
+          converged: true,
+        },
+      } as MessageEvent);
+      await searchPromise;
+    });
+    expect(viewportStore.getState().anchorCr).toBe('-1.75487766624669276');
+    expect(viewportStore.getState().navigateBack()).toBe(true);
+    expect(viewportStore.getState().deltaCr).toBeCloseTo(pannedDeltaCr, 6);
+  });
+
+  it('canonicalizes the current history head in-place on applyDeepOrbitAnchor only when pre-fold state matches', () => {
+    const deepZoom = floatExpFromPowerOf10(-30);
+    const panX = floatExpFromPowerOf10(-31, 2.5);
+    const panY = floatExpFromPowerOf10(-31, -1.25);
+
+    viewportStore.setState({
+      anchorZr: '0.0',
+      anchorZi: '0.0',
+      anchorCr: '-0.75',
+      anchorCi: '0.1',
+      deltaZr: 0,
+      deltaZi: 0,
+      deltaCr: 0,
+      deltaCi: 0,
+      panOffsetX: FLOAT_EXP_ZERO,
+      panOffsetY: FLOAT_EXP_ZERO,
+      zoomExp: deepZoom,
+      zoom: 1e-30,
+      sliceAngle: 0,
+      exponent: 2.0,
+    });
+    viewportStore.getState().resetHistoryToCurrent();
+
+    // Simulate a deep pan and settle commit
+    viewportStore.setState({ panOffsetX: panX, panOffsetY: panY });
+    viewportStore.getState().recordNavigationSnapshot();
+    expect(viewportStore.getState().canGoBack).toBe(true);
+
+    // Orbit worker finishes and folds panOffset into canonical anchorCr/Ci
+    viewportStore
+      .getState()
+      .applyDeepOrbitAnchor(
+        '-0.74999999999999999999999999999975',
+        '0.099999999999999999999999999999875',
+        '0.0',
+        '0.0',
+        panX,
+        panY,
+      );
+
+    // Navigate away, then Back -> must restore canonical anchor with zeroed panOffset
+    viewportStore.setState({ anchorCr: '-2.0', anchorCi: '0.0' });
+    viewportStore.getState().recordNavigationSnapshot();
+    expect(viewportStore.getState().navigateBack()).toBe(true);
+    expect(viewportStore.getState().anchorCr).toBe('-0.74999999999999999999999999999975');
+    expect(viewportStore.getState().anchorCi).toBe('0.099999999999999999999999999999875');
+    expect(viewportStore.getState().panOffsetX.mantissa).toBe(0);
+    expect(viewportStore.getState().panOffsetY.mantissa).toBe(0);
+
+    // Now simulate stale applyDeepOrbitAnchor when state diverged from recorded head
+    viewportStore.setState({ panOffsetX: panX });
+    viewportStore
+      .getState()
+      .applyDeepOrbitAnchor('-9.999', '9.999', '0.0', '0.0', panX, FLOAT_EXP_ZERO);
+    // Navigate forward and back -> recorded head must NOT have been overwritten with '-9.999'
+    expect(viewportStore.getState().navigateForward()).toBe(true);
+    expect(viewportStore.getState().navigateBack()).toBe(true);
+    expect(viewportStore.getState().anchorCr).toBe('-0.74999999999999999999999999999975');
   });
 });

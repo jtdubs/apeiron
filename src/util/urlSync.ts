@@ -355,6 +355,7 @@ export function initUrlSync() {
   if (window.location.hash) {
     deserializeState(window.location.hash);
   }
+  viewportStore.getState().resetHistoryToCurrent();
 
   // Listen for manual URL hash edits (e.g. pasting a new Apeiron URL and pressing Enter)
   window.addEventListener('hashchange', () => {
@@ -363,8 +364,8 @@ export function initUrlSync() {
       window.clearTimeout(syncTimeout);
       syncTimeout = null;
     }
-    if (window.location.hash) {
-      deserializeState(window.location.hash);
+    if (window.location.hash && deserializeState(window.location.hash)) {
+      viewportStore.getState().recordNavigationSnapshot();
     }
   });
 
