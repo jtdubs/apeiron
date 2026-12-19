@@ -6,4 +6,4 @@ Once 100% of a plan's batches are checked off (`- [x]`) and landed on `main`, th
 
 | Plan | Target Phase / Scope | Status |
 | :--- | :--- | :--- |
-| *(none)* | — | All active plans landed |
+| [track-b-linear-aa-plan.md](track-b-linear-aa-plan.md) | Track B: Hybrid Post-Coloring Linear Supersampling | Planned |
