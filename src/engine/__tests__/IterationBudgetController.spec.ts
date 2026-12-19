@@ -87,4 +87,55 @@ describe('IterationBudgetController', () => {
     expect(nextSampleBudget).toBeLessThanOrEqual(520);
     expect(nextSampleBudget).toBeGreaterThanOrEqual(480);
   });
+
+  it('scales dynamically to 30,150 on fast views without EMA Zeno stalling', () => {
+    const maxIter = 30_150;
+
+    // Sample 0, slice 0: 1000 steps in 0.5ms -> calibrated fullFrameBudget = 26,600
+    controller.update(0.5, 1000, true, maxIter);
+    for (let i = 0; i < 6; i++) {
+      controller.update(0.5, controller.getBudget(), false, maxIter);
+    }
+    expect(controller.getBudget()).toBe(maxIter);
+
+    // Sample 1 starts: restores calibrated ~26,600 (1000 * (14 * 0.95 / 0.5))
+    const sample1Start = controller.onNewSample(maxIter);
+    expect(sample1Start).toBeGreaterThanOrEqual(26_500);
+    expect(sample1Start).toBeLessThan(maxIter);
+
+    // Sample 1, slice 0 finishes 26,600 steps in 0.5ms -> calibrated hits HARD_MAX_BUDGET (100,000),
+    // so fullFrameBudget EMA = 0.5 * 26,600 + 0.5 * 100,000 = 63,300 (> 30,150)
+    controller.update(0.5, sample1Start, true, maxIter);
+    expect(controller.getBudget()).toBe(maxIter);
+
+    // Sample 2 starts: clamps fullFrameBudget (63,300) cleanly to exact maxIter (30,150), NOT 30,149
+    const sample2Start = controller.onNewSample(maxIter);
+    expect(sample2Start).toBe(maxIter);
+  });
+
+  it('enforces HARD_MAX_BUDGET (100,000) and cuts aggressively on frame-time spikes at high budgets', () => {
+    // Drive budget to the hard ceiling even if caller requests > 100,000
+    for (let i = 0; i < 20; i++) {
+      controller.update(0.5, controller.getBudget(), i === 0, 250_000);
+    }
+    expect(controller.getBudget()).toBe(100_000);
+
+    // Frame-time spike (> 1.5x 14ms target = 42ms) triggers aggressive downward cut
+    const afterSpike = controller.update(42, 100_000, true, 100_000);
+    expect(afterSpike).toBeLessThan(60_000);
+  });
+
+  it('clamps onNewSample(maxBudget) to the provided per-call ceiling', () => {
+    // Calibrate fullFrameBudget high (e.g. 26,600) and currentBudget to 30,000
+    controller.update(0.5, 1000, true, 30_000);
+    for (let i = 0; i < 8; i++) {
+      controller.update(0.5, controller.getBudget(), false, 30_000);
+    }
+    expect(controller.getBudget()).toBe(30_000);
+
+    // Lower per-call ceiling on new sample clamps returned budget immediately
+    expect(controller.onNewSample(8000)).toBe(8000);
+    // Default ceiling (5000) clamps down to 5000
+    expect(controller.onNewSample()).toBe(5000);
+  });
 });

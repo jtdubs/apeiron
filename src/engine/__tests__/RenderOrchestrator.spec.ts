@@ -248,4 +248,118 @@ describe('RenderOrchestrator f32 Precision Transition', () => {
     expect(stripeDesc?.command.resolveOnly).toBeFalsy();
     expect(stripeDesc?.command.loadCheckpoint).toBe(false);
   });
+
+  it('does not trigger single-pass shortcut when previous frame dispatched stepLimit < computeMaxIter', () => {
+    const orchestrator = new RenderOrchestrator();
+    state.zoom = 1.5;
+    state.paletteMaxIter = 1500;
+
+    // Frame 1 (slice 0): starts at baseline stepLimit = 1000 (< 1500)
+    const f1 = orchestrator.tick(state, theme, makeTiming(0, -1), false, 800, 600, 1, true);
+    expect(f1?.command.loadCheckpoint).toBe(false);
+    expect(f1?.command.stepLimit).toBe(1000);
+    expect(f1?.command.blendWeight).toBe(0.0);
+
+    // Frame 2: fast timing arrives (0.5ms for 1000 steps) so next-frame stepLimit ramps up to
+    // 1675 (>= computeMaxIter 1500). Because Frame 1 only dispatched 1000 (< 1500) and
+    // isTargetMet is false, we MUST NOT prematurely advance to ACCUMULATING!
+    const f2 = orchestrator.tick(
+      state,
+      theme,
+      makeTiming(1, 0.5, 1000, true),
+      false,
+      800,
+      600,
+      1,
+      true,
+    );
+    expect(f2?.command.stepLimit).toBeGreaterThanOrEqual(1500);
+    expect(f2?.command.blendWeight).toBe(0.0);
+    expect(f2?.command.clearCheckpoint).toBe(false);
+    expect(f2?.command.loadCheckpoint).toBe(true);
+
+    // Frame 3: Frame 2 actually dispatched stepLimit >= 1500, so single-pass shortcut now
+    // legitimately advances to ACCUMULATING (blendWeight = 0.5, clearCheckpoint = true).
+    const f3 = orchestrator.tick(
+      state,
+      theme,
+      makeTiming(1, 0.5, 1000, true),
+      false,
+      800,
+      600,
+      1,
+      true,
+    );
+    expect(f3?.command.blendWeight).toBe(0.5);
+    expect(f3?.command.clearCheckpoint).toBe(true);
+  });
+
+  it('scales dynamic budget ceiling up to paletteMaxIter (30,150) for single-pass fast accumulation', () => {
+    const orchestrator = new RenderOrchestrator();
+    state.zoom = 1.5;
+    state.paletteMaxIter = 30_150;
+
+    let sampleId = 1;
+    // Sample 0, slice 0: dispatches baseline 1000
+    let desc = orchestrator.tick(state, theme, makeTiming(0, -1), false, 800, 600, 1, true);
+    expect(desc?.command.stepLimit).toBe(1000);
+
+    // Fast slices (0.5ms) ramp budget up to 30,150
+    for (let i = 0; i < 7; i++) {
+      desc = orchestrator.tick(
+        state,
+        theme,
+        makeTiming(sampleId++, 0.5, desc!.command.stepLimit, i === 0),
+        false,
+        800,
+        600,
+        1,
+        true,
+      );
+    }
+    expect(desc?.command.stepLimit).toBe(30_150);
+
+    // Sample 1 starts via single-pass shortcut (previous frame dispatched 30,150 >= 30,150)
+    const sample1Slice0 = orchestrator.tick(
+      state,
+      theme,
+      makeTiming(sampleId++, 0.5, 30_150, false),
+      false,
+      800,
+      600,
+      1,
+      true,
+    );
+    expect(sample1Slice0?.command.clearCheckpoint).toBe(true);
+    expect(sample1Slice0?.command.stepLimit).toBeGreaterThanOrEqual(26_500);
+    expect(sample1Slice0?.command.stepLimit).toBeLessThan(30_150);
+
+    // Sample 1, slice 0 finishes in 0.5ms -> fullFrameBudget EMA exceeds 30,150; slice 1 dispatches 30,150
+    const sample1Slice1 = orchestrator.tick(
+      state,
+      theme,
+      makeTiming(sampleId++, 0.5, sample1Slice0!.command.stepLimit, true),
+      false,
+      800,
+      600,
+      1,
+      true,
+    );
+    expect(sample1Slice1?.command.clearCheckpoint).toBe(false);
+    expect(sample1Slice1?.command.stepLimit).toBe(30_150);
+
+    // Sample 2 starts at exact 30,150 (single-pass accumulation from here on!)
+    const sample2 = orchestrator.tick(
+      state,
+      theme,
+      makeTiming(sampleId++, 0.5, 30_150, false),
+      false,
+      800,
+      600,
+      1,
+      true,
+    );
+    expect(sample2?.command.clearCheckpoint).toBe(true);
+    expect(sample2?.command.stepLimit).toBe(30_150);
+  });
 });

@@ -1,5 +1,6 @@
 const MIN_BUDGET = 5;
-const MAX_BUDGET = 5000;
+export const DEFAULT_MAX_BUDGET = 5000;
+export const HARD_MAX_BUDGET = 100_000;
 const INITIAL_BUDGET = 1000;
 const MAX_UPWARD_RATIO = 2.5;
 
@@ -13,6 +14,13 @@ export class IterationBudgetController {
     this.currentBudget = INITIAL_BUDGET;
   }
 
+  private clampMaxBudget(maxBudget: number): number {
+    if (!Number.isFinite(maxBudget)) {
+      return DEFAULT_MAX_BUDGET;
+    }
+    return Math.min(HARD_MAX_BUDGET, Math.max(MIN_BUDGET, maxBudget));
+  }
+
   /**
    * Updates the budget smoothly based on a fresh GPU timestamp measurement.
    *
@@ -22,10 +30,19 @@ export class IterationBudgetController {
    * - Caps single-step upward growth (`MAX_UPWARD_RATIO`) while allowing fast downward cuts on spikes.
    * - Tracks a calibrated `fullFrameBudget` from slice-0 (100% active pixel) passes so tail-slice
    *   inflation (when 99% of pixels have already early-exited) never slams the next accumulation sample.
+   * - Clamps `calibrated` to `HARD_MAX_BUDGET` (not the per-call `maxBudget`) before EMA averaging
+   *   into `fullFrameBudget` so fast views converge cleanly to `maxBudget` without asymptotically
+   *   stalling 1 iteration short (EMA Zeno's paradox).
    */
-  update(gpuMs: number, measuredStepLimit?: number, isFirstSlice?: boolean): number {
+  update(
+    gpuMs: number,
+    measuredStepLimit?: number,
+    isFirstSlice?: boolean,
+    maxBudget: number = DEFAULT_MAX_BUDGET,
+  ): number {
+    const effectiveMax = this.clampMaxBudget(maxBudget);
     if (!Number.isFinite(gpuMs) || gpuMs <= 0) {
-      return this.getBudget();
+      return Math.min(effectiveMax, this.getBudget());
     }
 
     const safeTargetMs = this.targetMs * 0.95;
@@ -45,10 +62,10 @@ export class IterationBudgetController {
       gpuMs > this.targetMs * 1.5 ? 0.35 : gpuMs < this.targetMs * 0.5 ? 0.55 : 0.75;
 
     this.currentBudget = this.currentBudget * smoothing + idealBudget * (1.0 - smoothing);
-    this.currentBudget = Math.max(MIN_BUDGET, Math.min(MAX_BUDGET, this.currentBudget));
+    this.currentBudget = Math.max(MIN_BUDGET, Math.min(effectiveMax, this.currentBudget));
 
     if (isFirstSlice) {
-      const calibrated = Math.max(MIN_BUDGET, Math.min(MAX_BUDGET, refBudget * rawRatio));
+      const calibrated = Math.max(MIN_BUDGET, Math.min(HARD_MAX_BUDGET, refBudget * rawRatio));
       this.fullFrameBudget =
         this.fullFrameBudget === null ? calibrated : this.fullFrameBudget * 0.5 + calibrated * 0.5;
     }
@@ -61,14 +78,15 @@ export class IterationBudgetController {
    * (`clearCheckpoint === true`), preventing tail-slice budget inflation from causing a 64ms spike
    * when 100% of pixels become active again.
    */
-  onNewSample(): number {
+  onNewSample(maxBudget: number = DEFAULT_MAX_BUDGET): number {
+    const effectiveMax = this.clampMaxBudget(maxBudget);
     if (this.fullFrameBudget !== null) {
       this.currentBudget = Math.max(
         MIN_BUDGET,
-        Math.min(MAX_BUDGET, Math.min(this.currentBudget, this.fullFrameBudget)),
+        Math.min(effectiveMax, Math.min(this.currentBudget, this.fullFrameBudget)),
       );
-    } else if (this.currentBudget > INITIAL_BUDGET) {
-      this.currentBudget = INITIAL_BUDGET;
+    } else {
+      this.currentBudget = Math.min(effectiveMax, Math.min(this.currentBudget, INITIAL_BUDGET));
     }
     return this.getBudget();
   }

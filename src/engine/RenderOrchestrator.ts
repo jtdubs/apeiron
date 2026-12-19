@@ -3,7 +3,11 @@ import type { RenderState } from '../ui/stores/renderStore';
 import type { RenderFrameDescriptor } from './RenderFrameDescriptor';
 import { ProgressiveRenderScheduler } from './ProgressiveRenderScheduler';
 import { AdaptiveDRSController } from './AdaptiveDRS';
-import { IterationBudgetController } from './IterationBudgetController';
+import {
+  DEFAULT_MAX_BUDGET,
+  HARD_MAX_BUDGET,
+  IterationBudgetController,
+} from './IterationBudgetController';
 import type { MathPassTiming } from './PassManager';
 import { buildMathContext } from '../ui/stores/mathContextAdapter';
 import { TelemetryRegistry, type TelemetryChannel } from './debug/TelemetryRegistry';
@@ -15,6 +19,7 @@ export class RenderOrchestrator {
   private budget = new IterationBudgetController(14);
   private wasInteracting = false;
   private lastTimingSampleId = 0;
+  private lastDispatchedStepLimit = 0;
 
   private devChannels: {
     budget: TelemetryChannel;
@@ -104,6 +109,10 @@ export class RenderOrchestrator {
     let snapshotRenderScale = 1.0;
     let interactMaxIterOverride: number | null = null;
     let stepLimit = 1000;
+    const dynamicMaxBudget = Math.min(
+      HARD_MAX_BUDGET,
+      Math.max(DEFAULT_MAX_BUDGET, state.paletteMaxIter),
+    );
 
     if (isInteracting) {
       const adrsState = this.adrs.update(timing.gpuMs, targetIter);
@@ -119,7 +128,7 @@ export class RenderOrchestrator {
       this.devChannels.budget.set(stepLimit);
     } else {
       stepLimit = hasFreshTiming
-        ? this.budget.update(timing.gpuMs, timing.stepLimit, timing.isFirstSlice)
+        ? this.budget.update(timing.gpuMs, timing.stepLimit, timing.isFirstSlice, dynamicMaxBudget)
         : this.budget.getBudget();
 
       this.devChannels.adrsScale.set(1.0);
@@ -130,14 +139,20 @@ export class RenderOrchestrator {
     // Isolate context generation
     const context = buildMathContext(state, theme, interactMaxIterOverride, effectiveMathMode);
 
-    // When stepLimit >= computeMaxIter, every pixel finishes in a single pass—no need to stall
-    // 1-2 frames waiting for async completionStagingBuffer.mapAsync() during accumulation!
+    if (isInteracting || !didLastFrameDispatch) {
+      this.lastDispatchedStepLimit = 0;
+    }
+
+    // When the previous frame's dispatched stepLimit >= computeMaxIter, every pixel finished in a
+    // single pass—no need to stall 1-2 frames waiting for async completionStagingBuffer.mapAsync()
+    // during accumulation! Use lastDispatchedStepLimit (not the newly computed next-frame
+    // stepLimit) so an upward budget ramp never falsely claims an under-budget pass finished.
     // Gate both isTargetMet and the single-pass shortcut on didLastFrameDispatch so we never
     // transition to ACCUMULATING if the previous frame skipped compute dispatch (e.g. while an
     // async pipeline was still compiling on initial load or a cold bookmark jump).
     const effectiveTargetMet =
       didLastFrameDispatch &&
-      (isTargetMet || (!isInteracting && stepLimit >= context.computeMaxIter));
+      (isTargetMet || (!isInteracting && this.lastDispatchedStepLimit >= context.computeMaxIter));
 
     // Feed FSM (never stall on worker busy — inline Zhuoran rebasing renders smoothly with panOffset)
     const command = this.scheduler.update(
@@ -155,6 +170,7 @@ export class RenderOrchestrator {
     );
 
     if (!command) {
+      this.lastDispatchedStepLimit = 0;
       return null;
     }
 
@@ -166,9 +182,12 @@ export class RenderOrchestrator {
         command.stepLimit = this.budget.getBudget();
         this.devChannels.budget.set(command.stepLimit);
       } else if (command.clearCheckpoint) {
-        command.stepLimit = this.budget.onNewSample();
+        command.stepLimit = this.budget.onNewSample(dynamicMaxBudget);
         this.devChannels.budget.set(command.stepLimit);
       }
+      this.lastDispatchedStepLimit = command.stepLimit;
+    } else {
+      this.lastDispatchedStepLimit = 0;
     }
 
     return {
