@@ -11,11 +11,7 @@ import {
 import type { MathPassTiming } from './PassManager';
 import { buildMathContext } from '../ui/stores/mathContextAdapter';
 import { TelemetryRegistry, type TelemetryChannel } from './debug/TelemetryRegistry';
-import {
-  isPerturbationMathMode,
-  isWaitingForInitialOrbit,
-  resolveEffectiveMathMode,
-} from './mathTier';
+import { isWaitingForInitialOrbit, resolveEffectiveMathMode } from './mathTier';
 
 export class RenderOrchestrator {
   private scheduler = new ProgressiveRenderScheduler();
@@ -35,7 +31,6 @@ export class RenderOrchestrator {
   private devChannels: {
     budget: TelemetryChannel;
     adrsScale: TelemetryChannel;
-    adrsIter: TelemetryChannel;
     mathMode: TelemetryChannel;
   };
 
@@ -53,13 +48,6 @@ export class RenderOrchestrator {
       adrsScale: reg.register({
         id: 'engine.adrsScale',
         label: 'ADRS Scale',
-        group: 'WebGPU',
-        type: 'analog',
-        retention: 'latch',
-      }),
-      adrsIter: reg.register({
-        id: 'engine.adrsIter',
-        label: 'ADRS Max Iter',
         group: 'WebGPU',
         type: 'analog',
         retention: 'latch',
@@ -122,24 +110,14 @@ export class RenderOrchestrator {
 
     this.devChannels.mathMode.set(effectiveMathMode);
 
-    const isPerturbMode = isPerturbationMathMode(effectiveMathMode);
-
-    // Reset controllers on state transition
-    // With BLA active (modes 2 & 3), slashing maxIter to 33% cuts below the escape floor and
-    // causes solid-black panning while saving almost no GPU work; keep full paletteMaxIter
-    // and let ADRS scale resolution instead.
-    const targetIter = isPerturbMode
-      ? state.paletteMaxIter
-      : Math.max(150, Math.floor(state.paletteMaxIter * 0.33));
-
+    // Reset controllers when interaction settles back to STATIC
     if (!isInteracting && this.wasInteracting) {
-      this.adrs.reset(targetIter);
+      this.adrs.reset();
       this.budget.reset();
     }
     this.wasInteracting = isInteracting;
 
     let snapshotRenderScale = 1.0;
-    let interactMaxIterOverride: number | null = null;
     let stepLimit: number;
     const dynamicMaxBudget = Math.min(
       HARD_MAX_BUDGET,
@@ -147,17 +125,15 @@ export class RenderOrchestrator {
     );
 
     if (isInteracting) {
-      const adrsState = this.adrs.update(timing.gpuMs, targetIter);
-      snapshotRenderScale = adrsState.renderScale / renderDpr;
-      interactMaxIterOverride = isPerturbMode ? state.paletteMaxIter : adrsState.effectiveMaxIter;
+      const adrsScale = this.adrs.update(timing.gpuMs);
+      snapshotRenderScale = adrsScale / renderDpr;
 
-      // In perturbation mode, keep stepLimit aligned with computeMaxIter (paletteMaxIter)
-      // so interactive single-pass frames (loadCheckpoint=false) never yield -2.0 solid black
-      // below the escape floor; let ADRS shed load via renderScale instead.
-      stepLimit = isPerturbMode ? state.paletteMaxIter : adrsState.effectiveMaxIter;
+      // Keep stepLimit aligned with computeMaxIter (paletteMaxIter) across all math tiers so
+      // interactive single-pass frames (loadCheckpoint=false) never drop below the local escape
+      // floor or yield -2.0 solid black; let ADRS shed load via renderScale instead.
+      stepLimit = state.paletteMaxIter;
 
-      this.devChannels.adrsScale.set(adrsState.renderScale);
-      this.devChannels.adrsIter.set(interactMaxIterOverride);
+      this.devChannels.adrsScale.set(adrsScale);
       this.devChannels.budget.set(stepLimit);
     } else {
       stepLimit = hasFreshTiming
@@ -165,12 +141,11 @@ export class RenderOrchestrator {
         : this.budget.getBudget();
 
       this.devChannels.adrsScale.set(1.0);
-      this.devChannels.adrsIter.set(0);
       this.devChannels.budget.set(stepLimit);
     }
 
     // Isolate context generation
-    const context = buildMathContext(state, theme, interactMaxIterOverride, effectiveMathMode);
+    const context = buildMathContext(state, theme, effectiveMathMode);
 
     if (isInteracting || !didLastFrameDispatch) {
       this.lastDispatchedStepLimit = 0;

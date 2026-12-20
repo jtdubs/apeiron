@@ -1,14 +1,11 @@
-import { calculateMaxIter, type ViewportState } from './viewportStore';
+import type { ViewportState } from './viewportStore';
 import type { RenderState } from './renderStore';
 import type { MathContext } from '../../engine/RenderFrameDescriptor';
 import { FLOAT_EXP_ZERO, floatExpSub } from '../../util/floatExp';
 
-const INTERACT_ITER_FRACTION = 0.33;
-
 export function buildMathContext(
   state: ViewportState,
   theme: RenderState,
-  interactMaxIterOverride?: number | null,
   effectiveMathMode: number = 0,
 ): MathContext {
   const zr = parseFloat(state.anchorZr) + state.deltaZr;
@@ -16,27 +13,17 @@ export function buildMathContext(
   const cr = parseFloat(state.anchorCr) + state.deltaCr;
   const ci = parseFloat(state.anchorCi) + state.deltaCi;
 
-  const isInteracting = state.interactionState !== 'STATIC';
-
   // Series approximation / skip iter are disabled for the MVP, or we can just leave skipIter as 0.
   const skipIter = 0;
 
-  const interactFloor = calculateMaxIter(1.0);
-  const effectiveMaxIter = isInteracting
-    ? interactMaxIterOverride !== undefined && interactMaxIterOverride !== null
-      ? interactMaxIterOverride
-      : Math.min(
-          state.paletteMaxIter,
-          Math.max(interactFloor, Math.floor(state.paletteMaxIter * INTERACT_ITER_FRACTION)),
-        )
-    : state.paletteMaxIter;
-
+  // Keep computeMaxIter aligned with paletteMaxIter in both STATIC and INTERACT states so
+  // interactive panning never cuts below a region's escape floor; ADRS sheds load via renderScale.
   return {
     zr,
     zi,
     cr,
     ci,
-    computeMaxIter: effectiveMaxIter,
+    computeMaxIter: state.paletteMaxIter,
     paletteMaxIter: state.paletteMaxIter,
     zoom: state.zoom,
     zoomExp: state.zoomExp,

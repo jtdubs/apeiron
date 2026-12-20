@@ -55,7 +55,7 @@ describe('RenderOrchestrator f32 Precision Transition', () => {
 
     expect(spy).toHaveBeenCalled();
     const callArgs = spy.mock.calls[0];
-    const effectiveMathMode = callArgs[3];
+    const effectiveMathMode = callArgs[2];
 
     // mode 1 is DS. If it returns 0, it means we are staying in standard f32 too long.
     expect(effectiveMathMode).toBe(1);
@@ -79,7 +79,7 @@ describe('RenderOrchestrator f32 Precision Transition', () => {
 
     expect(spy).toHaveBeenCalled();
     const callArgs = spy.mock.calls[spy.mock.calls.length - 1];
-    const effectiveMathMode = callArgs[3];
+    const effectiveMathMode = callArgs[2];
 
     // Mode should fallback to 0 (F32) since exponent != 2.0
     expect(effectiveMathMode).toBe(0);
@@ -651,7 +651,7 @@ describe('RenderOrchestrator Color Cycling', () => {
       interactionState: 'INTERACT_FAST',
     };
 
-    // Simulate repeated severe GPU spikes so ADRS sheds renderScale to minScale and drops effectiveMaxIter
+    // Simulate repeated severe GPU spikes so ADRS sheds renderScale to minScale
     let desc = null;
     for (let i = 1; i <= 10; i++) {
       desc = orchestrator.tick(state, theme, makeTiming(i, 200, 4140, true), false, 800, 600, 1);
@@ -659,8 +659,42 @@ describe('RenderOrchestrator Color Cycling', () => {
 
     expect(desc).not.toBeNull();
     expect(desc?.context.effectiveMathMode).toBe(3);
-    expect(desc?.command.renderScale).toBeCloseTo(0.25);
+    expect(desc?.command.renderScale).toBeCloseTo(0.125);
     expect(desc?.command.stepLimit).toBe(4140);
     expect(desc?.context.computeMaxIter).toBe(4140);
+  });
+
+  it('keeps DS interactive computeMaxIter and stepLimit at paletteMaxIter on Feigenbaum viewport (cold drag and under GPU spikes)', () => {
+    const orchestrator = new RenderOrchestrator();
+    state = {
+      ...state,
+      anchorCr: '-1.4011551890920506005238267878938612922263',
+      anchorCi: '0.0',
+      deltaCr: -8.006571489844568e-7,
+      deltaCi: -7.543712335865454e-7,
+      zoom: 6.294627058970818e-7,
+      zoomExp: floatExpFromNumber(6.294627058970818e-7),
+      paletteMaxIter: 2010,
+      hasDeepOrbit: false,
+      interactionState: 'INTERACT_SAFE',
+    };
+
+    // Frame 1 (cold drag before any reset() or timing readback): must not slash below escape floor (1262)
+    const coldDrag = orchestrator.tick(state, theme, makeTiming(0, -1), false, 800, 600, 1);
+    expect(coldDrag).not.toBeNull();
+    expect(coldDrag?.context.effectiveMathMode).toBe(1); // DS
+    expect(coldDrag?.context.computeMaxIter).toBe(2010);
+    expect(coldDrag?.command.stepLimit).toBe(2010);
+
+    // Sustained severe GPU spikes: ADRS must shed resolution down to minScale (0.125) without slashing maxIter
+    let desc = coldDrag;
+    for (let i = 1; i <= 10; i++) {
+      desc = orchestrator.tick(state, theme, makeTiming(i, 200, 2010, true), false, 800, 600, 1);
+    }
+    expect(desc).not.toBeNull();
+    expect(desc?.context.effectiveMathMode).toBe(1);
+    expect(desc?.command.renderScale).toBeCloseTo(0.125);
+    expect(desc?.context.computeMaxIter).toBe(2010);
+    expect(desc?.command.stepLimit).toBe(2010);
   });
 });

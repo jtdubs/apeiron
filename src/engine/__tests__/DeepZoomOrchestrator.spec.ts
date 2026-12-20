@@ -943,7 +943,7 @@ describe('viewportStore Deep Zoom & UX Locking', () => {
     expect(s.refOffsetY).toEqual(refOffsetY);
 
     // MathContext folds (panOffset - refOffset) = -refOffset for the GPU shader.
-    const ctx = buildMathContext(s, renderStore.getState(), null, 2);
+    const ctx = buildMathContext(s, renderStore.getState(), 2);
     expect(ctx.panOffsetX!.mantissa).toBeCloseTo(-refOffsetX.mantissa, 6);
     expect(ctx.panOffsetX!.exp).toBe(refOffsetX.exp);
     expect(ctx.panOffsetY!.mantissa).toBeCloseTo(-refOffsetY.mantissa, 6);

@@ -1161,7 +1161,6 @@ export const ApeironViewport: React.FC = () => {
         let exportContext = buildMathContext(
           { ...exportViewportSnapshot, interactionState: 'STATIC' },
           theme,
-          null,
           exportMathMode,
         );
 
@@ -1238,7 +1237,6 @@ export const ApeironViewport: React.FC = () => {
             exportContext = buildMathContext(
               { ...exportViewportSnapshot, interactionState: 'STATIC' },
               theme,
-              null,
               exportMathMode,
             );
           }

@@ -43,7 +43,7 @@ The monolithic `RenderFrameDescriptor` is bifurcated into two distinct structura
 The original Interaction frontend states (`STATIC` vs `INTERACT_SAFE` vs `INTERACT_FAST`) are **not obsolete**, but their architectural role is uniquely constrained to configuring the domain logic:
 
 - The Interaction state is managed exclusively by the UI event listeners to track user intent.
-- It dictates the _contents_ of the `ViewEpoch` that is generated. For example, during `INTERACT_FAST`, the store guarantees the outgoing `ViewEpoch` has a heavily reduced `maxIter` budget and a `renderScale` $< 1.0$ (triggering Dynamic Resolution Scaling).
+- It dictates the _contents_ of the `ViewEpoch` that is generated. During `INTERACT_SAFE` / `INTERACT_FAST`, `computeMaxIter` stays aligned with `paletteMaxIter` (never slashing below the local escape floor), while `AdaptiveDRSController` sheds GPU load purely by stepping `renderScale` down to `0.125` (1/64th pixel count).
 - By actively panning/zooming, the Interaction Machine pumps out a high-frequency stream of mutated `ViewEpoch` objects (e.g., $60$ per second).
 - The Temporal FSM blindly observes this stream of disparate epochs and mechanically reacts by holding itself in the `INVALIDATED` $\rightarrow$ `DEEPENING` phase (never advancing, dropping all accumulation data).
 - Once the Interaction Machine returns to `STATIC`, the epochs stop changing, and the Temporal FSM automatically proceeds to resolve and beautifully supersample the final frame.
@@ -100,7 +100,7 @@ Apeiron combines DRS, Accumulation, and **Asynchronous Orchestration** into a ho
 ### State: `INTERACT` (The Extrapolation Pivot)
 
 - **Trigger:** The user pans/zooms actively.
-- **Execution:** Operations drop to 1-sample-per-pixel and flush the accumulation buffer. To maintain 60fps, the FSM employs **Adaptive Dynamic Resolution Scaling (ADRS)**, reading live GPU macro-benchmarks (`lastMathPassMs`) to dynamically step the `renderScale` (down to 25%) and the `maxIter` cap based on computational load. Concurrently, a request for a _new_ Reference Orbit is posted to the asynchronous Rust Web Worker.
+- **Execution:** Operations drop to 1-sample-per-pixel and flush the accumulation buffer. To maintain 60fps without blacking out high-escape-floor regions (such as the Feigenbaum point), the FSM preserves `computeMaxIter = paletteMaxIter` and employs **Adaptive Dynamic Resolution Scaling (ADRS)**, reading live GPU macro-benchmarks (`lastMathPassMs`) to dynamically step `renderScale` down to `0.125` (1/64th pixel count) based on computational load. Concurrently, a request for a _new_ Reference Orbit is posted to the asynchronous Rust Web Worker when in perturbation range.
 
 ### State: `DEEPENING` (The Decoupled Compute Pivot)
 

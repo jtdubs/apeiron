@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { buildMathContext } from '../mathContextAdapter';
-import { calculateMaxIter, viewportStore, type ViewportState } from '../viewportStore';
+import { viewportStore, type ViewportState } from '../viewportStore';
 import { renderStore, type RenderState } from '../renderStore';
 import { floatExpFromNumber } from '../../../util/floatExp';
 
@@ -45,17 +45,14 @@ describe('mathContextAdapter', () => {
     expect(ctx.skipIter).toBe(0);
   });
 
-  it('applies interaction throttling appropriately', () => {
+  it('preserves full paletteMaxIter during interaction so panning never cuts below the escape floor', () => {
     mockState.interactionState = 'INTERACT_SAFE';
-    mockState.paletteMaxIter = 1000;
-
-    const interactFloor = calculateMaxIter(1.0); // e.g. 150
-    const expectedYield = Math.max(interactFloor, Math.floor(1000 * 0.33)); // 330
+    mockState.paletteMaxIter = 2010;
 
     const ctx = buildMathContext(mockState, mockTheme);
 
-    expect(ctx.paletteMaxIter).toBe(1000);
-    expect(ctx.computeMaxIter).toBe(expectedYield);
+    expect(ctx.paletteMaxIter).toBe(2010);
+    expect(ctx.computeMaxIter).toBe(2010);
   });
 
   it('threads roll and projectionMode into MathContext', () => {
