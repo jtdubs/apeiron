@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-12-19
+
+### Fixed
+- **Planar Precision Handoff**: Raised the planar `F32` → `DS` auto-mode threshold (`PLANAR_DS_THRESHOLD`) from `1e-5` to `5e-4` so HiDPI/4K desktop viewports transition to Double-Single precision before `f32` ULP quantization appears (fixing Feigenbaum Point artifacts near `~1.2e-5`).
+
+### Changed
+- **Dependencies & Tooling**: Applied non-breaking `npm audit` dependency updates and added `mise` configuration.
+
 ## [0.2.1] - 2026-12-19
 
 ### Changed
