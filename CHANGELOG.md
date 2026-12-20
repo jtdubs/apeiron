@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-19
+
+### Changed
+- **Runtime & Toolchain**: Upgraded Node.js to **26 LTS** across Nix (`flake.nix`), GitHub Actions CI/Pages/Release workflows, and `@types/node`.
+- **Dependencies**: Updated React (`19.3.1`), Zustand (`5.1.0`), Vite (`8.4.4`), Vitest (`5.1.2`), `@testing-library/jest-dom` (`8.0.0`), `jsdom` (`31.3.0`), ESLint (`10.17.0`), `typescript-eslint` (`8.76.0`), Prettier (`3.10.3`), `@webgpu/types` (`0.1.74`), `wesl-link` (`0.7.29`), Rust transitive crates in `Cargo.lock`, and GitHub Actions (`actions/checkout@v7`, `actions/setup-node@v7`, `actions/configure-pages@v6`, `actions/upload-pages-artifact@v5`, `actions/deploy-pages@v5`, and `wasm-pack` via `taiki-e/install-action@v2`).
+
+### Fixed
+- **Lint & React Hooks Hygiene**: Resolved ESLint 10 `no-useless-assignment` and `eslint-plugin-react-hooks` 7.1 `refs` / `set-state-in-effect` warnings in `RenderOrchestrator`, `ScrubbableNumber`, and `DeepZoomOracle`.
+
 ## [0.2.0] - 2026-12-19
 
 ### Added
