@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, fireEvent, cleanup, act } from '@testing-library/react';
 import { ApeironHUD } from '../ApeironHUD';
@@ -5,12 +6,10 @@ import { viewportStore } from '../../stores/viewportStore';
 import { renderStore } from '../../stores/renderStore';
 import { engineBridge } from '../../../engine/engineBridge';
 import { DEEP_ZOOM_PRESETS, applyDeepZoomPreset } from '../../presets/deepZoomPresets';
-import { deserializeState } from '../../../util/urlSync';
 import { floatExpFromNumber, floatExpFromPowerOf10, floatExpLog10 } from '../../../util/floatExp';
 
 describe('ApeironHUD Deep-Zoom Controls & Bookmarks', () => {
   let writeTextMock: ReturnType<typeof vi.fn>;
-  let replaceStateSpy: ReturnType<typeof vi.spyOn>;
 
   beforeEach(() => {
     writeTextMock = vi.fn().mockResolvedValue(undefined);
@@ -18,7 +17,6 @@ describe('ApeironHUD Deep-Zoom Controls & Bookmarks', () => {
       value: { writeText: writeTextMock },
       configurable: true,
     });
-    replaceStateSpy = vi.spyOn(window.history, 'replaceState').mockImplementation(() => {});
 
     viewportStore.setState({
       anchorZr: '0.0',
@@ -52,11 +50,23 @@ describe('ApeironHUD Deep-Zoom Controls & Bookmarks', () => {
     vi.restoreAllMocks();
   });
 
-  it('renders active math-tier badge and worker-busy indicator across precision tiers', () => {
+  it('renders location pill with math-tier status dot, worker-busy indicator, and inspector tier badge across precision tiers', () => {
     const { getByTestId, queryByTestId } = render(<ApeironHUD />);
 
-    expect(getByTestId('hud-math-tier-badge').textContent).toBe('F32');
+    const pill = getByTestId('hud-location-pill');
+    expect(pill.textContent).toContain('Mandelbrot');
+    expect(pill.textContent).not.toContain('1.50');
+    expect(getByTestId('hud-topbar-zoom').textContent).toContain('Zoom');
+    expect(getByTestId('hud-topbar-zoom').textContent).toContain('1.50');
+    expect(getByTestId('hud-math-tier-dot').getAttribute('data-math-mode')).toBe('0');
+    expect(pill.title).toContain('F32');
     expect(queryByTestId('hud-worker-busy')).toBeNull();
+    expect(queryByTestId('hud-share-url-btn')).toBeNull();
+
+    // Open Math & Coordinates Inspector to verify full tier badge
+    fireEvent.click(pill);
+    expect(getByTestId('hud-math-inspector')).not.toBeNull();
+    expect(getByTestId('hud-math-tier-badge').textContent).toBe('F32');
 
     act(() => {
       viewportStore.setState({
@@ -64,6 +74,7 @@ describe('ApeironHUD Deep-Zoom Controls & Bookmarks', () => {
         zoomExp: floatExpFromNumber(5e-6),
       });
     });
+    expect(getByTestId('hud-math-tier-dot').getAttribute('data-math-mode')).toBe('1');
     expect(getByTestId('hud-math-tier-badge').textContent).toBe('DS');
 
     act(() => {
@@ -74,6 +85,8 @@ describe('ApeironHUD Deep-Zoom Controls & Bookmarks', () => {
         isWorkerBusy: true,
       });
     });
+    expect(getByTestId('hud-math-tier-dot').getAttribute('data-math-mode')).toBe('3');
+    expect(getByTestId('hud-math-tier-dot').classList.contains('is-busy')).toBe(true);
     expect(getByTestId('hud-math-tier-badge').textContent).toBe('Perturb F32');
     expect(getByTestId('hud-worker-busy')).not.toBeNull();
     // Already has a deep orbit (panning/rebasing), so the full-screen loading overlay must stay hidden
@@ -98,13 +111,34 @@ describe('ApeironHUD Deep-Zoom Controls & Bookmarks', () => {
         isWorkerBusy: false,
       });
     });
+    expect(getByTestId('hud-math-tier-dot').getAttribute('data-math-mode')).toBe('2');
+    expect(getByTestId('hud-math-tier-dot').classList.contains('is-busy')).toBe(false);
     expect(getByTestId('hud-math-tier-badge').textContent).toBe('Perturb Exp');
     expect(queryByTestId('hud-worker-busy')).toBeNull();
     expect(queryByTestId('hud-orbit-loading-overlay')).toBeNull();
+
+    // Plane label updates for Julia, Multibrot, and 4D Slice
+    act(() => {
+      viewportStore.setState({ sliceAngle: Math.PI / 2, exponent: 2.0 });
+    });
+    expect(pill.textContent).toContain('Julia');
+
+    act(() => {
+      viewportStore.setState({ sliceAngle: 0, exponent: 3.0 });
+    });
+    expect(pill.textContent).toContain('Multibrot');
+
+    act(() => {
+      viewportStore.setState({ sliceAngle: 0.5, exponent: 2.0 });
+    });
+    expect(pill.textContent).toContain('4D Slice');
   });
 
   it('locks fixed focus coordinate and text entry below 1e-12 while keeping active focus and zoom scrubbable', () => {
     const { container, getByTestId, queryByTestId } = render(<ApeironHUD />);
+
+    // Open Math & Coordinates Inspector
+    fireEvent.click(getByTestId('hud-location-pill'));
 
     // At shallow zoom: no lock notes, no full-precision toggle, double-click text edit enabled
     expect(queryByTestId('hud-full-precision-toggle')).toBeNull();
@@ -156,6 +190,7 @@ describe('ApeironHUD Deep-Zoom Controls & Bookmarks', () => {
 
   it('scales focus scrubbing proportionally to viewport zoom across shallow and deep zooms', () => {
     const { getByTestId, queryByTestId } = render(<ApeironHUD />);
+    fireEvent.click(getByTestId('hud-location-pill'));
 
     // 1) Shallow Mandelbrot (zoom = 1.5): 1 wheel tick up = +0.025 NDC => +0.0375 in C
     const focusCRow = getByTestId('hud-focus-c');
@@ -226,16 +261,26 @@ describe('ApeironHUD Deep-Zoom Controls & Bookmarks', () => {
     applyDeepZoomPreset(abyssal);
 
     const { getByTestId } = render(<ApeironHUD />);
+    // Inline top-bar zoom scrubber works directly without opening the Math Inspector
+    const topBarZoomScrubber = getByTestId('hud-topbar-zoom').querySelector(
+      '[title="Drag to adjust, scroll to adjust"]',
+    )!;
+    expect(topBarZoomScrubber).not.toBeNull();
+    const initialLog10 = floatExpLog10(viewportStore.getState().zoomExp);
+    fireEvent.wheel(topBarZoomScrubber, { deltaY: -100 });
+    expect(floatExpLog10(viewportStore.getState().zoomExp)).toBeCloseTo(initialLog10 + 0.1, 5);
+
+    fireEvent.click(getByTestId('hud-location-pill'));
     const zoomScrubber = getByTestId('hud-zoom').querySelector(
       '[title="Drag to adjust, scroll to adjust"]',
     )!;
     expect(zoomScrubber).not.toBeNull();
 
-    const initialLog10 = floatExpLog10(viewportStore.getState().zoomExp);
+    const afterTopBarLog10 = floatExpLog10(viewportStore.getState().zoomExp);
 
     // Wheel up 1 tick => +0.1 in log10(zoom)
     fireEvent.wheel(zoomScrubber, { deltaY: -100 });
-    expect(floatExpLog10(viewportStore.getState().zoomExp)).toBeCloseTo(initialLog10 + 0.1, 5);
+    expect(floatExpLog10(viewportStore.getState().zoomExp)).toBeCloseTo(afterTopBarLog10 + 0.1, 5);
     expect(viewportStore.getState().anchorCr).toBe(abyssal.anchorCr);
 
     // Pointer drag -50px => -0.5 in log10(zoom) from current
@@ -251,28 +296,50 @@ describe('ApeironHUD Deep-Zoom Controls & Bookmarks', () => {
     expect(viewportStore.getState().anchorCr).toBe(abyssal.anchorCr);
   });
 
-  it('synchronously serializes and copies share URL while updating history.replaceState', () => {
-    const abyssal = DEEP_ZOOM_PRESETS.find((p) => p.id === 'misiurewicz-antenna-400')!;
-    applyDeepZoomPreset(abyssal);
+  it('manages Math Inspector, Mobile Dock, and mutual popover exclusivity cleanly', () => {
+    const { getByTestId, queryByTestId, queryByRole } = render(<ApeironHUD />);
 
-    const { getByTestId } = render(<ApeironHUD />);
-    const shareBtn = getByTestId('hud-share-url-btn');
-    fireEvent.click(shareBtn);
+    expect(getByTestId('hud-mobile-dock')).not.toBeNull();
+    expect(queryByTestId('hud-math-inspector')).toBeNull();
 
-    expect(replaceStateSpy).toHaveBeenCalledTimes(1);
-    const hashArg = replaceStateSpy.mock.calls[0][2] as string;
-    expect(hashArg.startsWith('#')).toBe(true);
+    // Open Math Inspector via mobile dock button
+    fireEvent.click(getByTestId('hud-mobile-math-btn'));
+    expect(getByTestId('hud-math-inspector')).not.toBeNull();
 
-    expect(writeTextMock).toHaveBeenCalledTimes(1);
-    const copiedUrl = writeTextMock.mock.calls[0][0] as string;
-    expect(copiedUrl.endsWith(hashArg)).toBe(true);
-    expect(shareBtn.textContent).toBe('✓');
+    // Opening Controls via mobile dock closes Math Inspector
+    fireEvent.click(getByTestId('hud-mobile-settings-btn'));
+    expect(queryByTestId('hud-math-inspector')).toBeNull();
+    expect(queryByRole('tab', { name: 'Color' })).not.toBeNull();
 
-    // Verify the copied hash deserializes back to 1e-400
-    viewportStore.getState().setAnchorsAndDeltas('0', '0', '0', '0', 0, 0, 0, 0, 1.5, 0, 2.0);
-    expect(deserializeState(hashArg)).toBe(true);
-    expect(viewportStore.getState().anchorCr).toBe('-2.0');
-    expect(viewportStore.getState().zoomExp.exp).toBe(abyssal.zoomExp.exp);
+    // Opening Landmark via mobile dock closes Controls
+    fireEvent.click(getByTestId('hud-mobile-landmark-btn'));
+    expect(queryByRole('tab', { name: 'Color' })).toBeNull();
+    expect(getByTestId('hud-landmark-popover')).not.toBeNull();
+
+    // Opening Atlas via mobile dock closes Landmark
+    fireEvent.click(getByTestId('hud-mobile-bookmarks-btn'));
+    expect(queryByTestId('hud-landmark-popover')).toBeNull();
+    expect(getByTestId('bookmarks-navigator')).not.toBeNull();
+
+    // Dismissing Math Inspector via Escape and outside pointerdown
+    fireEvent.click(getByTestId('hud-location-pill'));
+    expect(queryByTestId('bookmarks-navigator')).toBeNull();
+    expect(getByTestId('hud-math-inspector')).not.toBeNull();
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(queryByTestId('hud-math-inspector')).toBeNull();
+
+    fireEvent.click(getByTestId('hud-location-pill'));
+    expect(getByTestId('hud-math-inspector')).not.toBeNull();
+    fireEvent.pointerDown(document.body);
+    expect(queryByTestId('hud-math-inspector')).toBeNull();
+
+    // Mobile Landmark button disables outside pure Mandelbrot planar mode
+    const mobileLandmarkBtn = getByTestId('hud-mobile-landmark-btn') as HTMLButtonElement;
+    expect(mobileLandmarkBtn.disabled).toBe(false);
+    act(() => {
+      viewportStore.setState({ sliceAngle: Math.PI / 2 });
+    });
+    expect(mobileLandmarkBtn.disabled).toBe(true);
   });
 
   it('opens the full-screen BookmarksNavigator via HUD button, closes mutually with Settings, and applies a selected preset', () => {
@@ -575,12 +642,26 @@ describe('ApeironHUD Deep-Zoom Controls & Bookmarks', () => {
     expect(getByTestId('hud-nucleus-status').textContent).toContain('No spiral center in view');
   });
 
-  it('toggles clean fullscreen (Zen mode) via button, H key, and Escape while ignoring input focus', () => {
-    const { container, getByTestId, queryByTestId } = render(<ApeironHUD />);
+  it('toggles clean fullscreen (Zen mode) via button, H key, and Escape while preserving slotted viewport children', () => {
+    const onMount = vi.fn();
+    const TrackedChild = () => {
+      useEffect(() => {
+        onMount();
+      }, []);
+      return <div data-testid="slotted-viewport" />;
+    };
+    const { container, getByTestId, queryByTestId } = render(
+      <ApeironHUD>
+        <TrackedChild />
+      </ApeironHUD>,
+    );
 
-    // Default: docked top bar visible, Zen exit button absent
+    // Default: docked top bar and mobile dock visible, Zen exit button absent
     expect(container.querySelector('.hud-panel')).not.toBeNull();
+    expect(getByTestId('hud-mobile-dock')).not.toBeNull();
+    expect(getByTestId('slotted-viewport')).not.toBeNull();
     expect(queryByTestId('hud-zen-exit-btn')).toBeNull();
+    expect(onMount).toHaveBeenCalledTimes(1);
 
     // Open settings drawer, then enter Zen mode via top-bar button
     fireEvent.click(getByTestId('hud-settings-btn'));
@@ -589,14 +670,18 @@ describe('ApeironHUD Deep-Zoom Controls & Bookmarks', () => {
     fireEvent.click(getByTestId('hud-zen-toggle-btn'));
     expect(viewportStore.getState().isHudHidden).toBe(true);
     expect(container.querySelector('.hud-panel')).toBeNull();
+    expect(queryByTestId('hud-mobile-dock')).toBeNull();
     expect(container.querySelector('.hud-settings-panel')).toBeNull();
+    expect(getByTestId('slotted-viewport')).not.toBeNull();
     expect(getByTestId('hud-zen-exit-btn')).not.toBeNull();
 
-    // Clicking the floating Zen exit button restores the docked top bar
+    // Clicking the floating Zen exit button restores both docked bars without remounting children
     fireEvent.click(getByTestId('hud-zen-exit-btn'));
     expect(viewportStore.getState().isHudHidden).toBe(false);
     expect(container.querySelector('.hud-panel')).not.toBeNull();
+    expect(getByTestId('hud-mobile-dock')).not.toBeNull();
     expect(queryByTestId('hud-zen-exit-btn')).toBeNull();
+    expect(onMount).toHaveBeenCalledTimes(1);
 
     // Pressing H toggles Zen mode on, Escape exits it
     fireEvent.keyDown(window, { key: 'h' });
@@ -721,6 +806,7 @@ describe('ApeironHUD Deep-Zoom Controls & Bookmarks', () => {
 
   it('records navigation history on ScrubbableNumber double-click text edit commit', () => {
     const { getByTestId } = render(<ApeironHUD />);
+    fireEvent.click(getByTestId('hud-location-pill'));
     const focusCRow = getByTestId('hud-focus-c');
     const cReScrubber = focusCRow.querySelectorAll('[title*="double-click to edit"]')[0];
 

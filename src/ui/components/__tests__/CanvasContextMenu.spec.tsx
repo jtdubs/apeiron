@@ -287,4 +287,130 @@ describe('CanvasContextMenu & Right-Click Landmark Targeting', () => {
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(viewportStore.getState().isHudHidden).toBe(false);
   });
+
+  it('opens on single-finger touch long-press in pure Mandelbrot planar mode and cancels on drag or pinch', () => {
+    vi.useFakeTimers();
+    try {
+      const findNucleusSpy = vi.spyOn(engineBridge, 'findNucleus').mockResolvedValue(undefined);
+      const { container, getByTestId, queryByTestId } = render(<ApeironViewport />);
+      const canvas = container.querySelector('canvas')!;
+      mockCanvasRect(canvas);
+
+      // 1) Long-press at (700, 150) with sub-8px capacitive jitter => ndc (0.5, 0.5) without panning
+      fireEvent.pointerDown(canvas, {
+        pointerId: 10,
+        pointerType: 'touch',
+        clientX: 700,
+        clientY: 150,
+      });
+      fireEvent.pointerMove(canvas, {
+        pointerId: 10,
+        pointerType: 'touch',
+        clientX: 704,
+        clientY: 152,
+      });
+      expect(viewportStore.getState().deltaCr).toBe(0);
+      expect(viewportStore.getState().deltaCi).toBe(0);
+      act(() => {
+        vi.advanceTimersByTime(449);
+      });
+      expect(queryByTestId('canvas-context-menu')).toBeNull();
+
+      act(() => {
+        vi.advanceTimersByTime(1);
+      });
+      expect(getByTestId('canvas-context-menu')).not.toBeNull();
+      expect(viewportStore.getState().interactionState).toBe('STATIC');
+      expect(viewportStore.getState().deltaCr).toBe(0);
+      expect(viewportStore.getState().deltaCi).toBe(0);
+
+      // Subsequent pointerUp does not record a spurious pan or reopen
+      fireEvent.pointerUp(canvas, {
+        pointerId: 10,
+        pointerType: 'touch',
+        clientX: 700,
+        clientY: 150,
+      });
+      fireEvent.click(getByTestId('ctx-snap-nucleus'));
+      expect(findNucleusSpy).toHaveBeenCalledTimes(1);
+      expect(findNucleusSpy).toHaveBeenCalledWith({ x: 0.5, y: 0.5 });
+
+      // 2) Dragging > 8px cancels long-press
+      fireEvent.pointerDown(canvas, {
+        pointerId: 11,
+        pointerType: 'touch',
+        clientX: 400,
+        clientY: 200,
+      });
+      fireEvent.pointerMove(canvas, {
+        pointerId: 11,
+        pointerType: 'touch',
+        clientX: 420,
+        clientY: 200,
+      });
+      act(() => {
+        vi.advanceTimersByTime(500);
+      });
+      expect(queryByTestId('canvas-context-menu')).toBeNull();
+      fireEvent.pointerUp(canvas, {
+        pointerId: 11,
+        pointerType: 'touch',
+        clientX: 420,
+        clientY: 200,
+      });
+
+      // 3) Adding a second finger (pinch) cancels long-press
+      fireEvent.pointerDown(canvas, {
+        pointerId: 12,
+        pointerType: 'touch',
+        clientX: 400,
+        clientY: 200,
+      });
+      fireEvent.pointerDown(canvas, {
+        pointerId: 13,
+        pointerType: 'touch',
+        clientX: 460,
+        clientY: 200,
+      });
+      act(() => {
+        vi.advanceTimersByTime(500);
+      });
+      expect(queryByTestId('canvas-context-menu')).toBeNull();
+      fireEvent.pointerUp(canvas, {
+        pointerId: 12,
+        pointerType: 'touch',
+        clientX: 400,
+        clientY: 200,
+      });
+      fireEvent.pointerUp(canvas, {
+        pointerId: 13,
+        pointerType: 'touch',
+        clientX: 460,
+        clientY: 200,
+      });
+
+      // 4) Suppressed in Julia mode
+      act(() => {
+        viewportStore.setState({ sliceAngle: Math.PI / 2 });
+      });
+      fireEvent.pointerDown(canvas, {
+        pointerId: 14,
+        pointerType: 'touch',
+        clientX: 400,
+        clientY: 200,
+      });
+      act(() => {
+        vi.advanceTimersByTime(500);
+      });
+      expect(queryByTestId('canvas-context-menu')).toBeNull();
+      fireEvent.pointerUp(canvas, {
+        pointerId: 14,
+        pointerType: 'touch',
+        clientX: 400,
+        clientY: 200,
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

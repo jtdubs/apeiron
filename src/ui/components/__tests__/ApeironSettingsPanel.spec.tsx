@@ -59,6 +59,7 @@ describe('ApeironSettingsPanel Visual Craft Controls', () => {
     expect(viewTab.getAttribute('aria-selected')).toBe('true');
     expect(getByText('Camera')).not.toBeNull();
     expect(getByText('Render Mode')).not.toBeNull();
+    expect(getByTestId('settings-math-tier-badge')).not.toBeNull();
     expect(getByRole('group', { name: 'Projection' })).not.toBeNull();
     expect(getByRole('group', { name: 'Anti-Aliasing' })).not.toBeNull();
     expect(getByRole('group', { name: 'Live Preview AA' })).not.toBeNull();

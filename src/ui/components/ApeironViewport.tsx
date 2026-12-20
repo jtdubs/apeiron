@@ -193,6 +193,22 @@ export const ApeironViewport: React.FC = () => {
       syncCursor();
     };
 
+    const LONG_PRESS_DELAY_MS = 450;
+    const LONG_PRESS_MOVE_TOLERANCE_PX = 8;
+    let longPressTimerId: number | null = null;
+    let longPressPointerId: number | null = null;
+    let longPressStartX = 0;
+    let longPressStartY = 0;
+    let longPressTriggered = false;
+
+    const clearLongPressTimer = () => {
+      if (longPressTimerId !== null) {
+        window.clearTimeout(longPressTimerId);
+        longPressTimerId = null;
+      }
+      longPressPointerId = null;
+    };
+
     const getPointersMetrics = () => {
       if (activePointers.size === 0) return null;
       let cx = 0;
@@ -230,8 +246,11 @@ export const ApeironViewport: React.FC = () => {
         lastAngle = metrics.angle;
       }
 
-      // Touching a second finger during box-zoom cancels the box immediately
+      // Touching a second finger cancels any pending long-press or box-zoom
       // and hands off cleanly to 2-finger pinch-zoom.
+      if (activePointers.size >= 2) {
+        clearLongPressTimer();
+      }
       if (boxZoomActive && activePointers.size >= 2) {
         cancelBoxZoom(false);
         viewportStore.getState().setInteractionState('INTERACT_SAFE');
@@ -241,6 +260,8 @@ export const ApeironViewport: React.FC = () => {
 
       if (activePointers.size === 1) {
         pointerDidMutateViewport = false;
+        longPressTriggered = false;
+        clearLongPressTimer();
         const s = viewportStore.getState();
         const isExpmap = s.projectionMode === 'expmap';
         const isSliceRotate =
@@ -276,6 +297,57 @@ export const ApeironViewport: React.FC = () => {
         if (isSliceRotate) {
           isMiddleMouseDragging = true;
         }
+
+        if (
+          e.pointerType === 'touch' &&
+          isPureMandelbrotPlane(s.exponent, s.sliceAngle) &&
+          s.projectionMode === 'planar'
+        ) {
+          longPressPointerId = e.pointerId;
+          longPressStartX = e.clientX;
+          longPressStartY = e.clientY;
+          longPressTimerId = window.setTimeout(() => {
+            longPressTimerId = null;
+            if (
+              !isMounted ||
+              activePointers.size !== 1 ||
+              longPressPointerId === null ||
+              !activePointers.has(longPressPointerId) ||
+              pointerDidMutateViewport
+            ) {
+              longPressPointerId = null;
+              return;
+            }
+            const cur = viewportStore.getState();
+            if (
+              !isPureMandelbrotPlane(cur.exponent, cur.sliceAngle) ||
+              cur.projectionMode !== 'planar'
+            ) {
+              longPressPointerId = null;
+              return;
+            }
+            const rect = canvas.getBoundingClientRect();
+            if (rect.width <= 0 || rect.height <= 0) {
+              longPressPointerId = null;
+              return;
+            }
+            const pid = longPressPointerId;
+            longPressPointerId = null;
+            longPressTriggered = true;
+            activePointers.delete(pid);
+            try {
+              canvas.releasePointerCapture(pid);
+            } catch {
+              /* ignore */
+            }
+            if (heldRollKeys.size === 0) {
+              cur.setInteractionState('STATIC');
+            }
+            const ndcX = ((longPressStartX - rect.left) / rect.width) * 2.0 - 1.0;
+            const ndcY = -(((longPressStartY - rect.top) / rect.height) * 2.0 - 1.0);
+            contextMenuRef.current?.open(longPressStartX, longPressStartY, ndcX, ndcY);
+          }, LONG_PRESS_DELAY_MS);
+        }
       }
 
       viewportStore.getState().setInteractionState('INTERACT_SAFE');
@@ -285,6 +357,16 @@ export const ApeironViewport: React.FC = () => {
     const onPointerMove = (e: PointerEvent) => {
       if (!activePointers.has(e.pointerId)) return;
       activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+      if (longPressTimerId !== null && e.pointerId === longPressPointerId) {
+        if (
+          Math.hypot(e.clientX - longPressStartX, e.clientY - longPressStartY) <=
+          LONG_PRESS_MOVE_TOLERANCE_PX
+        ) {
+          return;
+        }
+        clearLongPressTimer();
+      }
 
       if (boxZoomActive) {
         if (e.pointerId !== boxZoomPointerId) return;
@@ -384,6 +466,14 @@ export const ApeironViewport: React.FC = () => {
     };
 
     const finishPointer = (e: PointerEvent, commitBoxZoom: boolean) => {
+      if (e.pointerId === longPressPointerId) {
+        clearLongPressTimer();
+      }
+      if (longPressTriggered) {
+        longPressTriggered = false;
+        activePointers.delete(e.pointerId);
+        return;
+      }
       if (boxZoomActive && e.pointerId === boxZoomPointerId) {
         if (commitBoxZoom) {
           const minPx = getBoxZoomMinPx(boxZoomPointerType);
@@ -1301,6 +1391,7 @@ export const ApeironViewport: React.FC = () => {
       if (wheelTimeoutId) window.clearTimeout(wheelTimeoutId);
       if (wheelHistoryTimeoutId !== null) window.clearTimeout(wheelHistoryTimeoutId);
       if (resizeTimeoutId) window.clearTimeout(resizeTimeoutId);
+      clearLongPressTimer();
 
       unsubViewport();
       unsubRender();

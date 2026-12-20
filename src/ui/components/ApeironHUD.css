@@ -12,7 +12,8 @@
   position: relative;
   user-select: none;
   background-color: #141419;
-  padding: 12px 24px;
+  padding: 5px 16px;
+  min-height: 44px;
   border-bottom: 1px solid rgba(255, 255, 255, 0.12);
   color: #fff;
   font-family:
@@ -21,13 +22,11 @@
     sans-serif;
   width: 100%;
   box-sizing: border-box;
-
-  /* Desktop Layout */
   display: flex;
   flex-direction: row;
   align-items: center;
-  justify-content: center;
-  gap: clamp(12px, 2vw, 24px);
+  justify-content: space-between;
+  gap: 12px;
   white-space: nowrap;
 }
 
@@ -43,85 +42,164 @@
   z-index: 24;
 }
 
-.hud-equation {
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  font-size: clamp(14px, 1.5vw, 18px);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  padding-left: clamp(12px, 2vw, 24px);
-  padding-right: clamp(12px, 2vw, 24px);
-  border-left: 1px solid rgba(255, 255, 255, 0.1);
-  border-right: 1px solid rgba(255, 255, 255, 0.1);
+.hud-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
 }
 
-.hud-mobile-bottom-row {
-  display: contents;
-}
-
-.hud-lens {
+/* Left Group: Location Pill + Inline Scrubbable Zoom */
+.hud-left {
   display: flex;
   align-items: center;
-  gap: 16px;
-  flex: 1;
-  max-width: 400px;
-  justify-content: center;
+  gap: 10px;
+  min-width: 0;
 }
 
-.hud-lens-controls {
-  display: flex;
-  flex-direction: column;
+.hud-topbar-zoom {
+  display: inline-flex;
   align-items: center;
-  width: clamp(120px, 100%, 200px);
-  margin: 0 8px;
-}
-
-.hud-lens-labels {
-  display: flex;
-  justify-content: space-between;
-  width: 100%;
-  margin-bottom: 6px;
-}
-
-.hud-coordinates {
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  font-size: clamp(11px, 1vw, 13px);
+  gap: 6px;
+  font-size: 12px;
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  gap: 4px;
-  color: #d1d5db;
+  font-variant-numeric: tabular-nums;
+  color: #e2e8f0;
+  flex-shrink: 0;
 }
 
+.hud-topbar-zoom-label {
+  font-family:
+    system-ui,
+    -apple-system,
+    sans-serif;
+  font-size: 11px;
+  font-weight: 500;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: #94a3b8;
+}
+
+/* Interactive Location & Busy Pill */
+.hud-location-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 5px 11px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background-color: rgba(255, 255, 255, 0.05);
+  color: #f1f5f9;
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition:
+    background-color 0.15s,
+    border-color 0.15s;
+}
+
+.hud-location-pill:hover {
+  background-color: rgba(255, 255, 255, 0.1);
+  border-color: rgba(255, 255, 255, 0.24);
+}
+
+.hud-location-pill.is-active {
+  background-color: rgba(79, 70, 229, 0.28);
+  border-color: rgba(129, 140, 248, 0.6);
+  color: #fff;
+}
+
+.hud-status-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background-color: #94a3b8;
+  transition:
+    background-color 0.2s,
+    box-shadow 0.2s;
+}
+
+.hud-status-dot.tier-0 {
+  background-color: #94a3b8;
+}
+
+.hud-status-dot.tier-1 {
+  background-color: #38bdf8;
+  box-shadow: 0 0 6px rgba(56, 189, 248, 0.55);
+}
+
+.hud-status-dot.tier-3 {
+  background-color: #34d399;
+  box-shadow: 0 0 6px rgba(52, 211, 153, 0.55);
+}
+
+.hud-status-dot.tier-2 {
+  background-color: #a78bfa;
+  box-shadow: 0 0 6px rgba(167, 139, 250, 0.6);
+}
+
+.hud-status-dot.is-busy {
+  background-color: #fbbf24;
+  box-shadow: 0 0 8px rgba(251, 191, 36, 0.9);
+  animation: hud-pulse 1s ease-in-out infinite;
+}
+
+.hud-location-plane {
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+
+.hud-location-chevron {
+  color: #94a3b8;
+  flex-shrink: 0;
+  transition: transform 0.15s ease;
+}
+
+.hud-location-chevron.is-open {
+  transform: rotate(180deg);
+}
+
+/* Top Bar Actions */
 .hud-actions {
   display: flex;
   margin-left: auto;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
+  flex-shrink: 0;
 }
 
 .hud-icon-btn {
-  width: 40px;
-  height: 40px;
+  width: 34px;
+  height: 34px;
   padding: 0;
   border-radius: 50%;
-  border: 1px solid rgba(255, 255, 255, 0.2);
+  border: 1px solid rgba(255, 255, 255, 0.18);
   cursor: pointer;
   background-color: transparent;
-  color: white;
-  font-size: 20px;
+  color: #e2e8f0;
   display: flex;
   align-items: center;
   justify-content: center;
   line-height: 1;
   flex-shrink: 0;
   transition:
-    background-color 0.2s,
+    background-color 0.18s,
+    border-color 0.18s,
+    color 0.18s,
     transform 0.1s;
 }
 
 .hud-icon-btn:hover {
   background-color: rgba(255, 255, 255, 0.1);
+  color: #fff;
 }
 
 .hud-icon-btn:active {
@@ -135,10 +213,17 @@
 
 .hud-icon-btn:disabled:hover {
   background-color: transparent;
+  color: #e2e8f0;
 }
 
 .hud-icon-btn:disabled:active {
   transform: none;
+}
+
+.hud-icon-btn.is-active {
+  background-color: rgba(79, 70, 229, 0.35);
+  border-color: rgba(129, 140, 248, 0.65);
+  color: #fff;
 }
 
 .hud-icon-btn.hud-zen-exit-btn {
@@ -146,6 +231,8 @@
   top: 12px;
   right: 12px;
   z-index: 2000;
+  width: 38px;
+  height: 38px;
   background-color: rgba(20, 20, 25, 0.85);
   border-color: rgba(255, 255, 255, 0.22);
   opacity: 0.35;
@@ -161,28 +248,135 @@
   background-color: #141419;
 }
 
-.hud-mobile-only {
-  display: none;
+/* Math & Coordinates Inspector Popover */
+.hud-math-inspector {
+  position: absolute;
+  top: calc(100% + 10px);
+  left: 16px;
+  pointer-events: auto;
+  background-color: rgba(20, 20, 25, 0.9);
+  backdrop-filter: blur(12px);
+  padding: 16px 18px;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: #fff;
+  font-family:
+    system-ui,
+    -apple-system,
+    sans-serif;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  width: min(380px, calc(100vw - 32px));
+  box-sizing: border-box;
+  z-index: 25;
 }
 
+.hud-inspector-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.hud-inspector-title {
+  font-size: 12px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: #e2e8f0;
+}
+
+.hud-inspector-header-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.hud-lens {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+}
+
+.hud-lens-controls {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 100%;
+}
+
+.hud-lens-labels {
+  display: flex;
+  justify-content: space-between;
+  width: 100%;
+  margin-bottom: 4px;
+}
+
+.hud-equation {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 4px;
+  font-size: 16px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+.hud-coordinates {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  font-size: 12.5px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  gap: 8px;
+  color: #d1d5db;
+}
+
+.hud-coord-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 8px;
+}
+
+.hud-coord-label {
+  color: #94a3b8;
+  width: 68px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.hud-coord-values {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+/* Settings Drawer Popover */
 .hud-settings-panel {
   position: absolute;
-  top: calc(100% + 12px);
-  right: 12px;
+  top: calc(100% + 10px);
+  right: 16px;
   pointer-events: auto;
-  background-color: rgba(20, 20, 25, 0.85);
+  background-color: rgba(20, 20, 25, 0.9);
   backdrop-filter: blur(12px);
   padding: 16px 20px;
-  border-radius: 16px;
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
   color: #fff;
   font-family: system-ui, sans-serif;
-  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.5);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
   display: flex;
   flex-direction: column;
   gap: 16px;
   width: clamp(276px, 90vw, 312px);
-  z-index: 20;
+  box-sizing: border-box;
+  z-index: 25;
 }
 
 .hud-settings-select {
@@ -209,132 +403,6 @@
   color: #ccc;
 }
 
-/* Mobile overrides - Keep the docked bar single-row and drop details down as an overlay */
-@container (max-width: 768px) {
-  .hud-panel {
-    display: grid;
-    grid-template-columns: 1fr auto;
-    grid-template-rows: auto;
-    grid-template-areas: 'lens actions';
-    padding: 12px;
-    gap: 12px;
-    justify-content: stretch;
-    align-items: center;
-  }
-
-  .hud-mobile-bottom-row {
-    display: none;
-    position: absolute;
-    top: 100%;
-    left: 0;
-    right: 0;
-    z-index: 15;
-    background-color: #141419;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.12);
-    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
-    padding: 10px 12px;
-    gap: 12px;
-    box-sizing: border-box;
-  }
-
-  .is-expanded .hud-mobile-bottom-row {
-    display: grid;
-    grid-template-columns: auto 1fr;
-    align-items: center;
-  }
-
-  .hud-lens {
-    grid-area: lens;
-    justify-content: center;
-    max-width: none;
-  }
-
-  .hud-lens-controls {
-    width: 100%;
-    padding: 0 8px;
-  }
-
-  .hud-actions {
-    grid-area: actions;
-    justify-self: end;
-    margin-left: auto;
-    gap: 4px;
-  }
-
-  .hud-icon-btn {
-    width: 34px;
-    height: 34px;
-  }
-
-  .hud-mobile-only {
-    display: flex;
-  }
-
-  .hud-equation {
-    padding-left: 0;
-    padding-right: 12px;
-    padding-bottom: 0;
-    border-left: none;
-    border-right: 1px solid rgba(255, 255, 255, 0.1);
-    margin: 0;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-  }
-
-  .hud-coordinates {
-    display: flex;
-    border: none;
-    padding-left: 12px;
-    margin: 0;
-    align-items: flex-start;
-  }
-
-  .hud-desktop-only {
-    display: none !important;
-  }
-
-  .hud-settings-section:last-of-type {
-    border-bottom: none;
-    padding-bottom: 0;
-  }
-}
-
-@container (max-width: 480px) {
-  .is-expanded .hud-mobile-bottom-row {
-    /* If viewport is really small, stack equation and coords */
-    grid-template-columns: 1fr;
-  }
-
-  .hud-equation {
-    border-left: none;
-    border-right: none;
-    padding-left: 0;
-    padding-right: 0;
-    padding-bottom: 8px;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.05);
-  }
-
-  .hud-coordinates {
-    padding-left: 0;
-    align-items: center;
-  }
-
-  .hud-settings-panel {
-    right: 12px;
-  }
-
-  .hud-icon-btn {
-    width: 30px;
-    height: 30px;
-  }
-
-  .hud-tier-badge {
-    padding: 3px 6px;
-    font-size: 10px;
-  }
-}
-
 .hud-settings-header {
   margin: 0;
   font-size: 14px;
@@ -348,7 +416,7 @@
 .hud-settings-section {
   margin-bottom: 0;
   border-bottom: 1px solid rgba(255, 255, 255, 0.1);
-  padding-bottom: 16px;
+  padding-bottom: 14px;
 }
 
 .hud-settings-section:last-child {
@@ -362,6 +430,7 @@
   color: #94a3b8;
   margin-bottom: 6px;
   text-transform: uppercase;
+  letter-spacing: 0.04em;
 }
 
 .hud-settings-flex-row {
@@ -445,24 +514,13 @@
   padding: 6px 10px;
 }
 
-.hud-icon-btn.is-active {
-  background-color: rgba(79, 70, 229, 0.35);
-  border-color: rgba(129, 140, 248, 0.65);
-}
-
-.hud-icon-btn.is-copied {
-  background-color: rgba(16, 185, 129, 0.25);
-  border-color: rgba(52, 211, 153, 0.7);
-  color: #6ee7b7;
-}
-
 .hud-tier-badge {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 4px 10px;
+  padding: 2px 8px;
   border-radius: 999px;
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 600;
   letter-spacing: 0.04em;
   text-transform: uppercase;
@@ -600,31 +658,28 @@
 }
 
 .hud-full-precision-panel {
-  pointer-events: auto;
-  margin-top: 8px;
-  width: min(680px, calc(100vw - 24px));
-  background-color: rgba(20, 20, 25, 0.92);
-  backdrop-filter: blur(12px);
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  border-radius: 12px;
-  padding: 12px 16px;
+  margin-top: 10px;
+  width: 100%;
+  background-color: rgba(0, 0, 0, 0.32);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 10px;
+  padding: 10px 12px;
   color: #e2e8f0;
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
   box-sizing: border-box;
-  z-index: 25;
 }
 
 .hud-full-precision-header {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  margin-bottom: 10px;
+  gap: 8px;
+  margin-bottom: 8px;
 }
 
 .hud-precision-grid {
   display: grid;
   grid-template-columns: auto 1fr;
-  gap: 6px 12px;
+  gap: 6px 10px;
   align-items: start;
   font-size: 11px;
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
@@ -725,19 +780,13 @@
   opacity: 1;
 }
 
-.hud-landmark-anchor {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-}
-
 .hud-landmark-popover {
   position: absolute;
   top: calc(100% + 10px);
-  right: 0;
+  right: 16px;
   min-width: 264px;
   padding: 6px;
-  border-radius: 10px;
+  border-radius: 12px;
   background-color: rgba(20, 20, 25, 0.92);
   backdrop-filter: blur(12px);
   border: 1px solid rgba(255, 255, 255, 0.14);
@@ -755,9 +804,9 @@
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 8px 10px;
+  padding: 9px 12px;
   border: none;
-  border-radius: 6px;
+  border-radius: 8px;
   background: transparent;
   color: #e2e8f0;
   font-size: 13px;
@@ -815,6 +864,130 @@
   color: #fff;
 }
 
+/* Mobile Docked Bottom Bar (hidden on desktop) */
+.hud-mobile-dock {
+  display: none;
+}
+
+.hud-dock-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-height: 44px;
+  padding: 4px 6px;
+  border: none;
+  border-radius: 10px;
+  background: transparent;
+  color: #94a3b8;
+  font-size: 10.5px;
+  font-weight: 500;
+  font-family:
+    system-ui,
+    -apple-system,
+    sans-serif;
+  cursor: pointer;
+  transition:
+    background-color 0.15s,
+    color 0.15s;
+}
+
+.hud-dock-btn:hover:not(:disabled) {
+  color: #f1f5f9;
+  background-color: rgba(255, 255, 255, 0.06);
+}
+
+.hud-dock-btn.is-active {
+  color: #fff;
+  background-color: rgba(79, 70, 229, 0.3);
+}
+
+.hud-dock-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+/* Mobile Layout (<= 768px): Slim Top Readout + Docked Bottom Bar + Bottom Sheets */
+@container (max-width: 768px) {
+  .hud-panel {
+    padding: 4px 10px;
+    min-height: 40px;
+    gap: 8px;
+  }
+
+  .hud-location-pill {
+    padding: 4px 10px;
+    font-size: 12px;
+    gap: 6px;
+  }
+
+  .hud-left {
+    gap: 8px;
+  }
+
+  .hud-topbar-zoom {
+    gap: 4px;
+    font-size: 11.5px;
+  }
+
+  .hud-topbar-zoom-label {
+    font-size: 10px;
+  }
+
+  .hud-icon-btn {
+    width: 32px;
+    height: 32px;
+  }
+
+  .hud-desktop-only {
+    display: none !important;
+  }
+
+  .hud-mobile-dock {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 4px;
+    flex: 0 0 auto;
+    width: 100%;
+    background-color: #141419;
+    border-top: 1px solid rgba(255, 255, 255, 0.12);
+    padding: 4px 8px calc(4px + env(safe-area-inset-bottom, 0px));
+    box-sizing: border-box;
+    user-select: none;
+    z-index: 2000;
+  }
+
+  .hud-math-inspector,
+  .hud-settings-panel,
+  .hud-landmark-popover {
+    position: fixed;
+    top: auto;
+    left: 0;
+    right: 0;
+    bottom: calc(53px + env(safe-area-inset-bottom, 0px));
+    width: 100%;
+    max-width: none;
+    max-height: 68dvh;
+    overflow-y: auto;
+    border-radius: 16px 16px 0 0;
+    border-left: none;
+    border-right: none;
+    border-bottom: none;
+    box-shadow: 0 -10px 32px rgba(0, 0, 0, 0.55);
+  }
+
+  .hud-kbd {
+    display: none;
+  }
+
+  .hud-settings-section:last-of-type {
+    border-bottom: none;
+    padding-bottom: 0;
+  }
+}
+
+/* Export Panel */
 .hud-export-panel {
   display: flex;
   flex-direction: column;

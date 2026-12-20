@@ -3,6 +3,7 @@ import { useStore } from 'zustand';
 import { renderStore, THEMES, type AaSampleCount, type ColoringMode } from '../stores/renderStore';
 import type { LiveCacheMode } from '../../engine/liveCacheBudget';
 import { viewportStore } from '../stores/viewportStore';
+import { formatMathTierLabel, resolveEffectiveMathMode } from '../../engine/mathTier';
 import { generateRandomPalette } from '../../util/paletteRandomizer';
 import { ScrubbableNumber } from './ScrubbableNumber';
 import { ExportPanel } from './ExportPanel';
@@ -25,6 +26,10 @@ export const ApeironSettingsPanel: React.FC<{
   const viewportState = useStore(viewportStore);
   const rawRollDeg = Math.round(((viewportState.roll * 180) / Math.PI) * 10) / 10;
   const rollDeg = rawRollDeg === 0 ? 0 : rawRollDeg;
+  const effectiveMathMode = resolveEffectiveMathMode(viewportState, {
+    renderMode: state.renderMode,
+  });
+  const activeMathTierLabel = formatMathTierLabel(effectiveMathMode);
 
   return (
     <div className="hud-settings-panel">
@@ -466,7 +471,19 @@ export const ApeironSettingsPanel: React.FC<{
 
           {/* Engine Modes */}
           <div className="hud-settings-section">
-            <div className="hud-settings-label">Render Mode</div>
+            <div className="hud-settings-flex-row" style={{ marginBottom: 6 }}>
+              <div className="hud-settings-label" style={{ marginBottom: 0 }}>
+                Render Mode
+              </div>
+              <span
+                className={`hud-tier-badge tier-${effectiveMathMode}`}
+                data-testid="settings-math-tier-badge"
+                data-math-mode={effectiveMathMode}
+                title={`Active compute math tier: ${activeMathTierLabel}`}
+              >
+                {activeMathTierLabel}
+              </span>
+            </div>
             <select
               value={state.renderMode}
               onChange={(e) =>

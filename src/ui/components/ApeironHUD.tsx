@@ -17,7 +17,6 @@ import {
   resolveEffectiveMathMode,
 } from '../../engine/mathTier';
 import { floatExpCompare, floatExpFormat } from '../../util/floatExp';
-import { serializeState } from '../../util/urlSync';
 import { ScrubbableNumber } from './ScrubbableNumber';
 import { ApeironSettingsPanel, type SettingsPanelTab } from './ApeironSettingsPanel';
 import { BookmarksNavigator } from './BookmarksNavigator';
@@ -76,6 +75,192 @@ const formatTruncatedAnchor = (raw: string): string => {
   return num.toFixed(6);
 };
 
+const formatPlaneLabel = (sliceAngle: number, exponent: number): string => {
+  if (Math.abs(sliceAngle - Math.PI / 2) < 1e-4) return 'Julia';
+  if (Math.abs(sliceAngle) < 1e-4) {
+    return Math.abs(exponent - 2.0) < 1e-3 ? 'Mandelbrot' : 'Multibrot';
+  }
+  return '4D Slice';
+};
+
+const enterBrowserFullscreen = () => {
+  if (typeof document === 'undefined' || document.fullscreenElement) return;
+  const root = document.documentElement as HTMLElement & {
+    webkitRequestFullscreen?: () => Promise<void> | void;
+  };
+  try {
+    const res = root.requestFullscreen?.() ?? root.webkitRequestFullscreen?.();
+    if (res && typeof res.catch === 'function') {
+      void res.catch(() => {
+        /* ignore fullscreen rejections when unsupported or blocked */
+      });
+    }
+  } catch {
+    /* ignore */
+  }
+};
+
+const exitBrowserFullscreen = () => {
+  if (typeof document === 'undefined') return;
+  const doc = document as Document & {
+    webkitFullscreenElement?: Element | null;
+    webkitExitFullscreen?: () => Promise<void> | void;
+  };
+  if (!doc.fullscreenElement && !doc.webkitFullscreenElement) return;
+  try {
+    const res = doc.exitFullscreen?.() ?? doc.webkitExitFullscreen?.();
+    if (res && typeof res.catch === 'function') {
+      void res.catch(() => {
+        /* ignore */
+      });
+    }
+  } catch {
+    /* ignore */
+  }
+};
+
+const BoxZoomIcon: React.FC<{ size?: number }> = ({ size = 16 }) => (
+  <svg
+    width={size}
+    height={size}
+    viewBox="0 0 16 16"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="1.5"
+    aria-hidden="true"
+  >
+    <rect x="2" y="2" width="12" height="12" rx="1.5" strokeDasharray="3 2" />
+    <line x1="8" y1="5" x2="8" y2="11" />
+    <line x1="5" y1="8" x2="11" y2="8" />
+  </svg>
+);
+
+const LandmarkIcon: React.FC<{ size?: number }> = ({ size = 16 }) => (
+  <svg
+    width={size}
+    height={size}
+    viewBox="0 0 16 16"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="1.5"
+    aria-hidden="true"
+  >
+    <circle cx="8" cy="8" r="5" />
+    <circle cx="8" cy="8" r="1.5" fill="currentColor" stroke="none" />
+    <line x1="8" y1="1" x2="8" y2="3.5" />
+    <line x1="8" y1="12.5" x2="8" y2="15" />
+    <line x1="1" y1="8" x2="3.5" y2="8" />
+    <line x1="12.5" y1="8" x2="15" y2="8" />
+  </svg>
+);
+
+const BookmarksIcon: React.FC<{ size?: number }> = ({ size = 16 }) => (
+  <svg
+    width={size}
+    height={size}
+    viewBox="0 0 16 16"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="1.5"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    aria-hidden="true"
+  >
+    <polygon points="8 1.8 9.9 5.7 14.2 6.3 11.1 9.3 11.8 13.6 8 11.6 4.2 13.6 4.9 9.3 1.8 6.3 6.1 5.7 8 1.8" />
+  </svg>
+);
+
+const ControlsIcon: React.FC<{ size?: number }> = ({ size = 16 }) => (
+  <svg
+    width={size}
+    height={size}
+    viewBox="0 0 16 16"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="1.5"
+    strokeLinecap="round"
+    aria-hidden="true"
+  >
+    <line x1="2" y1="4" x2="14" y2="4" />
+    <circle cx="5.5" cy="4" r="1.6" fill="#141419" />
+    <line x1="2" y1="8" x2="14" y2="8" />
+    <circle cx="10.5" cy="8" r="1.6" fill="#141419" />
+    <line x1="2" y1="12" x2="14" y2="12" />
+    <circle cx="6.5" cy="12" r="1.6" fill="#141419" />
+  </svg>
+);
+
+const MathIcon: React.FC<{ size?: number }> = ({ size = 16 }) => (
+  <svg
+    width={size}
+    height={size}
+    viewBox="0 0 16 16"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="1.5"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    aria-hidden="true"
+  >
+    <path d="M3 4h5.5L3 12h5.5" />
+    <path d="M11 3.5c1.2 0 1.8.6 1.8 1.4 0 .6-.4 1.1-1.1 1.4l-.8.4h2.1" />
+  </svg>
+);
+
+const ZenEnterIcon: React.FC<{ size?: number }> = ({ size = 16 }) => (
+  <svg
+    width={size}
+    height={size}
+    viewBox="0 0 16 16"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="1.5"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    aria-hidden="true"
+  >
+    <polyline points="2 6 2 2 6 2" />
+    <polyline points="14 6 14 2 10 2" />
+    <polyline points="2 10 2 14 6 14" />
+    <polyline points="14 10 14 14 10 14" />
+  </svg>
+);
+
+const ZenExitIcon: React.FC<{ size?: number }> = ({ size = 16 }) => (
+  <svg
+    width={size}
+    height={size}
+    viewBox="0 0 16 16"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="1.5"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    aria-hidden="true"
+  >
+    <polyline points="6 2 6 6 2 6" />
+    <polyline points="10 2 10 6 14 6" />
+    <polyline points="6 14 6 10 2 10" />
+    <polyline points="10 14 10 10 14 10" />
+  </svg>
+);
+
+const CloseIcon: React.FC<{ size?: number }> = ({ size = 14 }) => (
+  <svg
+    width={size}
+    height={size}
+    viewBox="0 0 16 16"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="1.8"
+    strokeLinecap="round"
+    aria-hidden="true"
+  >
+    <line x1="4" y1="4" x2="12" y2="12" />
+    <line x1="12" y1="4" x2="4" y2="12" />
+  </svg>
+);
+
 const OrbitLoadingOverlay: React.FC = () => {
   const viewport = useStore(
     viewportStore,
@@ -110,7 +295,13 @@ const OrbitLoadingOverlay: React.FC = () => {
   );
 };
 
-const HUDMathTierBadge: React.FC = () => {
+interface HUDLocationPillProps {
+  isOpen: boolean;
+  onToggle: () => void;
+  buttonRef: React.RefObject<HTMLButtonElement | null>;
+}
+
+const HUDLocationPill: React.FC<HUDLocationPillProps> = ({ isOpen, onToggle, buttonRef }) => {
   const viewport = useStore(
     viewportStore,
     useShallow((s) => ({
@@ -125,23 +316,106 @@ const HUDMathTierBadge: React.FC = () => {
   );
   const renderMode = useStore(renderStore, (s) => s.renderMode);
   const effectiveMode = resolveEffectiveMathMode(viewport, { renderMode });
-  const label = formatMathTierLabel(effectiveMode);
+  const tierLabel = formatMathTierLabel(effectiveMode);
+  const planeLabel = formatPlaneLabel(viewport.sliceAngle, viewport.exponent);
 
   return (
-    <div
-      className={`hud-tier-badge tier-${effectiveMode}`}
-      data-testid="hud-math-tier-badge"
-      data-math-mode={effectiveMode}
-      title={`Active compute math tier: ${label}${viewport.isWorkerBusy ? ' (computing reference orbit)' : ''}`}
+    <button
+      ref={buttonRef}
+      type="button"
+      className={`hud-location-pill ${isOpen ? 'is-active' : ''}`}
+      onClick={onToggle}
+      aria-expanded={isOpen}
+      aria-controls="hud-math-inspector"
+      data-testid="hud-location-pill"
+      title={`Math & Coordinates · Tier: ${tierLabel}${viewport.isWorkerBusy ? ' (computing reference orbit)' : ''}`}
     >
-      <span className="hud-tier-label">{label}</span>
+      <span
+        className={`hud-status-dot tier-${effectiveMode} ${viewport.isWorkerBusy ? 'is-busy' : ''}`}
+        data-testid="hud-math-tier-dot"
+        data-math-mode={effectiveMode}
+        aria-hidden="true"
+      />
       {viewport.isWorkerBusy && (
         <span
-          className="hud-tier-busy"
+          className="hud-sr-only"
           data-testid="hud-worker-busy"
-          aria-label="Computing reference orbit"
-        />
+          role="status"
+          aria-live="polite"
+        >
+          Computing reference orbit
+        </span>
       )}
+      <span className="hud-location-plane">{planeLabel}</span>
+      <svg
+        className={`hud-location-chevron ${isOpen ? 'is-open' : ''}`}
+        width="12"
+        height="12"
+        viewBox="0 0 12 12"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.6"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        aria-hidden="true"
+      >
+        <polyline points="3 4.5 6 7.5 9 4.5" />
+      </svg>
+    </button>
+  );
+};
+
+const HUDTopBarZoom: React.FC = () => {
+  const { zoom, zoomExp } = useStore(
+    viewportStore,
+    useShallow((s) => ({
+      zoom: s.zoom,
+      zoomExp: s.zoomExp,
+    })),
+  );
+  const deepLocked = isDeepZoomLocked(zoomExp);
+
+  return (
+    <div className="hud-topbar-zoom" data-testid="hud-topbar-zoom">
+      <span className="hud-topbar-zoom-label">Zoom</span>
+      <ScrubbableNumber
+        value={zoom}
+        onChange={
+          deepLocked
+            ? undefined
+            : (val) => {
+                const s = viewportStore.getState();
+                s.setAnchorsAndDeltas(
+                  s.anchorZr,
+                  s.anchorZi,
+                  s.anchorCr,
+                  s.anchorCi,
+                  s.deltaZr,
+                  s.deltaZi,
+                  s.deltaCr,
+                  s.deltaCi,
+                  val,
+                  s.sliceAngle,
+                  s.exponent,
+                );
+              }
+        }
+        onDelta={(log10Delta) => {
+          viewportStore.getState().panAndZoom(0, 0, Math.pow(10, log10Delta), 0);
+        }}
+        step={ZOOM_LOG10_STEP}
+        min={1e-300}
+        max={5.0}
+        isLogScale={true}
+        allowTextEdit={!deepLocked}
+        format={() => floatExpFormat(zoomExp, 2)}
+        onInteractionStart={() => viewportStore.getState().setInteractionState('INTERACT_SAFE')}
+        onInteractionEnd={() => {
+          const s = viewportStore.getState();
+          s.setInteractionState('STATIC');
+          s.recordNavigationSnapshot();
+        }}
+      />
     </div>
   );
 };
@@ -280,8 +554,6 @@ const HUDCoordinates: React.FC<HUDCoordinatesProps> = ({
       return;
     }
 
-    // Shallow oblique slice or orthogonal coordinate: scale delta by current zoom
-    // while keeping anchor strings intact.
     const mathDelta = ndcDelta * s.zoom;
     s.setAnchorsAndDeltas(
       s.anchorZr,
@@ -306,8 +578,6 @@ const HUDCoordinates: React.FC<HUDCoordinatesProps> = ({
     prefix: string,
     isC: boolean,
   ) => {
-    // Below 1e-12, lock only the fixed orthogonal parameter (Focus Z in Mandelbrot,
-    // Focus C in Julia). The active viewport plane remains scrubbable via FloatExp panAndZoom.
     const isFixedAtDeepZoom = deepLocked && (isC ? isPureJulia : !isPureJulia);
     if (isFixedAtDeepZoom) {
       const sign = rawY.trim().startsWith('-') ? '-' : '+';
@@ -317,14 +587,16 @@ const HUDCoordinates: React.FC<HUDCoordinatesProps> = ({
         : 'Focus Z is fixed in deep Mandelbrot zoom (< 1e-12)';
       return (
         <span
-          style={{ display: 'flex', alignItems: 'center' }}
+          className="hud-coord-row"
           title={lockTitle}
           data-testid={isC ? 'hud-focus-c-locked' : 'hud-focus-z-locked'}
         >
-          <span style={{ color: '#888', marginRight: '8px', width: '60px' }}>{prefix}</span>({' '}
-          <span className="hud-coord-locked">{formatTruncatedAnchor(rawX)}</span>
-          <span style={{ margin: '0 4px' }}>{sign}</span>
-          <span className="hud-coord-locked">{absIm}</span>i )
+          <span className="hud-coord-label">{prefix}</span>
+          <span>
+            ( <span className="hud-coord-locked">{formatTruncatedAnchor(rawX)}</span>
+            <span style={{ margin: '0 4px' }}>{sign}</span>
+            <span className="hud-coord-locked">{absIm}</span>i )
+          </span>
         </span>
       );
     }
@@ -345,41 +617,41 @@ const HUDCoordinates: React.FC<HUDCoordinatesProps> = ({
     const absImFormatted = formatTruncatedAnchor(rawY.trim().replace(/^[+-]/, ''));
 
     return (
-      <span
-        style={{ display: 'flex', alignItems: 'center' }}
-        data-testid={isC ? 'hud-focus-c' : 'hud-focus-z'}
-      >
-        <span style={{ color: '#888', marginRight: '8px', width: '60px' }}>{prefix}</span>({' '}
-        <ScrubbableNumber
-          value={x}
-          onChange={deepLocked ? undefined : onChangeRe}
-          onDelta={(ndcDelta) => applyFocusDelta(isC, 're', ndcDelta)}
-          step={FOCUS_NDC_STEP}
-          allowTextEdit={!deepLocked}
-          format={deepLocked ? () => formatTruncatedAnchor(rawX) : (v) => v.toFixed(6)}
-          onInteractionStart={() => viewportStore.getState().setInteractionState('INTERACT_SAFE')}
-          onInteractionEnd={() => {
-            const s = viewportStore.getState();
-            s.setInteractionState('STATIC');
-            s.recordNavigationSnapshot();
-          }}
-        />
-        <span style={{ margin: '0 4px' }}>{imSign}</span>
-        <ScrubbableNumber
-          value={y}
-          onChange={deepLocked ? undefined : onChangeIm}
-          onDelta={(ndcDelta) => applyFocusDelta(isC, 'im', ndcDelta)}
-          step={FOCUS_NDC_STEP}
-          allowTextEdit={!deepLocked}
-          format={deepLocked ? () => absImFormatted : (v) => Math.abs(v).toFixed(6)}
-          onInteractionStart={() => viewportStore.getState().setInteractionState('INTERACT_SAFE')}
-          onInteractionEnd={() => {
-            const s = viewportStore.getState();
-            s.setInteractionState('STATIC');
-            s.recordNavigationSnapshot();
-          }}
-        />
-        i )
+      <span className="hud-coord-row" data-testid={isC ? 'hud-focus-c' : 'hud-focus-z'}>
+        <span className="hud-coord-label">{prefix}</span>
+        <span className="hud-coord-values">
+          ({' '}
+          <ScrubbableNumber
+            value={x}
+            onChange={deepLocked ? undefined : onChangeRe}
+            onDelta={(ndcDelta) => applyFocusDelta(isC, 're', ndcDelta)}
+            step={FOCUS_NDC_STEP}
+            allowTextEdit={!deepLocked}
+            format={deepLocked ? () => formatTruncatedAnchor(rawX) : (v) => v.toFixed(6)}
+            onInteractionStart={() => viewportStore.getState().setInteractionState('INTERACT_SAFE')}
+            onInteractionEnd={() => {
+              const s = viewportStore.getState();
+              s.setInteractionState('STATIC');
+              s.recordNavigationSnapshot();
+            }}
+          />
+          <span style={{ margin: '0 4px' }}>{imSign}</span>
+          <ScrubbableNumber
+            value={y}
+            onChange={deepLocked ? undefined : onChangeIm}
+            onDelta={(ndcDelta) => applyFocusDelta(isC, 'im', ndcDelta)}
+            step={FOCUS_NDC_STEP}
+            allowTextEdit={!deepLocked}
+            format={deepLocked ? () => absImFormatted : (v) => Math.abs(v).toFixed(6)}
+            onInteractionStart={() => viewportStore.getState().setInteractionState('INTERACT_SAFE')}
+            onInteractionEnd={() => {
+              const s = viewportStore.getState();
+              s.setInteractionState('STATIC');
+              s.recordNavigationSnapshot();
+            }}
+          />
+          i )
+        </span>
       </span>
     );
   };
@@ -402,63 +674,65 @@ const HUDCoordinates: React.FC<HUDCoordinatesProps> = ({
         'Focus Z:',
         false,
       )}
-      <span style={{ display: 'flex', alignItems: 'center', gap: '8px' }} data-testid="hud-zoom">
-        <span style={{ color: '#888', width: '60px' }}>Zoom:</span>
-        <ScrubbableNumber
-          value={state.zoom}
-          onChange={
-            deepLocked
-              ? undefined
-              : (val) => {
-                  const s = viewportStore.getState();
-                  s.setAnchorsAndDeltas(
-                    s.anchorZr,
-                    s.anchorZi,
-                    s.anchorCr,
-                    s.anchorCi,
-                    s.deltaZr,
-                    s.deltaZi,
-                    s.deltaCr,
-                    s.deltaCi,
-                    val,
-                    s.sliceAngle,
-                    s.exponent,
-                  );
-                }
-          }
-          onDelta={(log10Delta) => {
-            viewportStore.getState().panAndZoom(0, 0, Math.pow(10, log10Delta), 0);
-          }}
-          step={ZOOM_LOG10_STEP}
-          min={1e-300}
-          max={5.0}
-          isLogScale={true}
-          allowTextEdit={!deepLocked}
-          format={() => floatExpFormat(state.zoomExp, 2)}
-          onInteractionStart={() => viewportStore.getState().setInteractionState('INTERACT_SAFE')}
-          onInteractionEnd={() => {
-            const s = viewportStore.getState();
-            s.setInteractionState('STATIC');
-            s.recordNavigationSnapshot();
-          }}
-        />
-        {deepLocked && (
-          <button
-            type="button"
-            className="hud-small-btn"
-            onClick={onToggleFullPrecision}
-            aria-expanded={showFullPrecision}
-            data-testid="hud-full-precision-toggle"
-          >
-            {showFullPrecision ? 'Hide Digits ▴' : 'Full Precision ▾'}
-          </button>
-        )}
+      <span className="hud-coord-row" data-testid="hud-zoom">
+        <span className="hud-coord-label">Zoom:</span>
+        <span className="hud-coord-values" style={{ gap: '8px' }}>
+          <ScrubbableNumber
+            value={state.zoom}
+            onChange={
+              deepLocked
+                ? undefined
+                : (val) => {
+                    const s = viewportStore.getState();
+                    s.setAnchorsAndDeltas(
+                      s.anchorZr,
+                      s.anchorZi,
+                      s.anchorCr,
+                      s.anchorCi,
+                      s.deltaZr,
+                      s.deltaZi,
+                      s.deltaCr,
+                      s.deltaCi,
+                      val,
+                      s.sliceAngle,
+                      s.exponent,
+                    );
+                  }
+            }
+            onDelta={(log10Delta) => {
+              viewportStore.getState().panAndZoom(0, 0, Math.pow(10, log10Delta), 0);
+            }}
+            step={ZOOM_LOG10_STEP}
+            min={1e-300}
+            max={5.0}
+            isLogScale={true}
+            allowTextEdit={!deepLocked}
+            format={() => floatExpFormat(state.zoomExp, 2)}
+            onInteractionStart={() => viewportStore.getState().setInteractionState('INTERACT_SAFE')}
+            onInteractionEnd={() => {
+              const s = viewportStore.getState();
+              s.setInteractionState('STATIC');
+              s.recordNavigationSnapshot();
+            }}
+          />
+          {deepLocked && (
+            <button
+              type="button"
+              className="hud-small-btn"
+              onClick={onToggleFullPrecision}
+              aria-expanded={showFullPrecision}
+              data-testid="hud-full-precision-toggle"
+            >
+              {showFullPrecision ? 'Hide Digits ▴' : 'Full Precision ▾'}
+            </button>
+          )}
+        </span>
       </span>
     </div>
   );
 };
 
-const HUDEquation = () => {
+const HUDEquation: React.FC = () => {
   const exponent = useStore(viewportStore, (s) => s.exponent);
   const zoomExp = useStore(viewportStore, (s) => s.zoomExp);
   const setAnchorsAndDeltas = useStore(viewportStore, (s) => s.setAnchorsAndDeltas);
@@ -486,7 +760,6 @@ const HUDEquation = () => {
   return (
     <div
       className={`hud-equation ${deepLocked ? 'is-deep-locked' : ''}`}
-      style={{ flexDirection: 'column', gap: '4px' }}
       title={deepLocked ? 'Deep zoom (< 1e-12) locks z² + c for Mandelbrot & Julia' : undefined}
     >
       <div style={{ display: 'flex', alignItems: 'center' }}>
@@ -532,7 +805,7 @@ const HUDEquation = () => {
   );
 };
 
-const HUDLens = () => {
+const HUDLens: React.FC = () => {
   const sliceAngle = useStore(viewportStore, (s) => s.sliceAngle);
   const zoomExp = useStore(viewportStore, (s) => s.zoomExp);
   const setAnchorsAndDeltas = useStore(viewportStore, (s) => s.setAnchorsAndDeltas);
@@ -588,6 +861,7 @@ const HUDLens = () => {
       <div className="hud-lens-controls">
         <div className="hud-lens-labels">
           <button
+            type="button"
             onClick={toCPlane}
             style={{
               background: 'none',
@@ -605,6 +879,7 @@ const HUDLens = () => {
             C-Plane
           </button>
           <button
+            type="button"
             onClick={toZPlane}
             style={{
               background: 'none',
@@ -704,20 +979,111 @@ const HUDLens = () => {
   );
 };
 
-export const ApeironHUD: React.FC = () => {
-  const [isMobileExpanded, setIsMobileExpanded] = useState(() => {
-    if (typeof window !== 'undefined') {
-      return localStorage.getItem('apeiron_hud_expanded') === 'true';
-    }
-    return false;
-  });
+interface HUDMathInspectorProps {
+  panelRef: React.RefObject<HTMLDivElement | null>;
+  showFullPrecision: boolean;
+  onToggleFullPrecision: () => void;
+  onCloseFullPrecision: () => void;
+  onClose: () => void;
+}
+
+const HUDMathInspector: React.FC<HUDMathInspectorProps> = ({
+  panelRef,
+  showFullPrecision,
+  onToggleFullPrecision,
+  onCloseFullPrecision,
+  onClose,
+}) => {
+  const viewport = useStore(
+    viewportStore,
+    useShallow((s) => ({
+      exponent: s.exponent,
+      sliceAngle: s.sliceAngle,
+      hasDeepOrbit: s.hasDeepOrbit,
+      zoom: s.zoom,
+      zoomExp: s.zoomExp,
+      projectionMode: s.projectionMode,
+      isWorkerBusy: s.isWorkerBusy,
+    })),
+  );
+  const renderMode = useStore(renderStore, (s) => s.renderMode);
+  const effectiveMode = resolveEffectiveMathMode(viewport, { renderMode });
+  const tierLabel = formatMathTierLabel(effectiveMode);
+  const deepLocked = isDeepZoomLocked(viewport.zoomExp);
+
+  return (
+    <div
+      id="hud-math-inspector"
+      ref={panelRef}
+      className="hud-math-inspector"
+      data-testid="hud-math-inspector"
+      role="region"
+      aria-label="Math and Coordinates"
+    >
+      <div className="hud-inspector-header">
+        <span className="hud-inspector-title">Math &amp; Coordinates</span>
+        <div className="hud-inspector-header-right">
+          <span
+            className={`hud-tier-badge tier-${effectiveMode}`}
+            data-testid="hud-math-tier-badge"
+            data-math-mode={effectiveMode}
+            title={`Active compute math tier: ${tierLabel}`}
+          >
+            {tierLabel}
+          </span>
+          <button
+            type="button"
+            className="hud-small-btn"
+            onClick={onClose}
+            aria-label="Close Math & Coordinates"
+          >
+            ✕
+          </button>
+        </div>
+      </div>
+
+      <div className="hud-settings-section">
+        <div className="hud-settings-label">4D View Plane</div>
+        <HUDLens />
+      </div>
+
+      <div className="hud-settings-section">
+        <div className="hud-settings-label">Formula</div>
+        <HUDEquation />
+      </div>
+
+      <div className="hud-settings-section">
+        <div className="hud-settings-label">Coordinates</div>
+        <HUDCoordinates
+          showFullPrecision={showFullPrecision}
+          onToggleFullPrecision={onToggleFullPrecision}
+        />
+        {deepLocked && showFullPrecision && (
+          <HUDFullPrecisionPanel onClose={onCloseFullPrecision} />
+        )}
+      </div>
+    </div>
+  );
+};
+
+export interface ApeironHUDProps {
+  children?: React.ReactNode;
+  disabled?: boolean;
+}
+
+export const ApeironHUD: React.FC<ApeironHUDProps> = ({ children, disabled = false }) => {
+  const [isMathInspectorOpen, setIsMathInspectorOpen] = useState(false);
   const [drawerTab, setDrawerTab] = useState<SettingsPanelTab | null>(null);
   const [isBookmarksOpen, setIsBookmarksOpen] = useState(false);
   const [isLandmarkMenuOpen, setIsLandmarkMenuOpen] = useState(false);
   const [showFullPrecision, setShowFullPrecision] = useState(false);
-  const [shareCopied, setShareCopied] = useState(false);
-  const shareTimerRef = useRef<number | null>(null);
+
+  const locationPillRef = useRef<HTMLButtonElement>(null);
+  const mathInspectorRef = useRef<HTMLDivElement>(null);
+  const mobileMathBtnRef = useRef<HTMLButtonElement>(null);
   const landmarkMenuRef = useRef<HTMLDivElement>(null);
+  const landmarkBtnRef = useRef<HTMLButtonElement>(null);
+  const mobileLandmarkBtnRef = useRef<HTMLButtonElement>(null);
 
   const {
     zoomExp,
@@ -739,7 +1105,6 @@ export const ApeironHUD: React.FC = () => {
       isHudHidden: s.isHudHidden,
     })),
   );
-  const deepLocked = isDeepZoomLocked(zoomExp);
   const isExpmap = projectionMode === 'expmap';
   const canFindLandmark =
     isPureMandelbrotPlane(exponent, sliceAngle) && projectionMode === 'planar';
@@ -761,7 +1126,49 @@ export const ApeironHUD: React.FC = () => {
       ? floatExpFormat(lastLandmarkResult.sizeExp, 1)
       : null;
 
+  const toggleMathInspector = () => {
+    const next = !isMathInspectorOpen;
+    setIsMathInspectorOpen(next);
+    if (next) {
+      setDrawerTab(null);
+      setIsBookmarksOpen(false);
+      setIsLandmarkMenuOpen(false);
+    }
+  };
+
+  const toggleLandmarkMenu = () => {
+    if (!canFindLandmark) return;
+    const next = !showLandmarkPopover;
+    setIsLandmarkMenuOpen(next);
+    if (next) {
+      setIsMathInspectorOpen(false);
+      setDrawerTab(null);
+      setIsBookmarksOpen(false);
+    }
+  };
+
+  const toggleBookmarks = () => {
+    const next = !isBookmarksOpen;
+    setIsBookmarksOpen(next);
+    if (next) {
+      setIsMathInspectorOpen(false);
+      setDrawerTab(null);
+      setIsLandmarkMenuOpen(false);
+    }
+  };
+
+  const toggleSettings = () => {
+    const next = drawerTab !== null ? null : 'color';
+    setDrawerTab(next);
+    if (next !== null) {
+      setIsMathInspectorOpen(false);
+      setIsBookmarksOpen(false);
+      setIsLandmarkMenuOpen(false);
+    }
+  };
+
   useEffect(() => {
+    if (disabled) return;
     const isEditableTarget = (target: EventTarget | null): boolean => {
       const el = target as HTMLElement | null;
       const tag = el?.tagName;
@@ -791,6 +1198,7 @@ export const ApeironHUD: React.FC = () => {
         if (state.isHudHidden) {
           e.preventDefault();
           state.setIsHudHidden(false);
+          exitBrowserFullscreen();
           return;
         }
       }
@@ -852,9 +1260,12 @@ export const ApeironHUD: React.FC = () => {
           const state = viewportStore.getState();
           const nextHidden = !state.isHudHidden;
           if (nextHidden) {
+            setIsMathInspectorOpen(false);
             setDrawerTab(null);
             setIsBookmarksOpen(false);
             setIsLandmarkMenuOpen(false);
+          } else {
+            exitBrowserFullscreen();
           }
           state.setIsHudHidden(nextHidden);
           return;
@@ -905,15 +1316,21 @@ export const ApeironHUD: React.FC = () => {
       window.removeEventListener('keydown', handleKeyDown);
       window.removeEventListener('mouseup', handleMouseUp);
     };
-  }, []);
+  }, [disabled]);
 
   useEffect(() => {
-    if (!showLandmarkPopover) return;
+    if (disabled || !showLandmarkPopover) return;
 
     const handlePointerDown = (e: PointerEvent) => {
-      if (landmarkMenuRef.current && !landmarkMenuRef.current.contains(e.target as Node)) {
-        setIsLandmarkMenuOpen(false);
+      const target = e.target as Node;
+      if (
+        landmarkMenuRef.current?.contains(target) ||
+        landmarkBtnRef.current?.contains(target) ||
+        mobileLandmarkBtnRef.current?.contains(target)
+      ) {
+        return;
       }
+      setIsLandmarkMenuOpen(false);
     };
 
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -929,127 +1346,98 @@ export const ApeironHUD: React.FC = () => {
       window.removeEventListener('pointerdown', handlePointerDown, true);
       window.removeEventListener('keydown', handleKeyDown, true);
     };
-  }, [showLandmarkPopover]);
+  }, [disabled, showLandmarkPopover]);
 
   useEffect(() => {
-    return () => {
-      if (shareTimerRef.current !== null) {
-        window.clearTimeout(shareTimerRef.current);
+    if (disabled || !isMathInspectorOpen) return;
+
+    const handlePointerDown = (e: PointerEvent) => {
+      const target = e.target as Node;
+      if (
+        mathInspectorRef.current?.contains(target) ||
+        locationPillRef.current?.contains(target) ||
+        mobileMathBtnRef.current?.contains(target)
+      ) {
+        return;
+      }
+      setIsMathInspectorOpen(false);
+    };
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setIsMathInspectorOpen(false);
       }
     };
-  }, []);
 
-  const handleCopyShareUrl = () => {
-    const hash = serializeState();
-    const url = `${window.location.origin}${window.location.pathname}#${hash}`;
-    window.history.replaceState(null, '', `#${hash}`);
-    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-      void navigator.clipboard.writeText(url).catch(() => {
-        /* ignore clipboard errors in restricted contexts */
-      });
-    }
-    setShareCopied(true);
-    if (shareTimerRef.current !== null) {
-      window.clearTimeout(shareTimerRef.current);
-    }
-    shareTimerRef.current = window.setTimeout(() => {
-      setShareCopied(false);
-      shareTimerRef.current = null;
-    }, 1800);
-  };
-
-  if (isHudHidden) {
-    return (
-      <button
-        type="button"
-        onClick={() => viewportStore.getState().setIsHudHidden(false)}
-        className="hud-icon-btn hud-zen-exit-btn"
-        aria-label="Show HUD (H)"
-        title="Show HUD (H or Esc)"
-        data-testid="hud-zen-exit-btn"
-      >
-        <svg
-          width="16"
-          height="16"
-          viewBox="0 0 16 16"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.5"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-          aria-hidden="true"
-        >
-          <polyline points="6 2 6 6 2 6" />
-          <polyline points="10 2 10 6 14 6" />
-          <polyline points="6 14 6 10 2 10" />
-          <polyline points="10 14 10 10 14 10" />
-        </svg>
-      </button>
-    );
-  }
+    window.addEventListener('pointerdown', handlePointerDown, true);
+    window.addEventListener('keydown', handleKeyDown, true);
+    return () => {
+      window.removeEventListener('pointerdown', handlePointerDown, true);
+      window.removeEventListener('keydown', handleKeyDown, true);
+    };
+  }, [disabled, isMathInspectorOpen]);
 
   return (
     <>
-      <div className={`hud-container ${isMobileExpanded ? 'is-expanded' : ''}`}>
-        <div className="hud-panel">
-          <HUDLens />
-          <div className="hud-mobile-bottom-row">
-            <HUDEquation />
-            <HUDCoordinates
-              showFullPrecision={showFullPrecision}
-              onToggleFullPrecision={() => setShowFullPrecision((prev) => !prev)}
-            />
-          </div>
+      {disabled ? null : isHudHidden ? (
+        <button
+          type="button"
+          onClick={() => {
+            viewportStore.getState().setIsHudHidden(false);
+            exitBrowserFullscreen();
+          }}
+          className="hud-icon-btn hud-zen-exit-btn"
+          aria-label="Show HUD (H)"
+          title="Show HUD (H or Esc)"
+          data-testid="hud-zen-exit-btn"
+        >
+          <ZenExitIcon />
+        </button>
+      ) : (
+        <div className="hud-container">
+          <div className="hud-panel">
+            <div className="hud-left">
+              <HUDLocationPill
+                isOpen={isMathInspectorOpen}
+                onToggle={toggleMathInspector}
+                buttonRef={locationPillRef}
+              />
+              <HUDTopBarZoom />
+            </div>
 
-          <div className="hud-actions">
-            <HUDMathTierBadge />
-            <button
-              type="button"
-              onClick={() => {
-                const state = viewportStore.getState();
-                if (state.projectionMode === 'expmap') return;
-                state.setInteractionTool(state.interactionTool === 'box-zoom' ? 'pan' : 'box-zoom');
-              }}
-              disabled={isExpmap}
-              className={`hud-icon-btn ${!isExpmap && interactionTool === 'box-zoom' ? 'is-active' : ''}`}
-              aria-label="Box-Zoom Tool (B)"
-              aria-pressed={!isExpmap && interactionTool === 'box-zoom'}
-              title={
-                isExpmap
-                  ? 'Box-Zoom is unavailable in Exponential Map mode'
-                  : interactionTool === 'box-zoom'
-                    ? 'Box-Zoom Active (B to exit, Shift+Drag anytime)'
-                    : 'Box-Zoom Tool (B, or Shift+Drag)'
-              }
-              data-testid="hud-box-zoom-btn"
-            >
-              <svg
-                width="16"
-                height="16"
-                viewBox="0 0 16 16"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.5"
-                aria-hidden="true"
-              >
-                <rect x="2" y="2" width="12" height="12" rx="1.5" strokeDasharray="3 2" />
-                <line x1="8" y1="5" x2="8" y2="11" />
-                <line x1="5" y1="8" x2="11" y2="8" />
-              </svg>
-            </button>
-            <div className="hud-landmark-anchor" ref={landmarkMenuRef}>
+            <div className="hud-actions">
               <button
                 type="button"
                 onClick={() => {
-                  const next = !showLandmarkPopover;
-                  setIsLandmarkMenuOpen(next);
-                  if (next) {
-                    setDrawerTab(null);
-                    setIsBookmarksOpen(false);
-                  }
+                  const state = viewportStore.getState();
+                  if (state.projectionMode === 'expmap') return;
+                  state.setInteractionTool(
+                    state.interactionTool === 'box-zoom' ? 'pan' : 'box-zoom',
+                  );
                 }}
+                disabled={isExpmap}
+                className={`hud-icon-btn hud-desktop-only ${!isExpmap && interactionTool === 'box-zoom' ? 'is-active' : ''}`}
+                aria-label="Box-Zoom Tool (B)"
+                aria-pressed={!isExpmap && interactionTool === 'box-zoom'}
+                title={
+                  isExpmap
+                    ? 'Box-Zoom is unavailable in Exponential Map mode'
+                    : interactionTool === 'box-zoom'
+                      ? 'Box-Zoom Active (B to exit, Shift+Drag anytime)'
+                      : 'Box-Zoom Tool (B, or Shift+Drag)'
+                }
+                data-testid="hud-box-zoom-btn"
+              >
+                <BoxZoomIcon />
+              </button>
+
+              <button
+                ref={landmarkBtnRef}
+                type="button"
+                onClick={toggleLandmarkMenu}
                 disabled={!canFindLandmark}
-                className={`hud-icon-btn ${showLandmarkPopover ? 'is-active' : ''}`}
+                className={`hud-icon-btn hud-desktop-only ${showLandmarkPopover ? 'is-active' : ''}`}
                 aria-label="Find Landmark"
                 aria-haspopup="menu"
                 aria-expanded={showLandmarkPopover}
@@ -1060,159 +1448,55 @@ export const ApeironHUD: React.FC = () => {
                 }
                 data-testid="hud-landmark-btn"
               >
-                <svg
-                  width="16"
-                  height="16"
-                  viewBox="0 0 16 16"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.5"
-                  aria-hidden="true"
-                >
-                  <circle cx="8" cy="8" r="5" />
-                  <circle cx="8" cy="8" r="1.5" fill="currentColor" stroke="none" />
-                  <line x1="8" y1="1" x2="8" y2="3.5" />
-                  <line x1="8" y1="12.5" x2="8" y2="15" />
-                  <line x1="1" y1="8" x2="3.5" y2="8" />
-                  <line x1="12.5" y1="8" x2="15" y2="8" />
-                </svg>
+                <LandmarkIcon />
               </button>
-              {showLandmarkPopover && (
-                <div
-                  className="hud-landmark-popover"
-                  role="menu"
-                  aria-label="Find Landmark"
-                  data-testid="hud-landmark-popover"
-                >
-                  <button
-                    type="button"
-                    role="menuitem"
-                    className="hud-landmark-item"
-                    data-testid="hud-find-nucleus-item"
-                    onClick={() => {
-                      setIsLandmarkMenuOpen(false);
-                      void engineBridge.findNucleus();
-                    }}
-                  >
-                    <span>Find Minibrot Nucleus</span>
-                    <kbd className="hud-kbd">N</kbd>
-                  </button>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    className="hud-landmark-item"
-                    data-testid="hud-find-misiurewicz-item"
-                    onClick={() => {
-                      setIsLandmarkMenuOpen(false);
-                      void engineBridge.findMisiurewicz();
-                    }}
-                  >
-                    <span>Find Spiral Center (Misiurewicz)</span>
-                    <kbd className="hud-kbd">M</kbd>
-                  </button>
-                </div>
-              )}
-            </div>
-            <button
-              type="button"
-              onClick={handleCopyShareUrl}
-              className={`hud-icon-btn ${shareCopied ? 'is-copied' : ''}`}
-              style={{ fontSize: '15px' }}
-              aria-label="Copy Share URL"
-              title={shareCopied ? 'Share URL copied!' : 'Copy Share URL'}
-              data-testid="hud-share-url-btn"
-            >
-              {shareCopied ? '✓' : '🔗'}
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                const next = !isBookmarksOpen;
-                setIsBookmarksOpen(next);
-                if (next) {
+
+              <button
+                type="button"
+                onClick={toggleBookmarks}
+                className={`hud-icon-btn hud-desktop-only ${isBookmarksOpen ? 'is-active' : ''}`}
+                aria-label="Location Bookmarks"
+                aria-expanded={isBookmarksOpen}
+                title="Location Bookmarks"
+                data-testid="hud-bookmarks-btn"
+              >
+                <BookmarksIcon />
+              </button>
+
+              <button
+                type="button"
+                onClick={toggleSettings}
+                className={`hud-icon-btn hud-desktop-only ${drawerTab !== null ? 'is-active' : ''}`}
+                aria-label="Render Controls"
+                aria-expanded={drawerTab !== null}
+                title="Render Controls"
+                data-testid="hud-settings-btn"
+              >
+                {drawerTab !== null ? <CloseIcon /> : <ControlsIcon />}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setIsMathInspectorOpen(false);
                   setDrawerTab(null);
-                  setIsLandmarkMenuOpen(false);
-                }
-              }}
-              className={`hud-icon-btn ${isBookmarksOpen ? 'is-active' : ''}`}
-              style={{ fontSize: '16px' }}
-              aria-label="Location Bookmarks"
-              aria-expanded={isBookmarksOpen}
-              title="Location Bookmarks"
-              data-testid="hud-bookmarks-btn"
-            >
-              ★
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                const next = drawerTab !== null ? null : 'color';
-                setDrawerTab(next);
-                if (next !== null) {
                   setIsBookmarksOpen(false);
                   setIsLandmarkMenuOpen(false);
-                }
-              }}
-              className={`hud-icon-btn ${drawerTab !== null ? 'is-active' : ''}`}
-              style={{ fontSize: '16px' }}
-              aria-label="Render Controls"
-              aria-expanded={drawerTab !== null}
-              title="Render Controls"
-              data-testid="hud-settings-btn"
-            >
-              {drawerTab !== null ? '✕' : '⚙'}
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setDrawerTab(null);
-                setIsBookmarksOpen(false);
-                setIsLandmarkMenuOpen(false);
-                viewportStore.getState().setIsHudHidden(true);
-              }}
-              className="hud-icon-btn"
-              aria-label="Clean Fullscreen / Hide HUD (H)"
-              title="Clean Fullscreen / Hide HUD (H)"
-              data-testid="hud-zen-toggle-btn"
-            >
-              <svg
-                width="16"
-                height="16"
-                viewBox="0 0 16 16"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.5"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                aria-hidden="true"
+                  viewportStore.getState().setIsHudHidden(true);
+                  enterBrowserFullscreen();
+                }}
+                className="hud-icon-btn"
+                aria-label="Clean Fullscreen / Hide HUD (H)"
+                title="Clean Fullscreen / Hide HUD (H)"
+                data-testid="hud-zen-toggle-btn"
               >
-                <polyline points="2 6 2 2 6 2" />
-                <polyline points="14 6 14 2 10 2" />
-                <polyline points="2 10 2 14 6 14" />
-                <polyline points="14 10 14 14 10 14" />
-              </svg>
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                const next = !isMobileExpanded;
-                setIsMobileExpanded(next);
-                if (typeof window !== 'undefined') {
-                  localStorage.setItem('apeiron_hud_expanded', String(next));
-                }
-              }}
-              className="hud-icon-btn hud-mobile-only"
-              style={{ fontSize: '12px' }}
-              aria-label="Toggle HUD Details"
-            >
-              {isMobileExpanded ? '▼' : '▲'}
-            </button>
+                <ZenEnterIcon />
+              </button>
+            </div>
           </div>
-        </div>
 
-        {(lastLandmarkResult || (deepLocked && showFullPrecision)) && (
-          <div className="hud-overlay-tray">
-            {lastLandmarkResult && (
+          {lastLandmarkResult && (
+            <div className="hud-overlay-tray">
               <div
                 className={`hud-nucleus-status ${lastLandmarkResult.converged ? 'is-found' : 'is-not-found'}`}
                 data-testid="hud-nucleus-status"
@@ -1250,25 +1534,125 @@ export const ApeironHUD: React.FC = () => {
                   ✕
                 </button>
               </div>
-            )}
+            </div>
+          )}
 
-            {deepLocked && showFullPrecision && (
-              <HUDFullPrecisionPanel onClose={() => setShowFullPrecision(false)} />
-            )}
-          </div>
-        )}
+          {isMathInspectorOpen && (
+            <HUDMathInspector
+              panelRef={mathInspectorRef}
+              showFullPrecision={showFullPrecision}
+              onToggleFullPrecision={() => setShowFullPrecision((prev) => !prev)}
+              onCloseFullPrecision={() => setShowFullPrecision(false)}
+              onClose={() => setIsMathInspectorOpen(false)}
+            />
+          )}
 
-        {drawerTab !== null && (
-          <ApeironSettingsPanel
-            key={drawerTab}
-            initialTab={drawerTab}
-            onClose={() => setDrawerTab(null)}
-          />
-        )}
-      </div>
+          {showLandmarkPopover && (
+            <div
+              ref={landmarkMenuRef}
+              className="hud-landmark-popover"
+              role="menu"
+              aria-label="Find Landmark"
+              data-testid="hud-landmark-popover"
+            >
+              <button
+                type="button"
+                role="menuitem"
+                className="hud-landmark-item"
+                data-testid="hud-find-nucleus-item"
+                onClick={() => {
+                  setIsLandmarkMenuOpen(false);
+                  void engineBridge.findNucleus();
+                }}
+              >
+                <span>Find Minibrot Nucleus</span>
+                <kbd className="hud-kbd">N</kbd>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className="hud-landmark-item"
+                data-testid="hud-find-misiurewicz-item"
+                onClick={() => {
+                  setIsLandmarkMenuOpen(false);
+                  void engineBridge.findMisiurewicz();
+                }}
+              >
+                <span>Find Spiral Center (Misiurewicz)</span>
+                <kbd className="hud-kbd">M</kbd>
+              </button>
+            </div>
+          )}
 
-      <OrbitLoadingOverlay />
-      {isBookmarksOpen && <BookmarksNavigator onClose={() => setIsBookmarksOpen(false)} />}
+          {drawerTab !== null && (
+            <ApeironSettingsPanel
+              key={drawerTab}
+              initialTab={drawerTab}
+              onClose={() => setDrawerTab(null)}
+            />
+          )}
+        </div>
+      )}
+
+      {children}
+
+      {!disabled && !isHudHidden && (
+        <nav className="hud-mobile-dock" aria-label="Mobile controls" data-testid="hud-mobile-dock">
+          <button
+            ref={mobileMathBtnRef}
+            type="button"
+            className={`hud-dock-btn ${isMathInspectorOpen ? 'is-active' : ''}`}
+            onClick={toggleMathInspector}
+            aria-expanded={isMathInspectorOpen}
+            aria-controls="hud-math-inspector"
+            data-testid="hud-mobile-math-btn"
+          >
+            <MathIcon size={18} />
+            <span>Math</span>
+          </button>
+
+          <button
+            type="button"
+            className={`hud-dock-btn ${isBookmarksOpen ? 'is-active' : ''}`}
+            onClick={toggleBookmarks}
+            aria-expanded={isBookmarksOpen}
+            data-testid="hud-mobile-bookmarks-btn"
+          >
+            <BookmarksIcon size={18} />
+            <span>Atlas</span>
+          </button>
+
+          <button
+            ref={mobileLandmarkBtnRef}
+            type="button"
+            className={`hud-dock-btn ${showLandmarkPopover ? 'is-active' : ''}`}
+            onClick={toggleLandmarkMenu}
+            disabled={!canFindLandmark}
+            aria-haspopup="menu"
+            aria-expanded={showLandmarkPopover}
+            data-testid="hud-mobile-landmark-btn"
+          >
+            <LandmarkIcon size={18} />
+            <span>Landmark</span>
+          </button>
+
+          <button
+            type="button"
+            className={`hud-dock-btn ${drawerTab !== null ? 'is-active' : ''}`}
+            onClick={toggleSettings}
+            aria-expanded={drawerTab !== null}
+            data-testid="hud-mobile-settings-btn"
+          >
+            <ControlsIcon size={18} />
+            <span>Controls</span>
+          </button>
+        </nav>
+      )}
+
+      {!disabled && <OrbitLoadingOverlay />}
+      {!disabled && !isHudHidden && isBookmarksOpen && (
+        <BookmarksNavigator onClose={() => setIsBookmarksOpen(false)} />
+      )}
     </>
   );
 };

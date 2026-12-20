@@ -167,11 +167,14 @@ describe('ApeironHUD Camera Projection Integration', () => {
       hasDeepOrbit: false,
     });
     const { getByTestId } = render(<ApeironHUD />);
+    expect(getByTestId('hud-math-tier-dot').getAttribute('data-math-mode')).toBe('0');
+    fireEvent.click(getByTestId('hud-location-pill'));
     expect(getByTestId('hud-math-tier-badge').textContent).toContain('F32');
 
     act(() => {
       viewportStore.getState().setProjectionMode('expmap');
     });
+    expect(getByTestId('hud-math-tier-dot').getAttribute('data-math-mode')).toBe('1');
     expect(getByTestId('hud-math-tier-badge').textContent).toContain('DS');
 
     // At zoom = 1e-12 with deep orbit: Planar -> Perturb F32 (3), Exp Map -> Perturb Exp (2)
@@ -183,6 +186,7 @@ describe('ApeironHUD Camera Projection Integration', () => {
         hasDeepOrbit: true,
       });
     });
+    expect(getByTestId('hud-math-tier-dot').getAttribute('data-math-mode')).toBe('3');
     expect(getByTestId('hud-math-tier-badge').textContent).toContain('Perturb F32');
 
     act(() => {
@@ -191,6 +195,7 @@ describe('ApeironHUD Camera Projection Integration', () => {
         hasDeepOrbit: true,
       });
     });
+    expect(getByTestId('hud-math-tier-dot').getAttribute('data-math-mode')).toBe('2');
     expect(getByTestId('hud-math-tier-badge').textContent).toContain('Perturb Exp');
   });
 

@@ -23,12 +23,13 @@ function App() {
   return (
     <div className={`app-container dock-${telemetryDock}`}>
       <div className="scene-container">
-        {!engineError && <ApeironHUD />}
-        <div className="viewport-stage">
-          <ApeironViewport key={retryCount} />
-          {!engineError && <SceneDropOverlay />}
-          {engineError && <WebGPUFallback error={engineError} onRetry={handleRetry} />}
-        </div>
+        <ApeironHUD disabled={Boolean(engineError)}>
+          <div className="viewport-stage">
+            <ApeironViewport key={retryCount} />
+            {!engineError && <SceneDropOverlay />}
+            {engineError && <WebGPUFallback error={engineError} onRetry={handleRetry} />}
+          </div>
+        </ApeironHUD>
       </div>
       {!engineError && isTelemetryOpen && !isHudHidden && <TelemetryDashboard />}
     </div>
