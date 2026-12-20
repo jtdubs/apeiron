@@ -21,14 +21,26 @@ function makeViewport(overrides: Partial<MathTierViewportInput> = {}): MathTierV
 
 describe('mathTier', () => {
   describe('resolveEffectiveMathMode (auto)', () => {
-    it('selects F32 at shallow zooms (>= 1e-5)', () => {
+    it('selects F32 at shallow zooms (>= 5e-4)', () => {
       const mode = resolveEffectiveMathMode(makeViewport({ zoom: 1.5 }), { renderMode: 'auto' });
       expect(mode).toBe(0);
       expect(formatMathTierLabel(mode)).toBe('F32');
       expect(isPerturbationMathMode(mode)).toBe(false);
+
+      const boundary = resolveEffectiveMathMode(makeViewport({ zoom: 5e-4 }), {
+        renderMode: 'auto',
+      });
+      expect(boundary).toBe(0);
     });
 
-    it('selects DS between 1e-5 and 1e-11 for exponent 2.0', () => {
+    it('selects DS between 5e-4 and 1e-11 for exponent 2.0 (preventing HiDPI f32 quantization)', () => {
+      const feigenbaumOuter = resolveEffectiveMathMode(
+        makeViewport({ zoom: 1.2559432157547872e-5 }),
+        { renderMode: 'auto' },
+      );
+      expect(feigenbaumOuter).toBe(1);
+      expect(formatMathTierLabel(feigenbaumOuter)).toBe('DS');
+
       const mode = resolveEffectiveMathMode(makeViewport({ zoom: 5e-6 }), { renderMode: 'auto' });
       expect(mode).toBe(1);
       expect(formatMathTierLabel(mode)).toBe('DS');

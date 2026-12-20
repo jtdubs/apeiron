@@ -2,6 +2,7 @@ import {
   DEEP_ZOOM_PERTURB_THRESHOLD,
   EXPMAP_DS_THRESHOLD,
   EXPMAP_PERTURB_THRESHOLD,
+  PLANAR_DS_THRESHOLD,
   isPurePlane,
   type ViewportState,
 } from '../ui/stores/viewportStore';
@@ -36,7 +37,7 @@ export function resolveEffectiveMathMode(
   const isExpmap = viewport.projectionMode === 'expmap';
   const zoomExp = viewport.zoomExp ?? floatExpFromNumber(viewport.zoom);
   const perturbThreshold = isExpmap ? EXPMAP_PERTURB_THRESHOLD : DEEP_ZOOM_PERTURB_THRESHOLD;
-  const dsThreshold = isExpmap ? EXPMAP_DS_THRESHOLD : 1e-5;
+  const dsThreshold = isExpmap ? EXPMAP_DS_THRESHOLD : PLANAR_DS_THRESHOLD;
   const wantsDeepPerturb = floatExpCompare(zoomExp, perturbThreshold) < 0;
   // Tier 2 native hardware f32 perturbation covers 1e-11 .. 1e-28 (exp >= -93) in planar mode;
   // Exponential Map routes perturbation directly to Tier 3 (Perturb Exp) so the deep end

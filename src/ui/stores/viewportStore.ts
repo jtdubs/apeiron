@@ -21,6 +21,13 @@ export type ProjectionMode = 'planar' | 'expmap';
 
 export const DEEP_ZOOM_PERTURB_THRESHOLD = floatExpFromNumber(1e-11);
 export const EXPMAP_PERTURB_THRESHOLD = floatExpFromNumber(1e-8);
+/**
+ * Planar F32 -> DS handoff threshold.
+ * At |c| <= 2.0 (f32 ULP = 2^-22 ≈ 2.38e-7), pixel spacing (2 * zoom / height_px) drops below
+ * 1 f32 ULP on 4K/HiDPI displays around zoom ≈ 2.5e-4; switching at 5e-4 preserves >= 2-4 ULPs
+ * per pixel for smooth gradients and sub-pixel AA jitter across all desktop & mobile resolutions.
+ */
+export const PLANAR_DS_THRESHOLD = 5e-4;
 export const EXPMAP_DS_THRESHOLD = 1e-2;
 export const DEEP_ZOOM_LOCK_THRESHOLD = floatExpFromNumber(1e-12);
 export const MIN_DEEP_ZOOM_EXP = floatExpFromPowerOf10(-1000);
