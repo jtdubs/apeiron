@@ -1,0 +1,6 @@
+[tools]
+rust = { version = "stable", components = "clippy,rustfmt,rust-analyzer,rust-src", targets = "wasm32-unknown-unknown" }
+deno = "latest"
+node = "lts"
+"cargo:wasm-pack" = "latest"
+"cargo:wasm-bindgen-cli" = "latest"
