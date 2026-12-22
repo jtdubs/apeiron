@@ -3,6 +3,7 @@ import { useStore } from 'zustand';
 import { renderStore, THEMES, type AaSampleCount, type ColoringMode } from '../stores/renderStore';
 import type { LiveCacheMode } from '../../engine/liveCacheBudget';
 import { viewportStore } from '../stores/viewportStore';
+import { engineBridge } from '../../engine/engineBridge';
 import { formatMathTierLabel, resolveEffectiveMathMode } from '../../engine/mathTier';
 import { generateRandomPalette } from '../../util/paletteRandomizer';
 import { ScrubbableNumber } from './ScrubbableNumber';
@@ -26,9 +27,16 @@ export const ApeironSettingsPanel: React.FC<{
   const viewportState = useStore(viewportStore);
   const rawRollDeg = Math.round(((viewportState.roll * 180) / Math.PI) * 10) / 10;
   const rollDeg = rawRollDeg === 0 ? 0 : rawRollDeg;
-  const effectiveMathMode = resolveEffectiveMathMode(viewportState, {
-    renderMode: state.renderMode,
-  });
+  const viewportRes = engineBridge.getViewportResolution();
+  const viewportAspect =
+    viewportRes && viewportRes.height > 0 ? viewportRes.width / viewportRes.height : 1.0;
+  const effectiveMathMode = resolveEffectiveMathMode(
+    viewportState,
+    {
+      renderMode: state.renderMode,
+    },
+    viewportAspect,
+  );
   const activeMathTierLabel = formatMathTierLabel(effectiveMathMode);
 
   return (

@@ -17,17 +17,15 @@ fn finalize_perturbation_escape(
   let smooth_iter = iter + 1.0 - nu;
 
   // Distance Estimation in world units (scaled cleanly via FloatExp to avoid overflow):
-  // DE = |z| * ln(|z|) / |der|.
-  // Note: core_render.wgsl consumes raw DE; at deep zooms we keep DE finite in f32
-  // by scaling against camera scale if needed, or computing |z|*ln(|z|) / (|der| * scale)
-  // so 3D lighting height remains invariant across zoom depths.
+  // DE = 0.5 * |z| * ln(|z|) / (|der| * scale) — unified across all 4 compute tiers so
+  // 3D lighting height and contour spacing remain invariant across tier handoffs.
   let abs_z_fe = ce_abs(z_full);
   let abs_der_fe = ce_abs(der);
   let scale_fe = fe_normalize(camera.scale_mantissa, camera.scale_exp);
   let denom = fe_mul(abs_der_fe, scale_fe);
   var de: f32 = 0.0;
   if (denom.m > 0.0) {
-    let numer = fe_mul(abs_z_fe, fe_from_f32(max(log_zn, 0.0)));
+    let numer = fe_mul(abs_z_fe, fe_from_f32(0.5 * max(log_zn, 0.0)));
     de = clamp(fe_to_f32(fe_div(numer, denom)), 0.0, 1e6);
   }
 

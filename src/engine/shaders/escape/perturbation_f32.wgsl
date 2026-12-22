@@ -33,7 +33,7 @@ fn finalize_perturbation_f32_escape(
   let denom = fe_mul(abs_der_fe, scale_fe);
   var de: f32 = 0.0;
   if (denom.m > 0.0) {
-    let numer = fe_mul(abs_z_fe, fe_from_f32(max(log_zn, 0.0)));
+    let numer = fe_mul(abs_z_fe, fe_from_f32(0.5 * max(log_zn, 0.0)));
     de = clamp(fe_to_f32(fe_div(numer, denom)), 0.0, 1e6);
   }
 

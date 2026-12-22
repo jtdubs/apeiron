@@ -261,6 +261,11 @@ const CloseIcon: React.FC<{ size?: number }> = ({ size = 14 }) => (
   </svg>
 );
 
+const getViewportAspect = (): number => {
+  const res = engineBridge.getViewportResolution();
+  return res && res.height > 0 ? res.width / res.height : 1.0;
+};
+
 const OrbitLoadingOverlay: React.FC = () => {
   const viewport = useStore(
     viewportStore,
@@ -276,7 +281,7 @@ const OrbitLoadingOverlay: React.FC = () => {
   );
   const renderMode = useStore(renderStore, (s) => s.renderMode);
 
-  if (!isWaitingForInitialOrbit(viewport, { renderMode })) {
+  if (!isWaitingForInitialOrbit(viewport, { renderMode }, getViewportAspect())) {
     return null;
   }
 
@@ -315,7 +320,7 @@ const HUDLocationPill: React.FC<HUDLocationPillProps> = ({ isOpen, onToggle, but
     })),
   );
   const renderMode = useStore(renderStore, (s) => s.renderMode);
-  const effectiveMode = resolveEffectiveMathMode(viewport, { renderMode });
+  const effectiveMode = resolveEffectiveMathMode(viewport, { renderMode }, getViewportAspect());
   const tierLabel = formatMathTierLabel(effectiveMode);
   const planeLabel = formatPlaneLabel(viewport.sliceAngle, viewport.exponent);
 
@@ -1007,7 +1012,7 @@ const HUDMathInspector: React.FC<HUDMathInspectorProps> = ({
     })),
   );
   const renderMode = useStore(renderStore, (s) => s.renderMode);
-  const effectiveMode = resolveEffectiveMathMode(viewport, { renderMode });
+  const effectiveMode = resolveEffectiveMathMode(viewport, { renderMode }, getViewportAspect());
   const tierLabel = formatMathTierLabel(effectiveMode);
   const deepLocked = isDeepZoomLocked(viewport.zoomExp);
 
@@ -1182,7 +1187,7 @@ export const ApeironHUD: React.FC<ApeironHUDProps> = ({ children, disabled = fal
       const moved = direction === 'back' ? state.navigateBack() : state.navigateForward();
       if (moved) {
         const next = viewportStore.getState();
-        promoteRenderModeForDeepZoom(next.zoomExp, next.projectionMode);
+        promoteRenderModeForDeepZoom(next.zoomExp, next.projectionMode, getViewportAspect());
       }
     };
 

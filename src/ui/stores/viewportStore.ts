@@ -12,6 +12,7 @@ import {
   floatExpMulScalar,
   floatExpSub,
   floatExpToNumber,
+  normalizeFloatExp,
 } from '../../util/floatExp';
 import { normalizeRoll } from '../../util/projection';
 import { NavigationHistory, type ViewportHistoryEntry } from './navigationHistory';
@@ -19,19 +20,33 @@ import { promoteRenderModeForDeepZoom } from './renderModeHelper';
 
 export type ProjectionMode = 'planar' | 'expmap';
 
-export const DEEP_ZOOM_PERTURB_THRESHOLD = floatExpFromNumber(1e-11);
-export const EXPMAP_PERTURB_THRESHOLD = floatExpFromNumber(1e-8);
+export const DEEP_ZOOM_PERTURB_THRESHOLD = floatExpFromNumber(1e-10);
 /**
  * Planar F32 -> DS handoff threshold.
  * At |c| <= 2.0 (f32 ULP = 2^-22 ≈ 2.38e-7), pixel spacing (2 * zoom / height_px) drops below
- * 1 f32 ULP on 4K/HiDPI displays around zoom ≈ 2.5e-4; switching at 5e-4 preserves >= 2-4 ULPs
- * per pixel for smooth gradients and sub-pixel AA jitter across all desktop & mobile resolutions.
+ * 1 f32 ULP on 4K/5K displays with 16x sub-pixel AA around zoom ≈ 5e-4; switching at 1e-3
+ * preserves >= 4-8 ULPs per pixel for smooth gradients and jittered AA across 4K/5K resolutions.
  */
-export const PLANAR_DS_THRESHOLD = 5e-4;
-export const EXPMAP_DS_THRESHOLD = 1e-2;
+export const PLANAR_DS_THRESHOLD = 1e-3;
+export const PLANAR_DS_THRESHOLD_EXP = floatExpFromNumber(PLANAR_DS_THRESHOLD);
 export const DEEP_ZOOM_LOCK_THRESHOLD = floatExpFromNumber(1e-12);
 export const MIN_DEEP_ZOOM_EXP = floatExpFromPowerOf10(-1000);
 export const MAX_ZOOM_EXP = floatExpFromNumber(5.0);
+
+/**
+ * Computes the effective world scale at the deepest (left) edge of an Exponential Map
+ * viewport: `zoom * exp(-π * max(aspect, 1.0))`.
+ * Uses `exp2(-π * aspect * LOG2E)` integer/fractional decomposition in `FloatExp` space
+ * so it never underflows JS f64 even at arbitrary deep zoom (`1e-1000+`).
+ */
+export function computeExpmapEffectiveZoom(zoomExp: FloatExp, aspect = 1.0): FloatExp {
+  if (zoomExp.mantissa === 0) return FLOAT_EXP_ZERO;
+  const effectiveAspect = Number.isFinite(aspect) && aspect > 1.0 ? aspect : 1.0;
+  const log2Scale = -Math.PI * effectiveAspect * Math.LOG2E;
+  const intPart = Math.floor(log2Scale);
+  const fracPart = log2Scale - intPart;
+  return normalizeFloatExp(zoomExp.mantissa * Math.pow(2, fracPart), zoomExp.exp + intPart);
+}
 
 export function isDeepZoomLocked(zoomExp: FloatExp): boolean {
   return floatExpCompare(zoomExp, DEEP_ZOOM_LOCK_THRESHOLD) < 0;

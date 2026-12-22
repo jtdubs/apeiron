@@ -84,7 +84,7 @@ Operational batch plan remediating all findings (1 P0, 9 P1, 6 P2, 3 P3) and bou
   - **Verification Tier:** Tier 2 (`npm run presubmit`)
   - **Suggested Worktree Name:** `.worktrees/fix-perturbation-shader-precision`
 
-- [ ] **Batch 4: Tier-Handoff Parity, Aspect-Aware ExpMap Thresholds & DS Cardioid Fix**
+- [x] **Batch 4: Tier-Handoff Parity, Aspect-Aware ExpMap Thresholds & DS Cardioid Fix**
   - **Scope & Primary Files:**
     - `src/engine/shaders/math/polynomial.wgsl`, `src/engine/shaders/escape/standard_iteration.wgsl`, `src/engine/shaders/escape/perturbation_f32.wgsl`, `src/engine/shaders/escape/perturbation_exp.wgsl`:
       - Unify Tier 1 (`f32`/`DS`) escape radius to `256.0` and smooth-iter formula to `iter + 1.0 - log(max(log_zn / log(2.0), 1e-6)) / log(2.0)`.

@@ -9,8 +9,8 @@ import resolvePresentWgsl from '../../engine/generated/core_render.bundled.wgsl?
 import histogramComputeWgsl from '../../engine/generated/histogram.bundled.wgsl?raw';
 import {
   computeDiveTargetZoom,
+  computeExpmapEffectiveZoom,
   DEEP_ZOOM_PERTURB_THRESHOLD,
-  EXPMAP_PERTURB_THRESHOLD,
   isPureMandelbrotPlane,
   isPurePlane,
   viewportStore,
@@ -835,14 +835,15 @@ export const ApeironViewport: React.FC = () => {
       const r = renderStore.getState();
       if (s.exponent !== 2.0 || !isPurePlane(s.sliceAngle)) return null;
       const isExpmap = s.projectionMode === 'expmap';
-      const perturbThreshold = isExpmap ? EXPMAP_PERTURB_THRESHOLD : DEEP_ZOOM_PERTURB_THRESHOLD;
+      const aspect = cssHeight > 0 ? cssWidth / cssHeight : 1.0;
+      const effectiveZoomExp = isExpmap ? computeExpmapEffectiveZoom(s.zoomExp, aspect) : s.zoomExp;
       const wantsPerturb =
         r.renderMode === 'perturbation' ||
-        (r.renderMode === 'auto' && floatExpCompare(s.zoomExp, perturbThreshold) < 0);
+        (r.renderMode === 'auto' &&
+          floatExpCompare(effectiveZoomExp, DEEP_ZOOM_PERTURB_THRESHOLD) < 0);
       if (!wantsPerturb) return null;
 
       const isJulia = Math.abs(s.sliceAngle - Math.PI / 2) < 1e-4;
-      const aspect = cssHeight > 0 ? cssWidth / cssHeight : 1.0;
       const hasResidualPan = s.panOffsetX.mantissa !== 0 || s.panOffsetY.mantissa !== 0;
 
       const needsImmediateOrbit =
@@ -1173,7 +1174,12 @@ export const ApeironViewport: React.FC = () => {
 
         const s = viewportStore.getState();
         const theme = renderStore.getState();
-        const exportMathMode = resolveEffectiveMathMode({ ...s, hasDeepOrbit: true }, theme);
+        const targetAspect = req.height > 0 ? req.width / req.height : 1.0;
+        const exportMathMode = resolveEffectiveMathMode(
+          { ...s, hasDeepOrbit: true },
+          theme,
+          targetAspect,
+        );
         const isPerturbExport = isPerturbationMathMode(exportMathMode);
 
         let exportViewportSnapshot = s;
@@ -1185,7 +1191,6 @@ export const ApeironViewport: React.FC = () => {
         );
 
         if (isPerturbExport) {
-          const targetAspect = req.width / req.height;
           const isJulia = Math.abs(s.sliceAngle - Math.PI / 2) < 1e-4;
           const isExpmap = s.projectionMode === 'expmap';
           const hasResidualPan = s.panOffsetX.mantissa !== 0 || s.panOffsetY.mantissa !== 0;

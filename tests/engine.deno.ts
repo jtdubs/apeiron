@@ -693,7 +693,7 @@ Deno.test({
         let zx = 0.0;
         let zy = 0.0;
         let refIter = 0;
-        while (refIter < maxIter && zx * zx + zy * zy <= 4.0) {
+        while (refIter < maxIter && zx * zx + zy * zy <= 256.0) {
           const nx = zx * zx - zy * zy + cRe;
           zy = 2.0 * zx * zy + cIm;
           zx = nx;
@@ -781,7 +781,7 @@ Deno.test({
         let zx = 0.0;
         let zy = 0.0;
         let refIter = 0;
-        while (refIter < maxIter && zx * zx + zy * zy <= 4.0) {
+        while (refIter < maxIter && zx * zx + zy * zy <= 256.0) {
           const nx = zx * zx - zy * zy + cRe;
           zy = 2.0 * zx * zy + cIm;
           zx = nx;

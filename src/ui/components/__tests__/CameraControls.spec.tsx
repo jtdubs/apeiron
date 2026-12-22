@@ -506,7 +506,7 @@ describe('ApeironViewport Camera Gestures & Worker Wiring', () => {
     fireEvent.pointerUp(canvas, { pointerId: 2, pointerType: 'mouse', button: 0 });
   });
 
-  it('dispatches deep-zoom worker requests with isExpmap=true below EXPMAP_PERTURB_THRESHOLD and cancels nucleus search on projection toggle', async () => {
+  it('dispatches deep-zoom worker requests with isExpmap=true below aspect-aware ExpMap perturb threshold and cancels nucleus search on projection toggle', async () => {
     viewportStore.setState({
       projectionMode: 'expmap',
       zoom: 1e-9,

@@ -106,7 +106,8 @@ export class RenderOrchestrator {
       this.lastTimingSampleId = timing.sampleId;
     }
 
-    const effectiveMathMode = resolveEffectiveMathMode(state, theme);
+    const aspect = canvasHeight > 0 ? canvasWidth / canvasHeight : 1.0;
+    const effectiveMathMode = resolveEffectiveMathMode(state, theme, aspect);
 
     this.devChannels.mathMode.set(effectiveMathMode);
 
@@ -187,7 +188,7 @@ export class RenderOrchestrator {
     // actively computing the initial reference orbit (hasDeepOrbit === false), wait briefly in
     // REBASING_WAIT rather than dispatching a multi-second throwaway DS pass. Once hasDeepOrbit
     // is true, never stall on worker busy — inline Zhuoran rebasing renders smoothly with panOffset.
-    const waitingForInitialOrbit = isWaitingForInitialOrbit(state, theme);
+    const waitingForInitialOrbit = isWaitingForInitialOrbit(state, theme, aspect);
 
     // Feed FSM
     const command = this.scheduler.update(

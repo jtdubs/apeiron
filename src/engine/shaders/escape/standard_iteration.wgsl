@@ -10,6 +10,7 @@ fn continue_mandelbrot_iterations(start_z: vec2<f32>, start_c: vec2<f32>, start_
   var y = start_z.y;
   var der_x = start_der_x;
   var der_y = start_der_y;
+  var der_exp: i32 = 0;
   var iter = start_iter;
   var tia_sum = start_tia;
   
@@ -22,6 +23,7 @@ fn continue_mandelbrot_iterations(start_z: vec2<f32>, start_c: vec2<f32>, start_
     y = checkpoint[pixel_idx].zy_hi;
     der_x = checkpoint[pixel_idx].der_x;
     der_y = checkpoint[pixel_idx].der_y;
+    der_exp = checkpoint[pixel_idx].der_exp;
     iter = checkpoint[pixel_idx].iter;
     tia_sum = checkpoint[pixel_idx].tia_sum;
   }
@@ -30,6 +32,8 @@ fn continue_mandelbrot_iterations(start_z: vec2<f32>, start_c: vec2<f32>, start_
   let target_steps = select(camera.step_limit, max_iterations, camera.debug_view_mode == 5.0);
   var steps = 0.0;
   let d = camera.exponent;
+  let is_julia = camera.is_julia != 0u;
+  var inv_der_scale: f32 = fe_ldexp(1.0, -der_exp);
   var prev_z_mag = length(vec2<f32>(x, y));
   let c_mag = length(start_c);
   
@@ -41,13 +45,14 @@ fn continue_mandelbrot_iterations(start_z: vec2<f32>, start_c: vec2<f32>, start_
 
   while (iter < max_iterations && steps < target_steps) {
     let mag_sq = x * x + y * y;
-    if (!(mag_sq <= 4.0)) {
-      let ret = get_escape_data(iter, x, y, der_x, der_y, 1.0, tia_sum);
+    if (!(mag_sq <= 256.0)) {
+      let ret = get_escape_data(iter, x, y, der_x, der_y, der_exp, 1.0, tia_sum);
       checkpoint[pixel_idx] = CheckpointState(ret.x, 0.0, ret.y, 0.0, ret.z, ret.w, -1.0, 0.0, 0, 0, 0u, 0u);
       return ret;
     }
     
-    let step_res = step_mandelbrot(vec2<f32>(x, y), start_c, vec2<f32>(der_x, der_y), d);
+    let add_term = select(inv_der_scale, 0.0, is_julia);
+    let step_res = step_mandelbrot(vec2<f32>(x, y), start_c, vec2<f32>(der_x, der_y), d, add_term);
     let new_x = step_res.x;
     let new_y = step_res.y;
     var new_der_x = step_res.z;
@@ -64,10 +69,13 @@ fn continue_mandelbrot_iterations(start_z: vec2<f32>, start_c: vec2<f32>, start_
     prev_z_mag = cur_z_mag;
     
     let new_der_max = max(abs(new_der_x), abs(new_der_y));
-    if (new_der_max > 1e18) {
-       let scale = 1e18 / new_der_max;
-       new_der_x *= scale;
-       new_der_y *= scale;
+    if (new_der_max > 1e16 || (new_der_max > 0.0 && new_der_max < 1e-16)) {
+       let fe_d = fe_normalize(new_der_max, 0);
+       let rescale = fe_ldexp(1.0, -fe_d.exp);
+       new_der_x *= rescale;
+       new_der_y *= rescale;
+       der_exp += fe_d.exp;
+       inv_der_scale = fe_ldexp(1.0, -der_exp);
     }
     
     x = new_x;
@@ -98,7 +106,7 @@ fn continue_mandelbrot_iterations(start_z: vec2<f32>, start_c: vec2<f32>, start_
       return ret;
   }
   
-  checkpoint[pixel_idx] = CheckpointState(x, 0.0, y, 0.0, der_x, der_y, iter, tia_sum, 0, 0, 0u, 0u);
+  checkpoint[pixel_idx] = CheckpointState(x, 0.0, y, 0.0, der_x, der_y, iter, tia_sum, 0, der_exp, 0u, 0u);
   completion_flag[0] = 0u;
   return vec4<f32>(-2.0, 0.0, 0.0, 0.0); // Sentinel
 }
@@ -111,7 +119,8 @@ fn calculate_mandelbrot_iterations(start_z: vec2<f32>, start_c: vec2<f32>, max_i
       return ret;
     }
   }
-  return continue_mandelbrot_iterations(start_z, start_c, 0.0, max_iterations, 1.0, 0.0, 0.0, pixel_idx, true);
+  let init_der_x = select(0.0, 1.0, camera.is_julia != 0u);
+  return continue_mandelbrot_iterations(start_z, start_c, 0.0, max_iterations, init_der_x, 0.0, 0.0, pixel_idx, true);
 }
 
 // DS Iteration
@@ -119,6 +128,7 @@ fn continue_mandelbrot_iterations_ds(start_z: DSComplex, start_c: DSComplex, sta
   var z = start_z;
   var der_x = start_der_x;
   var der_y = start_der_y;
+  var der_exp: i32 = 0;
   var iter = start_iter;
   var tia_sum = start_tia;
   
@@ -129,12 +139,15 @@ fn continue_mandelbrot_iterations_ds(start_z: DSComplex, start_c: DSComplex, sta
     z.w = checkpoint[pixel_idx].zy_lo;
     der_x = checkpoint[pixel_idx].der_x;
     der_y = checkpoint[pixel_idx].der_y;
+    der_exp = checkpoint[pixel_idx].der_exp;
     iter = checkpoint[pixel_idx].iter;
     tia_sum = checkpoint[pixel_idx].tia_sum;
   }
   
   let target_steps = select(camera.step_limit, max_iterations, camera.debug_view_mode == 5.0);
   var steps = 0.0;
+  let is_julia = camera.is_julia != 0u;
+  var inv_der_scale: f32 = fe_ldexp(1.0, -der_exp);
   
   var check_z = z;
   var check_lam: f32 = 1.0;
@@ -142,28 +155,30 @@ fn continue_mandelbrot_iterations_ds(start_z: DSComplex, start_c: DSComplex, sta
 
   while (iter < max_iterations && steps < target_steps) {
     let mag_sq = z.x * z.x + z.z * z.z;
-    if (!(mag_sq <= 4.0)) {
-      let ret = get_escape_data(iter, z.x, z.z, der_x, der_y, 1.0, tia_sum);
+    if (!(mag_sq <= 256.0)) {
+      let ret = get_escape_data(iter, z.x, z.z, der_x, der_y, der_exp, 1.0, tia_sum);
       checkpoint[pixel_idx] = CheckpointState(ret.x, 0.0, ret.y, 0.0, ret.z, ret.w, -1.0, 0.0, 0, 0, 0u, 0u);
       return ret;
     }
     
-    // derivative = 2 * z * der + 1
+    // derivative = 2 * z * der (+ 1 * 2^-der_exp for Mandelbrot)
     let z_f32 = vec2<f32>(z.x, z.z);
     let der_f32 = vec2<f32>(der_x, der_y);
     let der_sq = 2.0 * complex_mul(z_f32, der_f32);
-    let new_der_x = der_sq.x + 1.0;
-    let new_der_y = der_sq.y;
+    var new_der_x = der_sq.x + select(inv_der_scale, 0.0, is_julia);
+    var new_der_y = der_sq.y;
     
     let new_der_max = max(abs(new_der_x), abs(new_der_y));
-    if (new_der_max > 1e18) {
-       let scale = 1e18 / new_der_max;
-       der_x = new_der_x * scale;
-       der_y = new_der_y * scale;
-    } else {
-       der_x = new_der_x;
-       der_y = new_der_y;
+    if (new_der_max > 1e16 || (new_der_max > 0.0 && new_der_max < 1e-16)) {
+       let fe_d = fe_normalize(new_der_max, 0);
+       let rescale = fe_ldexp(1.0, -fe_d.exp);
+       new_der_x *= rescale;
+       new_der_y *= rescale;
+       der_exp += fe_d.exp;
+       inv_der_scale = fe_ldexp(1.0, -der_exp);
     }
+    der_x = new_der_x;
+    der_y = new_der_y;
     
     // z = z^2 + c
     z = complex_add_ds(complex_sq_ds(z), start_c);
@@ -199,19 +214,20 @@ fn continue_mandelbrot_iterations_ds(start_z: DSComplex, start_c: DSComplex, sta
       return ret;
   }
   
-  checkpoint[pixel_idx] = CheckpointState(z.x, z.y, z.z, z.w, der_x, der_y, iter, tia_sum, 0, 0, 0u, 0u);
+  checkpoint[pixel_idx] = CheckpointState(z.x, z.y, z.z, z.w, der_x, der_y, iter, tia_sum, 0, der_exp, 0u, 0u);
   completion_flag[0] = 0u;
   return vec4<f32>(-2.0, 0.0, 0.0, 0.0);
 }
 
 fn calculate_mandelbrot_iterations_ds(start_z: DSComplex, start_c: DSComplex, max_iterations: f32, pixel_idx: u32) -> vec4<f32> {
-  if (start_z.x == 0.0 && start_z.z == 0.0) {
-    if (is_interior_analytic(start_c.x, start_c.z)) {
+  if (start_z.x == 0.0 && start_z.y == 0.0 && start_z.z == 0.0 && start_z.w == 0.0) {
+    if (is_interior_analytic_conservative(start_c.x, start_c.z)) {
       let ret = vec4<f32>(max_iterations, 0.0, 0.0, 0.0);
       checkpoint[pixel_idx] = CheckpointState(ret.x, 0.0, ret.y, 0.0, ret.z, ret.w, -1.0, 0.0, 0, 0, 0u, 0u);
       return ret;
     }
   }
-  return continue_mandelbrot_iterations_ds(start_z, start_c, 0.0, max_iterations, 1.0, 0.0, 0.0, pixel_idx, true);
+  let init_der_x = select(0.0, 1.0, camera.is_julia != 0u);
+  return continue_mandelbrot_iterations_ds(start_z, start_c, 0.0, max_iterations, init_der_x, 0.0, 0.0, pixel_idx, true);
 }
 
