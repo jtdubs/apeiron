@@ -667,6 +667,8 @@ export interface DeepZoomOrbitPayload {
   primaryCycleBlaLevels?: number;
   criticalCycleBlaOffset?: number;
   criticalCycleBlaLevels?: number;
+  blaMaxDcM?: number;
+  blaMaxDcExp?: number;
 }
 
 interface CompletionStagingSlot {
@@ -707,6 +709,8 @@ export class PassManager {
   private primaryTrapDcSqExp = 0;
   private criticalCycleStart = 0;
   private criticalCyclePeriod = 0;
+  private blaMaxDcM = 0;
+  private blaMaxDcExp = 0;
   private lastWriteWasScratch = false;
 
   // Version counters replace string-based diffing.
@@ -855,6 +859,8 @@ export class PassManager {
       primaryCycleBlaLevels = 0,
       criticalCycleBlaOffset = 0,
       criticalCycleBlaLevels = 0,
+      blaMaxDcM = 0,
+      blaMaxDcExp = 0,
     } = payload;
     const minOrbitBytes = COMPLEX_EXP_WORDS * 4;
     const pBytes = Math.max(primaryOrbit.byteLength, minOrbitBytes);
@@ -902,6 +908,8 @@ export class PassManager {
     this.criticalOrbitLen = criticalLen;
     this.criticalCycleStart = criticalCycleStart;
     this.criticalCyclePeriod = criticalCyclePeriod;
+    this.blaMaxDcM = blaMaxDcM;
+    this.blaMaxDcExp = blaMaxDcExp;
 
     const minBlaBytes = DEEP_BLA_NODE_WORDS * 4;
     const pBlaBytes = Math.max(primaryBla ? primaryBla.byteLength : 0, minBlaBytes);
@@ -1276,6 +1284,10 @@ export class PassManager {
         roll_sin: Math.sin(roll),
         roll_angle: roll,
         projection_mode: desc.context.projectionMode === 'expmap' ? 1 : 0,
+        bla_max_dc_m: this.blaMaxDcM,
+        bla_max_dc_exp: this.blaMaxDcExp,
+        pad2: 0,
+        pad3: 0,
       });
       this.device.queue.writeBuffer(
         this.accumPass.uniformsBuffer,

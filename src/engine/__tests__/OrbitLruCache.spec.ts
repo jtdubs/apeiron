@@ -48,6 +48,8 @@ function makeInsert(overrides: Partial<OrbitCacheInsert> = {}): OrbitCacheInsert
     primaryCycleBlaLevels: 0,
     criticalCycleBlaOffset: 0,
     criticalCycleBlaLevels: 0,
+    blaMaxDcM: 0,
+    blaMaxDcExp: 0,
     escapedIter: 1000,
     escaped: false,
     ...overrides,

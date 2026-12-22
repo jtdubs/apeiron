@@ -117,6 +117,8 @@ export interface DeepZoomOrbitResponse {
   primaryCycleBlaLevels: number;
   criticalCycleBlaOffset: number;
   criticalCycleBlaLevels: number;
+  blaMaxDcM: number;
+  blaMaxDcExp: number;
   escapedIter: number;
   escaped: boolean;
   cacheHit?: boolean;
@@ -254,6 +256,8 @@ async function handleDeepZoomOrbit(req: DeepZoomOrbitRequest): Promise<void> {
       primaryCycleBlaLevels: cached.primaryCycleBlaLevels,
       criticalCycleBlaOffset: cached.criticalCycleBlaOffset,
       criticalCycleBlaLevels: cached.criticalCycleBlaLevels,
+      blaMaxDcM: cached.blaMaxDcM,
+      blaMaxDcExp: cached.blaMaxDcExp,
       escapedIter: cached.escapedIter,
       escaped: cached.escaped,
       cacheHit: true,
@@ -305,6 +309,8 @@ async function handleDeepZoomOrbit(req: DeepZoomOrbitRequest): Promise<void> {
   const primaryCycleBlaLevels = payload.primary_cycle_bla_levels;
   const criticalCycleBlaOffset = payload.critical_cycle_bla_offset;
   const criticalCycleBlaLevels = payload.critical_cycle_bla_levels;
+  const blaMaxDcM = payload.bla_max_dc_m;
+  const blaMaxDcExp = payload.bla_max_dc_exp;
   const escapedIter = payload.escaped_iter;
   const escaped = payload.escaped;
   const refOffsetX: FloatExp = {
@@ -352,6 +358,8 @@ async function handleDeepZoomOrbit(req: DeepZoomOrbitRequest): Promise<void> {
     primaryCycleBlaLevels,
     criticalCycleBlaOffset,
     criticalCycleBlaLevels,
+    blaMaxDcM,
+    blaMaxDcExp,
     escapedIter,
     escaped,
   });
@@ -388,6 +396,8 @@ async function handleDeepZoomOrbit(req: DeepZoomOrbitRequest): Promise<void> {
     primaryCycleBlaLevels,
     criticalCycleBlaOffset,
     criticalCycleBlaLevels,
+    blaMaxDcM,
+    blaMaxDcExp,
     escapedIter,
     escaped,
     cacheHit: false,

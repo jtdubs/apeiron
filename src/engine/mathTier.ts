@@ -35,14 +35,16 @@ export function resolveEffectiveMathMode(
   const canPerturb =
     viewport.exponent === 2.0 && isPurePlane(viewport.sliceAngle) && viewport.hasDeepOrbit;
   const isExpmap = viewport.projectionMode === 'expmap';
+  const isJulia = Math.abs(viewport.sliceAngle - Math.PI / 2) < 1e-4;
   const zoomExp = viewport.zoomExp ?? floatExpFromNumber(viewport.zoom);
   const perturbThreshold = isExpmap ? EXPMAP_PERTURB_THRESHOLD : DEEP_ZOOM_PERTURB_THRESHOLD;
   const dsThreshold = isExpmap ? EXPMAP_DS_THRESHOLD : PLANAR_DS_THRESHOLD;
   const wantsDeepPerturb = floatExpCompare(zoomExp, perturbThreshold) < 0;
-  // Tier 2 native hardware f32 perturbation covers 1e-11 .. 1e-28 (exp >= -93) in planar mode;
-  // Exponential Map routes perturbation directly to Tier 3 (Perturb Exp) so the deep end
-  // of the log-polar strip never underflows f32.
-  const canUseF32Perturb = !isExpmap && zoomExp.exp >= -93;
+  // Tier 2 native hardware f32 perturbation covers 1e-11 .. 1e-28 (exp >= -93) in planar Mandelbrot,
+  // and 1e-11 .. ~1e-17 (exp >= -55) in planar Julia (so Julia never hits f32 squaring FTZ collapse
+  // below ~1e-19 when |z_ref| or |dz| is tiny). Exponential Map routes perturbation directly to
+  // Tier 3 (Perturb Exp) so the deep end of the log-polar strip never underflows f32.
+  const canUseF32Perturb = !isExpmap && zoomExp.exp >= (isJulia ? -55 : -93);
 
   if (render.renderMode === 'auto') {
     if (wantsDeepPerturb && canPerturb) {

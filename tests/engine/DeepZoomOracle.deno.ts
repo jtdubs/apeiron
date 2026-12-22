@@ -9,6 +9,7 @@ import initWasm, {
 } from '../../src/engine/math-workers/wasm/rust_math.js';
 import { initEngine } from '../../src/engine/initEngine.ts';
 import { PassManager } from '../../src/engine/PassManager.ts';
+import { resolveEffectiveMathMode } from '../../src/engine/mathTier.ts';
 import {
   getCompiledMathShader,
   getHistogramShader,
@@ -180,6 +181,8 @@ async function assertGpuMatchesOracle(
   const primaryCycleBlaLevels = payload.primary_cycle_bla_levels;
   const criticalCycleBlaOffset = payload.critical_cycle_bla_offset;
   const criticalCycleBlaLevels = payload.critical_cycle_bla_levels;
+  const blaMaxDcM = payload.bla_max_dc_m;
+  const blaMaxDcExp = payload.bla_max_dc_exp;
   const refOffsetX = { mantissa: payload.ref_offset_x_m, exp: payload.ref_offset_x_exp };
   const refOffsetY = { mantissa: payload.ref_offset_y_m, exp: payload.ref_offset_y_exp };
   const refEscaped = payload.escaped;
@@ -332,6 +335,8 @@ async function assertGpuMatchesOracle(
     primaryCycleBlaLevels,
     criticalCycleBlaOffset,
     criticalCycleBlaLevels,
+    blaMaxDcM,
+    blaMaxDcExp,
   });
   pm.render(dummyTarget.createView(), width, height, desc);
   await device.queue.onSubmittedWorkDone();
@@ -437,8 +442,40 @@ Deno.test({
 
     // Item 0: (3 + 4i) * 2^0 and (1 - 2i) * 2^0 => sum = (4 + 2i), prod = (11 - 2i)
     // Item 1: (0.5 + 0i) * 2^-1329 and (0.5 + 0i) * 2^-1329 => sum = 0.5*2^-1328, prod = 0.5*2^-2659
+    // Item 2: raw_exp = 253 (2^126) and 1.0 => normalized (0.5 + 0i) * 2^127
+    // Item 3: raw_exp = 254 (2^127) and 1.0 => normalized (0.5 + 0i) * 2^128
+    // Item 4: raw_exp = 255 (Inf / NaN) => ce_zero() (0, 0, 0)
     const input = new Float32Array([
-      3.0, 4.0, 0.0, 1.0, -2.0, 0.0, 0.5, 0.0, -1329.0, 0.5, 0.0, -1329.0,
+      3.0,
+      4.0,
+      0.0,
+      1.0,
+      -2.0,
+      0.0,
+      0.5,
+      0.0,
+      -1329.0,
+      0.5,
+      0.0,
+      -1329.0,
+      Math.pow(2, 126),
+      0.0,
+      0.0,
+      1.0,
+      0.0,
+      0.0,
+      Math.pow(2, 127),
+      0.0,
+      0.0,
+      1.0,
+      0.0,
+      0.0,
+      Infinity,
+      0.0,
+      0.0,
+      NaN,
+      NaN,
+      0.0,
     ]);
 
     const inBuf = device.createBuffer({
@@ -498,6 +535,37 @@ Deno.test({
     }
     if (res[9] !== 0.5 || res[11] !== -2659) {
       throw new Error(`Extreme ce_mul failed: got (${res[9]}, ${res[10]}) * 2^${res[11]}`);
+    }
+
+    // Item 2: raw_exp = 253 (2^126) -> sum = prod = (0.5, 0) * 2^127
+    if (res[12] !== 0.5 || res[13] !== 0 || res[14] !== 127) {
+      throw new Error(
+        `ce_normalize raw_exp=253 sum failed: got (${res[12]}, ${res[13]}) * 2^${res[14]}`,
+      );
+    }
+    if (res[15] !== 0.5 || res[16] !== 0 || res[17] !== 127) {
+      throw new Error(
+        `ce_normalize raw_exp=253 prod failed: got (${res[15]}, ${res[16]}) * 2^${res[17]}`,
+      );
+    }
+
+    // Item 3: raw_exp = 254 (2^127) -> sum = prod = (0.5, 0) * 2^128
+    if (res[18] !== 0.5 || res[19] !== 0 || res[20] !== 128) {
+      throw new Error(
+        `ce_normalize raw_exp=254 sum failed: got (${res[18]}, ${res[19]}) * 2^${res[20]}`,
+      );
+    }
+    if (res[21] !== 0.5 || res[22] !== 0 || res[23] !== 128) {
+      throw new Error(
+        `ce_normalize raw_exp=254 prod failed: got (${res[21]}, ${res[22]}) * 2^${res[23]}`,
+      );
+    }
+
+    // Item 4: raw_exp = 255 (Inf / NaN) -> ce_zero() (0, 0, 0)
+    for (let k = 24; k < 30; k++) {
+      if (res[k] !== 0 || !Number.isFinite(res[k])) {
+        throw new Error(`ce_normalize raw_exp=255 failed at slot ${k}: got ${res[k]}`);
+      }
     }
   },
 });
@@ -1039,6 +1107,8 @@ Deno.test({
       primaryCycleBlaLevels: payload.primary_cycle_bla_levels,
       criticalCycleBlaOffset: payload.critical_cycle_bla_offset,
       criticalCycleBlaLevels: payload.critical_cycle_bla_levels,
+      blaMaxDcM: payload.bla_max_dc_m,
+      blaMaxDcExp: payload.bla_max_dc_exp,
     });
     payload.free();
 
@@ -1084,6 +1154,323 @@ Deno.test({
       throw new Error(
         `Expected exact center pixel (dz == 0) to complete maxIter=${maxIterDeep} in 1 slice (stepLimit=32) via periodic BLA, got completed=${completedInOneSlice}, iter=${gbuf[0]}`,
       );
+    }
+  },
+});
+
+Deno.test({
+  name: 'Layer 3 Precision Guard: Julia 1e-22 routes to Tier 3 (Perturb Exp) and matches Rust oracle without FTZ collapse',
+  sanitizeOps: false,
+  sanitizeResources: false,
+  async fn() {
+    const zoom22 = floatExpFromPowerOf10(-22, 1.0);
+    const selectedMode = resolveEffectiveMathMode(
+      {
+        exponent: 2.0,
+        sliceAngle: Math.PI / 2,
+        hasDeepOrbit: true,
+        zoom: floatExpToNumber(zoom22),
+        zoomExp: zoom22,
+        projectionMode: 'planar',
+      },
+      { renderMode: 'auto' },
+    );
+    if (selectedMode !== 2) {
+      throw new Error(`Expected Julia 1e-22 to route to Tier 3 (mode 2), got ${selectedMode}`);
+    }
+
+    // Critical-point Julia center (z0 = 0) at 1e-22: dz^2 ~ 1e-44 would FTZ-collapse in f32.
+    await assertGpuMatchesOracle('Julia 1e-22 Tier 3 (No FTZ Collapse)', {
+      zr: '0.0000000000000000000001',
+      zi: '0.0',
+      cr: '-0.74543',
+      ci: '0.11301',
+      zoomExp10: -22,
+      isJulia: true,
+      width: 6,
+      height: 6,
+      maxIter: 600,
+      mathMode: selectedMode,
+    });
+  },
+});
+
+Deno.test({
+  name: 'Layer 3 Precision Guard: perturbation_f32 high-iter BLA finite DE/normals & |dc| > bla_max_dc pan-without-rebase safety',
+  sanitizeOps: false,
+  sanitizeResources: false,
+  async fn() {
+    const { device, mathShader, resolveShader, histogramShader } = await getShared();
+
+    // 1. High-iteration Tier 2 (perturbation_f32) BLA finite DE & unit normal check on Deep Julia Spiral.
+    {
+      const zr =
+        '-0.52750311864353461078974640244491533756674594781170816033987519700320301109745138718922408418720970362852781184464702165676755';
+      const zi =
+        '0.07591217835228786707181419482634804636642219484797802253973259344918689150307895990731838855362083579152177367350923940814690';
+      const cr = '-0.8';
+      const ci = '0.156';
+      const width = 6;
+      const height = 6;
+      const maxIter = 3000;
+      const zoom14 = floatExpFromPowerOf10(-14, 1.0);
+
+      const payload = compute_deep_zoom_payload(
+        cr,
+        ci,
+        zr,
+        zi,
+        zoom14.mantissa,
+        zoom14.exp,
+        maxIter,
+        true,
+        1.0,
+        false,
+      );
+      const pm = new PassManager(
+        device,
+        width,
+        height,
+        'bgra8unorm',
+        mathShader,
+        resolveShader,
+        histogramShader,
+        { disableTimestampQueries: true },
+      );
+      await pm.ensurePipeline(1, 3, 0);
+      pm.setDeepZoomOrbits({
+        primaryOrbit: payload.primary_orbit,
+        primaryLen: payload.primary_len,
+        criticalOrbit: payload.critical_orbit,
+        criticalLen: payload.critical_len,
+        primaryBla: payload.primary_bla,
+        primaryBlaOffsets: payload.primary_bla_offsets,
+        criticalBla: payload.critical_bla,
+        criticalBlaOffsets: payload.critical_bla_offsets,
+        primaryCycleStart: payload.primary_cycle_start,
+        primaryCyclePeriod: payload.primary_cycle_period,
+        primaryTrapRSqM: payload.primary_trap_r_sq_m,
+        primaryTrapRSqExp: payload.primary_trap_r_sq_exp,
+        primaryTrapDcSqM: payload.primary_trap_dc_sq_m,
+        primaryTrapDcSqExp: payload.primary_trap_dc_sq_exp,
+        criticalCycleStart: payload.critical_cycle_start,
+        criticalCyclePeriod: payload.critical_cycle_period,
+        primaryCycleBlaOffset: payload.primary_cycle_bla_offset,
+        primaryCycleBlaLevels: payload.primary_cycle_bla_levels,
+        criticalCycleBlaOffset: payload.critical_cycle_bla_offset,
+        criticalCycleBlaLevels: payload.critical_cycle_bla_levels,
+        blaMaxDcM: payload.bla_max_dc_m,
+        blaMaxDcExp: payload.bla_max_dc_exp,
+      });
+      const refOffsetX = { mantissa: payload.ref_offset_x_m, exp: payload.ref_offset_x_exp };
+      const refOffsetY = { mantissa: payload.ref_offset_y_m, exp: payload.ref_offset_y_exp };
+      payload.free();
+
+      const target = device.createTexture({
+        size: [width, height, 1],
+        format: 'bgra8unorm',
+        usage: GPUTextureUsage.RENDER_ATTACHMENT,
+      });
+      pm.render(target.createView(), width, height, {
+        context: {
+          zr: 0,
+          zi: 0,
+          cr: 0,
+          ci: 0,
+          zoom: floatExpToNumber(zoom14),
+          zoomExp: zoom14,
+          panOffsetX: floatExpNeg(refOffsetX),
+          panOffsetY: floatExpNeg(refOffsetY),
+          computeMaxIter: maxIter,
+          paletteMaxIter: maxIter,
+          sliceAngle: Math.PI / 2,
+          exponent: 2.0,
+          effectiveMathMode: 3,
+          skipIter: 0,
+          debugViewMode: 0,
+        },
+        command: {
+          renderScale: 1.0,
+          stepLimit: maxIter,
+          loadCheckpoint: false,
+          clearCheckpoint: true,
+          jitterX: 0,
+          jitterY: 0,
+        },
+      });
+      await pm.waitForCompletion();
+      const gbuf = await readGBufferRGBA32F(device, pm.getActiveGBuffer()!, width, height);
+      target.destroy();
+      pm.destroy();
+
+      let escapedChecked = 0;
+      for (let i = 0; i < width * height; i++) {
+        const smooth = gbuf[i * 4];
+        const de = gbuf[i * 4 + 1];
+        const nx = gbuf[i * 4 + 2];
+        const ny = gbuf[i * 4 + 3];
+        if (
+          !Number.isFinite(smooth) ||
+          !Number.isFinite(de) ||
+          !Number.isFinite(nx) ||
+          !Number.isFinite(ny)
+        ) {
+          throw new Error(`[Tier2 high-iter BLA] Non-finite G-buffer at pixel ${i}`);
+        }
+        if (smooth < maxIter - 0.001) {
+          escapedChecked++;
+          const nLen = Math.hypot(nx, ny);
+          if (!(de > 0) || Math.abs(nLen - 1.0) > 1e-3) {
+            throw new Error(
+              `[Tier2 high-iter BLA] Invalid DE/normal at pixel ${i}: smooth=${smooth}, de=${de}, n=(${nx},${ny}) |n|=${nLen}`,
+            );
+          }
+        }
+      }
+      if (escapedChecked === 0) {
+        throw new Error('[Tier2 high-iter BLA] Expected escaped pixels to verify DE/normals');
+      }
+    }
+
+    // 2. |dc| > bla_max_dc pan-without-rebase safety test (both Tier 2 f32 and Tier 3 ComplexExp):
+    //    Compute orbit & BLA at a tight 1e-18 zoom (small bla_max_dc), then render a zoomed-out
+    //    1e-12 viewport where |dc| >> bla_max_dc using that same orbit+BLA and verify oracle parity!
+    {
+      const cr = '-2.0';
+      const ci = '0.0';
+      const width = 7;
+      const height = 7;
+      const maxIter = 120;
+      const tightZoom = floatExpFromPowerOf10(-18, 1.0);
+      const wideZoom = floatExpFromPowerOf10(-12, 1.0);
+
+      const oracleFlat = evaluate_grid_oracle_wasm(
+        '0',
+        '0',
+        cr,
+        ci,
+        wideZoom.mantissa,
+        wideZoom.exp,
+        false,
+        width,
+        height,
+        maxIter,
+      );
+
+      const payload = compute_deep_zoom_payload(
+        cr,
+        ci,
+        '0',
+        '0',
+        tightZoom.mantissa,
+        tightZoom.exp,
+        maxIter,
+        false,
+        1.0,
+        false,
+      );
+      if (!(payload.bla_max_dc_m > 0)) {
+        throw new Error('Expected positive bla_max_dc_m for Mandelbrot payload');
+      }
+      const orbits = {
+        primaryOrbit: new Uint32Array(payload.primary_orbit),
+        primaryLen: payload.primary_len,
+        criticalOrbit: new Uint32Array(payload.critical_orbit),
+        criticalLen: payload.critical_len,
+        primaryBla: new Uint32Array(payload.primary_bla),
+        primaryBlaOffsets: new Uint32Array(payload.primary_bla_offsets),
+        criticalBla: new Uint32Array(payload.critical_bla),
+        criticalBlaOffsets: new Uint32Array(payload.critical_bla_offsets),
+        primaryCycleStart: payload.primary_cycle_start,
+        primaryCyclePeriod: payload.primary_cycle_period,
+        primaryTrapRSqM: payload.primary_trap_r_sq_m,
+        primaryTrapRSqExp: payload.primary_trap_r_sq_exp,
+        primaryTrapDcSqM: payload.primary_trap_dc_sq_m,
+        primaryTrapDcSqExp: payload.primary_trap_dc_sq_exp,
+        criticalCycleStart: payload.critical_cycle_start,
+        criticalCyclePeriod: payload.critical_cycle_period,
+        primaryCycleBlaOffset: payload.primary_cycle_bla_offset,
+        primaryCycleBlaLevels: payload.primary_cycle_bla_levels,
+        criticalCycleBlaOffset: payload.critical_cycle_bla_offset,
+        criticalCycleBlaLevels: payload.critical_cycle_bla_levels,
+        blaMaxDcM: payload.bla_max_dc_m,
+        blaMaxDcExp: payload.bla_max_dc_exp,
+      };
+      const refOffsetX = { mantissa: payload.ref_offset_x_m, exp: payload.ref_offset_x_exp };
+      const refOffsetY = { mantissa: payload.ref_offset_y_m, exp: payload.ref_offset_y_exp };
+      payload.free();
+
+      for (const [tierLabel, mathMode] of [
+        ['Tier2 f32', 3],
+        ['Tier3 Exp', 2],
+      ] as const) {
+        const pm = new PassManager(
+          device,
+          width,
+          height,
+          'bgra8unorm',
+          mathShader,
+          resolveShader,
+          histogramShader,
+          { disableTimestampQueries: true },
+        );
+        await pm.ensurePipeline(1, mathMode, 0);
+        pm.setDeepZoomOrbits(orbits);
+
+        const target = device.createTexture({
+          size: [width, height, 1],
+          format: 'bgra8unorm',
+          usage: GPUTextureUsage.RENDER_ATTACHMENT,
+        });
+        pm.render(target.createView(), width, height, {
+          context: {
+            zr: 0,
+            zi: 0,
+            cr: 0,
+            ci: 0,
+            zoom: floatExpToNumber(wideZoom),
+            zoomExp: wideZoom,
+            panOffsetX: floatExpNeg(refOffsetX),
+            panOffsetY: floatExpNeg(refOffsetY),
+            computeMaxIter: maxIter,
+            paletteMaxIter: maxIter,
+            sliceAngle: 0,
+            exponent: 2.0,
+            effectiveMathMode: mathMode,
+            skipIter: 0,
+            debugViewMode: 0,
+          },
+          command: {
+            renderScale: 1.0,
+            stepLimit: maxIter,
+            loadCheckpoint: false,
+            clearCheckpoint: true,
+            jitterX: 0,
+            jitterY: 0,
+          },
+        });
+        await pm.waitForCompletion();
+        const gbuf = await readGBufferRGBA32F(device, pm.getActiveGBuffer()!, width, height);
+        target.destroy();
+        pm.destroy();
+
+        for (let i = 0; i < width * height; i++) {
+          const oracleEscaped = oracleFlat[i * 3 + 1] > 0.5;
+          const oracleSmooth = oracleFlat[i * 3 + 2];
+          const gpuSmooth = gbuf[i * 4];
+          const gpuEscaped = gpuSmooth < maxIter - 0.001;
+          if (gpuEscaped !== oracleEscaped) {
+            throw new Error(
+              `[${tierLabel} |dc|>bla_max_dc] Escape mismatch at pixel ${i}: oracle=${oracleEscaped}, gpu=${gpuEscaped} (smooth=${gpuSmooth})`,
+            );
+          }
+          if (oracleEscaped && Math.abs(gpuSmooth - oracleSmooth) > 1.0) {
+            throw new Error(
+              `[${tierLabel} |dc|>bla_max_dc] Smooth iter mismatch at pixel ${i}: oracle=${oracleSmooth}, gpu=${gpuSmooth}`,
+            );
+          }
+        }
+      }
     }
   },
 });

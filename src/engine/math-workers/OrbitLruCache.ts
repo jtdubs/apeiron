@@ -54,6 +54,8 @@ export interface CachedOrbitPayload {
   primaryCycleBlaLevels: number;
   criticalCycleBlaOffset: number;
   criticalCycleBlaLevels: number;
+  blaMaxDcM: number;
+  blaMaxDcExp: number;
   escapedIter: number;
   escaped: boolean;
 }
@@ -229,6 +231,8 @@ function clonePayload(payload: CachedOrbitPayload): CachedOrbitPayload {
     primaryCycleBlaLevels: payload.primaryCycleBlaLevels,
     criticalCycleBlaOffset: payload.criticalCycleBlaOffset,
     criticalCycleBlaLevels: payload.criticalCycleBlaLevels,
+    blaMaxDcM: payload.blaMaxDcM,
+    blaMaxDcExp: payload.blaMaxDcExp,
     escapedIter: payload.escapedIter,
     escaped: payload.escaped,
   };

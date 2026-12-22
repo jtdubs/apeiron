@@ -15,10 +15,10 @@ Perturbation tracks relative pixel offsets ($\Delta z$), where `f32`'s 24-bit ma
 | Tier                     | Zoom Range                                        | Formula Scope                  | Math Kernel                                                               |
 | :----------------------- | :------------------------------------------------ | :----------------------------- | :------------------------------------------------------------------------ |
 | **Tier 1 (Shallow)**     | `zoom >= 1e-5` (or 4D / `d != 2` down to `1e-12`) | All 4D slices & exponents      | Brute-force `f32` / `ds` (zero worker latency)                            |
-| **Tier 2 (Medium-Deep)** | `1e-25 <= zoom < 1e-5`                            | Mandelbrot / Julia ($z^2 + c$) | Single-ref `f32` perturbation + inline rebasing + `f32` BLA               |
-| **Tier 3 (Ultra-Deep)**  | `zoom < 1e-25` (unbounded)                        | Mandelbrot / Julia ($z^2 + c$) | Single-ref `ComplexExp` perturbation + inline rebasing + `ComplexExp` BLA |
+| **Tier 2 (Medium-Deep)** | Mandelbrot: `1e-28 <= zoom < 1e-11` (`exp >= -93`); Julia: `~1e-17 <= zoom < 1e-11` (`exp >= -55`) | Mandelbrot / Julia ($z^2 + c$) | Single-ref `f32` perturbation + inline rebasing + `f32` BLA               |
+| **Tier 3 (Ultra-Deep)**  | Mandelbrot: `zoom < 1e-28`; Julia: `zoom < ~1e-17`; or ExpMap `< 1e-8` (unbounded) | Mandelbrot / Julia ($z^2 + c$) | Single-ref `ComplexExp` perturbation + inline rebasing + `ComplexExp` BLA |
 
-Tier 2 and Tier 3 share the exact same algorithm, orbit layout, and BLA structure; Tier 2 is simply the hardware-`f32` fast path.
+Tier 2 and Tier 3 share the exact same algorithm, orbit layout, and BLA structure; Tier 2 is simply the hardware-`f32` fast path. Julia escalates from Tier 2 to Tier 3 earlier (`exp < -55`, $\sim 1.4 \times 10^{-17}$) so `f32` perturbation never hits $(\Delta z)^2$ flush-to-zero collapse below $\sim 10^{-19}$.
 
 ## 3. Numeric Representations
 
@@ -92,7 +92,7 @@ SA and BTA are replaced with a single linear BLA binary tree built in $O(N)$ tim
 - **Derivative Update Across BLA Skip:**
   - Mandelbrot: $d_{n+l} = A \cdot d_n + B$
   - Julia: $d_{n+l} = A \cdot d_n$
-- **Zero Silent Overshoot:** A pixel only takes a BLA skip when $|\Delta z|^2 < R^2$ and $n + l \le N_{\text{ref}}$ and $\text{iter} + l \le \text{maxIter}$.
+- **Zero Silent Overshoot & `bla_max_dc` Guard:** A pixel only takes a BLA skip when $|\Delta z|^2 < R^2$, $n + l \le N_{\text{ref}}$, $\text{iter} + l \le \text{maxIter}$, and (for Mandelbrot when `bla_max_dc_m > 0`) $|\Delta c| \le |\Delta c|_{\max}$ (`CameraParams.bla_max_dc_{m,exp}`). Gating Mandelbrot BLA skips on $|\Delta c| \le |\Delta c|_{\max}$ guarantees that interactive panning before a reference rebase never applies a BLA table outside the $|\Delta c|_{\max}$ bound used to merge its validity radii. In Tier 2 (`perturbation_f32.wgsl`), BLA skips additionally require `node.a_exp < 70 && node.a_exp > -40 && node.b_exp < 110` so `a * der` never overflows `FLT_MAX` and contracting cycles never underflow `a * dz`.
 - **Periodic Cycle-Doubling BLA Ladder:** When a reference orbit terminates in a non-zero limit cycle (`cycle_period > 0` and $Z_i \neq 0$ for all $i \in [\text{cycle\_start}, \text{cycle\_start} + p)$, e.g. repelling Julia fixed points or Misiurewicz points), `build_bla_table` composes one full cycle traversal $M_0$ ($p$ steps) and repeatedly squares $M_k = \text{merge}(M_{k-1}, M_{k-1})$ ($p \cdot 2^k$ steps, up to `MAX_BLA_LEVELS` and `max_iter`). The resulting $O(\log \text{maxIter})$ ladder is appended to `primary_bla` / `critical_bla` with its offset and level count packed into `bla_offsets` (`BLA_OFFSETS_WORDS` in `schema/MemoryLayout.json`). When `ref_iter == active_cycle_start`, both `perturbation_exp.wgsl` and `perturbation_f32.wgsl` (and Rust Layer 2) scan the cycle ladder first, skipping $p \cdot 2^k$ iterations in $O(1)$ while keeping `ref_iter` invariant at `active_cycle_start`. Cycles containing $Z_i = 0$ (superattracting nuclei) intentionally emit 0 cycle-ladder levels.
 
 ## 7. Reference-Orbit Periodicity, GPU Cycle Wrapping & Interior Early-Out

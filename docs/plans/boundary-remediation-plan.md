@@ -61,7 +61,7 @@ Operational batch plan remediating all findings (1 P0, 9 P1, 6 P2, 3 P3) and bou
   - **Verification Tier:** Tier 2 (`npm run presubmit`)
   - **Suggested Worktree Name:** `.worktrees/fix-drs-pipeline-edges`
 
-- [ ] **Batch 3: Perturbation & `ComplexExp` Shader Precision Fixes**
+- [x] **Batch 3: Perturbation & `ComplexExp` Shader Precision Fixes**
   - **Scope & Primary Files:**
     - `schema/MemoryLayout.json` + `npm run build:deps`: Add `bla_max_dc_m: f32`, `bla_max_dc_exp: i32`, plus explicit `pad2: u32`, `pad3: u32` to `CameraParams` (padding from 52 words / 208 bytes to 56 words / 224 bytes for 16-byte WebGPU uniform alignment).
     - `rust-math/src/lib.rs`, `src/engine/math-workers/deepZoom.worker.ts`, `src/engine/math-workers/OrbitLruCache.ts`, `src/engine/PassManager.ts`, `src/ui/components/ApeironViewport.tsx`, and Deno test callers (`tests/engine/DeepZoomOracle.deno.ts`, `tests/engine/OffscreenExport.deno.ts`, `tests/engine/CameraProjections.deno.ts`):

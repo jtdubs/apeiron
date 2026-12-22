@@ -71,7 +71,7 @@ describe('mathTier', () => {
       ).toBe(1);
     });
 
-    it('selects Perturb F32 (mode 3) for 1e-11..1e-28 with deep orbit on pure plane', () => {
+    it('selects Perturb F32 (mode 3) for Mandelbrot 1e-11..1e-28 and Julia 1e-11..~1e-17 with deep orbit', () => {
       const zoomExp = floatExpFromPowerOf10(-20);
       const mandelbrot = resolveEffectiveMathMode(makeViewport({ zoomExp, hasDeepOrbit: true }), {
         renderMode: 'auto',
@@ -80,11 +80,51 @@ describe('mathTier', () => {
       expect(formatMathTierLabel(mandelbrot)).toBe('Perturb F32');
       expect(isPerturbationMathMode(mandelbrot)).toBe(true);
 
-      const julia = resolveEffectiveMathMode(
-        makeViewport({ zoomExp, sliceAngle: Math.PI / 2, hasDeepOrbit: true }),
-        { renderMode: 'auto' },
-      );
-      expect(julia).toBe(3);
+      // Exact Mandelbrot boundary: exp = -93 -> Tier 2 (3), exp = -94 -> Tier 3 (2)
+      expect(
+        resolveEffectiveMathMode(
+          makeViewport({ zoomExp: { mantissa: 0.5, exp: -93 }, hasDeepOrbit: true }),
+          { renderMode: 'auto' },
+        ),
+      ).toBe(3);
+      expect(
+        resolveEffectiveMathMode(
+          makeViewport({ zoomExp: { mantissa: 0.5, exp: -94 }, hasDeepOrbit: true }),
+          { renderMode: 'auto' },
+        ),
+      ).toBe(2);
+
+      // Exact Julia boundary: exp = -55 -> Tier 2 (3), exp = -56 / 1e-22 -> Tier 3 (2)
+      expect(
+        resolveEffectiveMathMode(
+          makeViewport({
+            zoomExp: { mantissa: 0.5, exp: -55 },
+            sliceAngle: Math.PI / 2,
+            hasDeepOrbit: true,
+          }),
+          { renderMode: 'auto' },
+        ),
+      ).toBe(3);
+      expect(
+        resolveEffectiveMathMode(
+          makeViewport({
+            zoomExp: { mantissa: 0.5, exp: -56 },
+            sliceAngle: Math.PI / 2,
+            hasDeepOrbit: true,
+          }),
+          { renderMode: 'auto' },
+        ),
+      ).toBe(2);
+      expect(
+        resolveEffectiveMathMode(
+          makeViewport({
+            zoomExp: floatExpFromPowerOf10(-22),
+            sliceAngle: Math.PI / 2,
+            hasDeepOrbit: true,
+          }),
+          { renderMode: 'auto' },
+        ),
+      ).toBe(2);
     });
 
     it('selects Perturb Exp (mode 2) below 1e-28 (exp < -93) including beyond f64 underflow', () => {

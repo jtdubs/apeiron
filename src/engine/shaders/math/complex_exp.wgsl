@@ -165,7 +165,10 @@ fn ce_normalize(re: f32, im: f32, exp: i32) -> ComplexExp {
   }
   let bits = bitcast<u32>(max_c);
   let raw_exp = i32((bits >> 23u) & 0xFFu);
-  if (raw_exp > 0 && raw_exp < 255) {
+  if (raw_exp == 255) {
+    return ce_zero();
+  }
+  if (raw_exp > 0 && raw_exp < 253) {
     let delta_exp = raw_exp - 126;
     let inv_scale = bitcast<f32>(u32(127 - delta_exp) << 23u);
     return ComplexExp(re * inv_scale, im * inv_scale, exp + delta_exp, 0u);

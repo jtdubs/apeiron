@@ -105,6 +105,8 @@ fn calculate_perturbation_exp(
   let primary_trap_dc_sq = FloatExp(camera.primary_trap_dc_sq_m, camera.primary_trap_dc_sq_exp);
   let has_primary_trap = camera.primary_cycle_period > 0u && primary_trap_r_sq.m > 0.0;
   let dc_in_trap = is_julia || (primary_trap_dc_sq.m > 0.0 && fe_le_nonneg(dc_norm_sq, primary_trap_dc_sq));
+  let bla_max_dc = FloatExp(camera.bla_max_dc_m, camera.bla_max_dc_exp);
+  let dc_within_bla = is_julia || bla_max_dc.m <= 0.0 || fe_le_nonneg(ce_abs(dc), bla_max_dc);
 
   let step_budget = max(u32(camera.step_limit), 1u);
   var work_steps: u32 = 0u;
@@ -157,7 +159,7 @@ fn calculate_perturbation_exp(
     // Fast-path A: Periodic cycle-doubling BLA ladder when at active_cycle_start.
     // Skips cycle_period * 2^k steps in O(1) while leaving ref_iter at active_cycle_start.
     let dz_is_tiny = ce_is_zero(dz) || dz.exp < z_ref.exp - 20;
-    if (is_periodic && ref_iter == active_cycle_start && cycle_bla_levels > 0u && dz_is_tiny) {
+    if (dc_within_bla && is_periodic && ref_iter == active_cycle_start && cycle_bla_levels > 0u && dz_is_tiny) {
       let dz_norm_sq_fast = ce_norm_sq(dz);
       var skipped = false;
       for (var l_i: i32 = i32(cycle_bla_levels) - 1; l_i >= 0; l_i -= 1) {
@@ -195,7 +197,7 @@ fn calculate_perturbation_exp(
     }
 
     // Fast-path B: Standard binary-tree BLA along the orbit prefix/body (skip level-0 1-step nodes).
-    if (ref_iter > 0u && (ref_iter & 1u) == 0u && num_levels > 1u && (is_periodic || ref_iter + 2u < active_len) && dz_is_tiny) {
+    if (dc_within_bla && ref_iter > 0u && (ref_iter & 1u) == 0u && num_levels > 1u && (is_periodic || ref_iter + 2u < active_len) && dz_is_tiny) {
       let dz_norm_sq_fast = ce_norm_sq(dz);
       let offsets_base = select(0u, MAX_BLA_LEVELS, use_crit);
       let tz = countTrailingZeros(ref_iter);
@@ -270,7 +272,7 @@ fn calculate_perturbation_exp(
           break;
         }
         let dz_inf = max(abs(dz_f32.x), abs(dz_f32.y));
-        if (dz_inf < 3e-14) {
+        if (dz_inf < 2.5e-14) {
           break;
         }
 
@@ -291,7 +293,7 @@ fn calculate_perturbation_exp(
         let f_cycle_period = select(camera.primary_cycle_period, camera.critical_cycle_period, f_use_crit);
         let f_is_periodic = f_cycle_period > 0u;
         let f_z_ref_inf = max(abs(f_z_ref.x), abs(f_z_ref.y));
-        if (dz_inf * 2097152.0 < f_z_ref_inf && (ref_iter > 0u || (f_is_periodic && ref_iter == f_cycle_start))) {
+        if (dc_within_bla && dz_inf * 2097152.0 < f_z_ref_inf && (ref_iter > 0u || (f_is_periodic && ref_iter == f_cycle_start))) {
           break;
         }
 

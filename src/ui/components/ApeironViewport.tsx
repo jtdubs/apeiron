@@ -910,6 +910,8 @@ export const ApeironViewport: React.FC = () => {
           primaryCycleBlaLevels: res.primaryCycleBlaLevels,
           criticalCycleBlaOffset: res.criticalCycleBlaOffset,
           criticalCycleBlaLevels: res.criticalCycleBlaLevels,
+          blaMaxDcM: res.blaMaxDcM,
+          blaMaxDcExp: res.blaMaxDcExp,
         });
         viewportStore
           .getState()
@@ -1241,6 +1243,8 @@ export const ApeironViewport: React.FC = () => {
               primaryCycleBlaLevels: orbitRes.primaryCycleBlaLevels,
               criticalCycleBlaOffset: orbitRes.criticalCycleBlaOffset,
               criticalCycleBlaLevels: orbitRes.criticalCycleBlaLevels,
+              blaMaxDcM: orbitRes.blaMaxDcM,
+              blaMaxDcExp: orbitRes.blaMaxDcExp,
             };
             exportViewportSnapshot = {
               ...s,

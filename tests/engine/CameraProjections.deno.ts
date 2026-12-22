@@ -187,6 +187,8 @@ function buildDeepOrbits(
     primaryCycleBlaLevels: payload.primary_cycle_bla_levels,
     criticalCycleBlaOffset: payload.critical_cycle_bla_offset,
     criticalCycleBlaLevels: payload.critical_cycle_bla_levels,
+    blaMaxDcM: payload.bla_max_dc_m,
+    blaMaxDcExp: payload.bla_max_dc_exp,
   };
   const refOffsetX = { mantissa: payload.ref_offset_x_m, exp: payload.ref_offset_x_exp };
   const refOffsetY = { mantissa: payload.ref_offset_y_m, exp: payload.ref_offset_y_exp };

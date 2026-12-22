@@ -81,6 +81,8 @@ pub struct DeepZoomPayload {
     primary_cycle_bla_levels: u32,
     critical_cycle_bla_offset: u32,
     critical_cycle_bla_levels: u32,
+    bla_max_dc_m: f32,
+    bla_max_dc_exp: i32,
 }
 
 #[wasm_bindgen]
@@ -188,6 +190,14 @@ impl DeepZoomPayload {
     #[wasm_bindgen(getter)]
     pub fn critical_cycle_bla_levels(&self) -> u32 {
         self.critical_cycle_bla_levels
+    }
+    #[wasm_bindgen(getter)]
+    pub fn bla_max_dc_m(&self) -> f32 {
+        self.bla_max_dc_m
+    }
+    #[wasm_bindgen(getter)]
+    pub fn bla_max_dc_exp(&self) -> i32 {
+        self.bla_max_dc_exp
     }
 }
 
@@ -299,6 +309,8 @@ pub fn compute_deep_zoom_payload(
         primary_cycle_bla_levels: primary_bla.cycle_bla_levels,
         critical_cycle_bla_offset,
         critical_cycle_bla_levels,
+        bla_max_dc_m: max_dc.m,
+        bla_max_dc_exp: max_dc.exp,
     })
 }
 

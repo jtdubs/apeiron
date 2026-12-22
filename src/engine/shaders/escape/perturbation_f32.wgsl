@@ -110,6 +110,8 @@ fn calculate_perturbation_f32(
   let dc_bound = max(abs(dc.x), abs(dc.y)) * 1.4142136;
   let has_primary_trap = camera.primary_cycle_period > 0u && trap_r > 0.0;
   let dc_in_trap = is_julia || (trap_dc > 0.0 && dc_bound <= trap_dc);
+  let bla_max_dc = FloatExp(camera.bla_max_dc_m, camera.bla_max_dc_exp);
+  let dc_within_bla = is_julia || bla_max_dc.m <= 0.0 || fe_le_nonneg(ce_abs(ce_from_f32(dc.x, dc.y)), bla_max_dc);
 
   let step_budget = max(u32(camera.step_limit), 1u);
   var work_steps: u32 = 0u;
@@ -165,7 +167,7 @@ fn calculate_perturbation_f32(
     let dz_in_bla_range = dz_inf * 2097152.0 < z_ref_inf;
 
     // Fast-path A: Periodic cycle-doubling BLA ladder when at active_cycle_start.
-    if (is_periodic && ref_iter == active_cycle_start && cycle_bla_levels > 0u && dz_in_bla_range) {
+    if (dc_within_bla && is_periodic && ref_iter == active_cycle_start && cycle_bla_levels > 0u && dz_in_bla_range) {
       let dz_bound = dz_inf * 1.4142136;
       var skipped = false;
       for (var l_i: i32 = i32(cycle_bla_levels) - 1; l_i >= 0; l_i -= 1) {
@@ -182,7 +184,7 @@ fn calculate_perturbation_f32(
         }
         if (node.r_sq_m > 0.0) {
           let r = fe_sqrt_to_f32(node.r_sq_m, node.r_sq_exp);
-          if (dz_bound < r && node.a_exp < 110 && node.b_exp < 110) {
+          if (dz_bound < r && node.a_exp < 70 && node.a_exp > -40 && node.b_exp < 110) {
             let a = ce_to_vec2(ComplexExp(node.a_re, node.a_im, node.a_exp, 0u));
             let b = ce_to_vec2(ComplexExp(node.b_re, node.b_im, node.b_exp, 0u));
             if (is_julia) {
@@ -193,7 +195,7 @@ fn calculate_perturbation_f32(
               der = complex_mul(a, der) + inv_der_scale * b;
             }
             let d_inf = max(abs(der.x), abs(der.y));
-            if (d_inf > 1e16) {
+            if (d_inf > 1e16 || (d_inf > 0.0 && d_inf < 1e-16)) {
               let fe_d = fe_normalize(d_inf, 0);
               der = der * fe_ldexp(1.0, -fe_d.exp);
               der_exp += fe_d.exp;
@@ -214,7 +216,7 @@ fn calculate_perturbation_f32(
     // Fast-path B: Standard binary-tree BLA along the orbit prefix/body.
     // Skip level 0 (1-step BLA on odd ref_iter): a 48B VRAM node fetch + sqrt is slower than
     // taking the single native f32 step directly (which advances ref_iter to an even index).
-    if (ref_iter > 0u && (ref_iter & 1u) == 0u && num_levels > 1u && (is_periodic || ref_iter + 2u < active_len) && dz_in_bla_range) {
+    if (dc_within_bla && ref_iter > 0u && (ref_iter & 1u) == 0u && num_levels > 1u && (is_periodic || ref_iter + 2u < active_len) && dz_in_bla_range) {
       let dz_bound = dz_inf * 1.4142136;
       let offsets_base = select(0u, MAX_BLA_LEVELS, use_crit);
       let tz = countTrailingZeros(ref_iter);
@@ -238,8 +240,9 @@ fn calculate_perturbation_f32(
         if (node.r_sq_m > 0.0) {
           let r = fe_sqrt_to_f32(node.r_sq_m, node.r_sq_exp);
           if (dz_bound < r) {
-            // Only take the native f32 BLA skip if A and B fit in normal f32 range.
-            if (node.a_exp < 110 && node.b_exp < 110) {
+            // Only take the native f32 BLA skip if A and B fit in safe f32 product range
+            // (|a| < 2^70 avoids a*der overflow when |der| <= 1e16; |a| > 2^-40 avoids a*dz underflow).
+            if (node.a_exp < 70 && node.a_exp > -40 && node.b_exp < 110) {
               let a = ce_to_vec2(ComplexExp(node.a_re, node.a_im, node.a_exp, 0u));
               let b = ce_to_vec2(ComplexExp(node.b_re, node.b_im, node.b_exp, 0u));
               if (is_julia) {
@@ -250,7 +253,7 @@ fn calculate_perturbation_f32(
                 der = complex_mul(a, der) + inv_der_scale * b;
               }
               let d_inf = max(abs(der.x), abs(der.y));
-              if (d_inf > 1e16) {
+              if (d_inf > 1e16 || (d_inf > 0.0 && d_inf < 1e-16)) {
                 let fe_d = fe_normalize(d_inf, 0);
                 der = der * fe_ldexp(1.0, -fe_d.exp);
                 der_exp += fe_d.exp;
@@ -297,7 +300,7 @@ fn calculate_perturbation_f32(
       der = vec2<f32>(two_z_der.x + inv_der_scale, two_z_der.y);
     }
     let d_inf = max(abs(der.x), abs(der.y));
-    if (d_inf > 1e16) {
+    if (d_inf > 1e16 || (d_inf > 0.0 && d_inf < 1e-16)) {
       let fe_d = fe_normalize(d_inf, 0);
       der = der * fe_ldexp(1.0, -fe_d.exp);
       der_exp += fe_d.exp;

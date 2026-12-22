@@ -87,7 +87,11 @@
         { "name": "roll_cos", "type": "f32" },
         { "name": "roll_sin", "type": "f32" },
         { "name": "roll_angle", "type": "f32" },
-        { "name": "projection_mode", "type": "u32" }
+        { "name": "projection_mode", "type": "u32" },
+        { "name": "bla_max_dc_m", "type": "f32" },
+        { "name": "bla_max_dc_exp", "type": "i32" },
+        { "name": "pad2", "type": "u32" },
+        { "name": "pad3", "type": "u32" }
       ]
     },
     "ResolveUniforms": {
