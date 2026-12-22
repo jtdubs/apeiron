@@ -125,12 +125,10 @@ fn main_compute(@builtin(global_invocation_id) global_id: vec3<u32>) {
   // escaped pixels and write the transformed value back into the terminal checkpoint so subsequent
   // deepening slices hitting the terminal fast-path (cp.iter < 0.0) never double-transform.
   if (output_color.x >= 0.0 && output_color.x < camera.compute_max_iter) {
-      let is_perturb_tia = coloring_mode > 0.5 && (math_compute_mode == 2u || math_compute_mode == 3u);
       output_color = apply_projection_escape_transform(
           output_color,
           proj,
           camera.compute_max_iter,
-          is_perturb_tia,
       );
       checkpoint[pixel_id] = CheckpointState(
           output_color.x, 0.0, output_color.y, 0.0, output_color.z, output_color.w, -1.0, 0.0, 0, 0, 0u, 0u

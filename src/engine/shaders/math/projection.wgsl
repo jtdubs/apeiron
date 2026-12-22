@@ -108,7 +108,6 @@ fn apply_projection_escape_transform(
   ret: vec4<f32>,
   proj: ProjectionSample,
   max_iter: f32,
-  is_perturb_tia: bool,
 ) -> vec4<f32> {
   if (ret.x < 0.0 || ret.x >= max_iter) {
     return ret;
@@ -116,7 +115,7 @@ fn apply_projection_escape_transform(
   let de_out = select(
     clamp(ret.y * proj.de_scale_inv, 0.0, 1e6),
     ret.y,
-    is_perturb_tia || proj.de_scale_inv == 1.0,
+    proj.de_scale_inv == 1.0,
   );
   let nx = ret.z * proj.rot_cos + ret.w * proj.rot_sin;
   let ny = -ret.z * proj.rot_sin + ret.w * proj.rot_cos;

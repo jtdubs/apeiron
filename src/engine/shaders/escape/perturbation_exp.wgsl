@@ -47,7 +47,7 @@ fn finalize_perturbation_escape(
 
   if (coloring_mode == 1.0) {
     let avg_tia = select(0.0, tia_sum / max(iter, 1.0), iter > 0.0);
-    return vec4<f32>(smooth_iter, avg_tia, nx, ny);
+    return vec4<f32>(avg_tia, de, nx, ny);
   }
   return vec4<f32>(smooth_iter, de, nx, ny);
 }
@@ -156,8 +156,9 @@ fn calculate_perturbation_exp(
 
     // Fast-path A: Periodic cycle-doubling BLA ladder when at active_cycle_start.
     // Skips cycle_period * 2^k steps in O(1) while leaving ref_iter at active_cycle_start.
+    // Disabled when coloring_mode == 1.0 (Stripe Average) so every iteration contributes to tia_sum.
     let dz_is_tiny = ce_is_zero(dz) || dz.exp < z_ref.exp - 20;
-    if (dc_within_bla && is_periodic && ref_iter == active_cycle_start && cycle_bla_levels > 0u && dz_is_tiny) {
+    if (coloring_mode != 1.0 && dc_within_bla && is_periodic && ref_iter == active_cycle_start && cycle_bla_levels > 0u && dz_is_tiny) {
       let dz_norm_sq_fast = ce_norm_sq(dz);
       var skipped = false;
       for (var l_i: i32 = i32(cycle_bla_levels) - 1; l_i >= 0; l_i -= 1) {
@@ -195,7 +196,8 @@ fn calculate_perturbation_exp(
     }
 
     // Fast-path B: Standard binary-tree BLA along the orbit prefix/body (skip level-0 1-step nodes).
-    if (dc_within_bla && ref_iter > 0u && (ref_iter & 1u) == 0u && num_levels > 1u && (is_periodic || ref_iter + 2u < active_len) && dz_is_tiny) {
+    // Disabled when coloring_mode == 1.0 (Stripe Average) so every iteration contributes to tia_sum.
+    if (coloring_mode != 1.0 && dc_within_bla && ref_iter > 0u && (ref_iter & 1u) == 0u && num_levels > 1u && (is_periodic || ref_iter + 2u < active_len) && dz_is_tiny) {
       let dz_norm_sq_fast = ce_norm_sq(dz);
       let offsets_base = select(0u, MAX_BLA_LEVELS, use_crit);
       let tz = countTrailingZeros(ref_iter);
@@ -291,7 +293,7 @@ fn calculate_perturbation_exp(
         let f_cycle_period = select(camera.primary_cycle_period, camera.critical_cycle_period, f_use_crit);
         let f_is_periodic = f_cycle_period > 0u;
         let f_z_ref_inf = max(abs(f_z_ref.x), abs(f_z_ref.y));
-        if (dc_within_bla && dz_inf * 2097152.0 < f_z_ref_inf && (ref_iter > 0u || (f_is_periodic && ref_iter == f_cycle_start))) {
+        if (coloring_mode != 1.0 && dc_within_bla && dz_inf * 2097152.0 < f_z_ref_inf && (ref_iter > 0u || (f_is_periodic && ref_iter == f_cycle_start))) {
           break;
         }
 

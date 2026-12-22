@@ -194,6 +194,7 @@ async function renderGBufferTile(opts: {
   isJulia: boolean;
   projectionMode?: 'planar' | 'expmap';
   mathMode: 0 | 1 | 2 | 3;
+  coloringMode?: 0 | 1;
   orbits?: DeepZoomOrbitPayload;
 }): Promise<Float32Array> {
   const shared = await getShared();
@@ -254,10 +255,13 @@ async function renderGBufferTile(opts: {
       fullWidth: opts.fullWidth,
       fullHeight: opts.fullHeight,
     },
-    theme: makeBaseTheme(),
+    theme: {
+      ...makeBaseTheme(),
+      coloringMode: opts.coloringMode === 1 ? 'stripe' : 'iteration',
+    },
   };
 
-  await pm.ensurePipeline(1, opts.mathMode, 0);
+  await pm.ensurePipeline(1, opts.mathMode, opts.coloringMode ?? 0);
   pm.render(dummyTarget.createView(), opts.width, opts.height, desc);
   await device.queue.onSubmittedWorkDone();
 
@@ -821,6 +825,200 @@ Deno.test({
       throw new Error(
         `21:9 ExpMap PerturbExp diverged from f64 oracle on ${mismatches}/${compared} pixels: ${sampleDiffs.join('; ')}`,
       );
+    }
+  },
+});
+
+function assertStripeGBufferProperties(label: string, buf: Float32Array, maxIter: number) {
+  const numPixels = buf.length / 4;
+  const stripeVals: number[] = [];
+  let positiveDeCount = 0;
+
+  for (let i = 0; i < numPixels; i++) {
+    const stripe = buf[i * 4];
+    const de = buf[i * 4 + 1];
+    const nx = buf[i * 4 + 2];
+    const ny = buf[i * 4 + 3];
+
+    if (
+      !Number.isFinite(stripe) ||
+      !Number.isFinite(de) ||
+      !Number.isFinite(nx) ||
+      !Number.isFinite(ny)
+    ) {
+      throw new Error(
+        `[${label}] Non-finite stripe G-buffer pixel ${i}: (${stripe}, ${de}, ${nx}, ${ny})`,
+      );
+    }
+    if (stripe >= maxIter - 1) continue; // interior
+
+    if (stripe < 0.0 || stripe > 1.0) {
+      throw new Error(
+        `[${label}] Escaped pixel ${i} stripe ret.x=${stripe} out of [0.0, 1.0] bounds`,
+      );
+    }
+    if (de <= 0.0) {
+      throw new Error(`[${label}] Escaped pixel ${i} lost DE: ret.y=${de} (expected > 0)`);
+    }
+    stripeVals.push(stripe);
+    positiveDeCount++;
+  }
+
+  if (stripeVals.length < 8) {
+    throw new Error(`[${label}] Expected >= 8 escaped pixels, got ${stripeVals.length}`);
+  }
+  const mean = stripeVals.reduce((acc, v) => acc + v, 0) / stripeVals.length;
+  const variance =
+    stripeVals.reduce((acc, v) => acc + (v - mean) * (v - mean), 0) / stripeVals.length;
+  if (!(variance > 1e-6)) {
+    throw new Error(
+      `[${label}] Stripe values are flat (mean=${mean.toFixed(6)}, variance=${variance.toExponential(3)})`,
+    );
+  }
+  if (positiveDeCount !== stripeVals.length) {
+    throw new Error(`[${label}] Expected all escaped pixels to preserve positive DE`);
+  }
+}
+
+Deno.test({
+  name: 'Tier Seam 6: 4-tier Stripe Average unification (F32, DS, Perturb F32, Perturb Exp) preserves [0,1] stripe & DE',
+  sanitizeOps: false,
+  async fn() {
+    const shared = await getShared();
+    if (!shared) return;
+
+    // A) Direct 4-tier parity (F32 <-> DS <-> Perturb F32 <-> Perturb Exp) at PLANAR_DS_THRESHOLD (1e-3)
+    {
+      const zoomExp = floatExpFromNumber(PLANAR_DS_THRESHOLD);
+      const fullWidth = 3840;
+      const fullHeight = 2160;
+      const aspect = fullWidth / fullHeight;
+      const cr = -0.7453;
+      const ci = 0.1127;
+      const maxIter = 600;
+      const { orbits, refOffsetX, refOffsetY } = buildPerturbOrbits({
+        cr: cr.toString(),
+        ci: ci.toString(),
+        zr: '0',
+        zi: '0',
+        zoomExp,
+        maxIter,
+        isJulia: false,
+        aspect,
+      });
+
+      const baseOpts = {
+        width: 16,
+        height: 16,
+        tileOffsetX: 1912,
+        tileOffsetY: 1072,
+        fullWidth,
+        fullHeight,
+        cr,
+        ci,
+        zr: 0,
+        zi: 0,
+        zoomExp,
+        maxIter,
+        isJulia: false,
+        coloringMode: 1 as const,
+      };
+      const perturbOpts = {
+        ...baseOpts,
+        panOffsetX: floatExpNeg(refOffsetX),
+        panOffsetY: floatExpNeg(refOffsetY),
+        orbits,
+      };
+
+      const gF32 = await renderGBufferTile({ ...baseOpts, mathMode: 0 });
+      const gDS = await renderGBufferTile({ ...baseOpts, mathMode: 1 });
+      const gDSIter = await renderGBufferTile({ ...baseOpts, mathMode: 1, coloringMode: 0 });
+      const gP32 = await renderGBufferTile({ ...perturbOpts, mathMode: 3 });
+      const gPExp = await renderGBufferTile({ ...perturbOpts, mathMode: 2 });
+
+      assertStripeGBufferProperties('Stripe F32 @ 1e-3', gF32, maxIter);
+      assertStripeGBufferProperties('Stripe DS @ 1e-3', gDS, maxIter);
+      assertStripeGBufferProperties('Stripe PerturbF32 @ 1e-3', gP32, maxIter);
+      assertStripeGBufferProperties('Stripe PerturbExp @ 1e-3', gPExp, maxIter);
+
+      // Verify all 4 tiers agree tightly on ret.x (stripe), ret.y (de), and ret.zw (normals)
+      assertGBufferParity('Stripe F32<->DS @ 1e-3', gF32, gDS, maxIter, {
+        smoothIterTol: 0.02,
+        deRelTol: 0.05,
+        normalDotMin: 0.99,
+        maxMismatchRate: 0.02,
+      });
+      assertGBufferParity('Stripe DS<->PerturbF32 @ 1e-3', gDS, gP32, maxIter, {
+        smoothIterTol: 0.02,
+        deRelTol: 0.05,
+        normalDotMin: 0.995,
+        maxMismatchRate: 0.02,
+      });
+      assertGBufferParity('Stripe PerturbF32<->PerturbExp @ 1e-3', gP32, gPExp, maxIter, {
+        smoothIterTol: 0.01,
+        deRelTol: 0.05,
+        normalDotMin: 0.995,
+        maxMismatchRate: 0.02,
+      });
+
+      // Verify DE in stripe mode matches DE in iteration mode (proving DE is preserved, not overwritten)
+      assertGBufferParity('Stripe vs Iter DE on DS @ 1e-3', gDS, gDSIter, maxIter, {
+        smoothIterTol: maxIter,
+        deRelTol: 1e-4,
+        normalDotMin: 0.9999,
+        maxMismatchRate: 0.0,
+      });
+    }
+
+    // B) Deep-zoom 1e-10 parity (Perturb F32 <-> Perturb Exp) on Seahorse Valley with active BLA tables
+    // (verifies BLA is bypassed in stripe mode and both deep tiers preserve [0, 1] stripe + finite DE).
+    {
+      const zoomExp = DEEP_ZOOM_PERTURB_THRESHOLD;
+      const width = 16;
+      const height = 16;
+      const aspect = width / height;
+      const cr = -0.7436438870371587;
+      const ci = 0.131825904205312;
+      const maxIter = 2000;
+      const { orbits, refOffsetX, refOffsetY } = buildPerturbOrbits({
+        cr: cr.toString(),
+        ci: ci.toString(),
+        zr: '0',
+        zi: '0',
+        zoomExp,
+        maxIter,
+        isJulia: false,
+        aspect,
+      });
+
+      const perturbCommon = {
+        width,
+        height,
+        cr,
+        ci,
+        zr: 0,
+        zi: 0,
+        zoomExp,
+        panOffsetX: floatExpNeg(refOffsetX),
+        panOffsetY: floatExpNeg(refOffsetY),
+        maxIter,
+        isJulia: false,
+        coloringMode: 1 as const,
+        orbits,
+      };
+
+      const gP32 = await renderGBufferTile({ ...perturbCommon, mathMode: 3 });
+      const gPExp = await renderGBufferTile({ ...perturbCommon, mathMode: 2 });
+
+      assertStripeGBufferProperties('Stripe PerturbF32 @ 1e-10', gP32, maxIter);
+      assertStripeGBufferProperties('Stripe PerturbExp @ 1e-10', gPExp, maxIter);
+
+      assertGBufferParity('Stripe PerturbF32<->PerturbExp @ 1e-10', gP32, gPExp, maxIter, {
+        smoothIterTol: 0.01,
+        deRelTol: 0.05,
+        normalDotMin: 0.995,
+        maxMismatchRate: 0.02,
+      });
     }
   },
 });

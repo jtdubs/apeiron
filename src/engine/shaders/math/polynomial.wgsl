@@ -93,12 +93,10 @@ fn get_escape_data(
   
   var ret_x = smooth_iter;
   
-  // Triangle Inequality Average (TIA) / Stripe Average Rendering.
-  // Instead of smoothing by logarithmic potential (smooth_iter), if coloring_mode is enabled,
-  // we yield the normalized bounded mathematical integrals accumulated during polynomial looping.
-  if (coloring_mode > 0.5) {
-     let exact_iter = max(1.0, iter + offset);
-     ret_x = tia_sum / exact_iter;
+  // Stripe Average Coloring (unified across all 4 compute tiers).
+  // Outputs the normalized [0, 1] stripe average in ret.x while preserving DE in ret.y and normals in ret.zw.
+  if (coloring_mode == 1.0) {
+     ret_x = select(0.0, tia_sum / max(iter, 1.0), iter > 0.0);
   }
   return vec4<f32>(ret_x, de, nx, ny);
 }

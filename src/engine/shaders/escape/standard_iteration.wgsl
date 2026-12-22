@@ -34,8 +34,6 @@ fn continue_mandelbrot_iterations(start_z: vec2<f32>, start_c: vec2<f32>, start_
   let d = camera.exponent;
   let is_julia = camera.is_julia != 0u;
   var inv_der_scale: f32 = fe_ldexp(1.0, -der_exp);
-  var prev_z_mag = length(vec2<f32>(x, y));
-  let c_mag = length(start_c);
   
   // Period finding constants for Brent's Algorithm limit cycle detection.
   // Stops computation if `z` converges on an infinitely stable internal pattern.
@@ -50,23 +48,17 @@ fn continue_mandelbrot_iterations(start_z: vec2<f32>, start_c: vec2<f32>, start_
       checkpoint[pixel_idx] = CheckpointState(ret.x, 0.0, ret.y, 0.0, ret.z, ret.w, -1.0, 0.0, 0, 0, 0u, 0u);
       return ret;
     }
-    
+
+    if (coloring_mode == 1.0 && iter > 0.0) {
+      tia_sum += 0.5 + 0.5 * sin(3.0 * atan2(y, x));
+    }
+
     let add_term = select(inv_der_scale, 0.0, is_julia);
     let step_res = step_mandelbrot(vec2<f32>(x, y), start_c, vec2<f32>(der_x, der_y), d, add_term);
     let new_x = step_res.x;
     let new_y = step_res.y;
     var new_der_x = step_res.z;
     var new_der_y = step_res.w;
-    
-    let cur_z_mag = length(vec2<f32>(new_x, new_y));
-    if (coloring_mode > 0.5) {
-      let n_mag = pow(prev_z_mag, d);
-      let den = n_mag + c_mag - abs(n_mag - c_mag);
-      if (den > 0.0) {
-         tia_sum += (cur_z_mag - abs(n_mag - c_mag)) / den;
-      }
-    }
-    prev_z_mag = cur_z_mag;
     
     let new_der_max = max(abs(new_der_x), abs(new_der_y));
     if (new_der_max > 1e16 || (new_der_max > 0.0 && new_der_max < 1e-16)) {
@@ -159,6 +151,10 @@ fn continue_mandelbrot_iterations_ds(start_z: DSComplex, start_c: DSComplex, sta
       let ret = get_escape_data(iter, z.x, z.z, der_x, der_y, der_exp, 1.0, tia_sum);
       checkpoint[pixel_idx] = CheckpointState(ret.x, 0.0, ret.y, 0.0, ret.z, ret.w, -1.0, 0.0, 0, 0, 0u, 0u);
       return ret;
+    }
+
+    if (coloring_mode == 1.0 && iter > 0.0) {
+      tia_sum += 0.5 + 0.5 * sin(3.0 * atan2(z.z, z.x));
     }
     
     // derivative = 2 * z * der (+ 1 * 2^-der_exp for Mandelbrot)

@@ -52,7 +52,7 @@ fn finalize_perturbation_f32_escape(
 
   if (coloring_mode == 1.0) {
     let avg_tia = select(0.0, tia_sum / max(iter, 1.0), iter > 0.0);
-    return vec4<f32>(smooth_iter, avg_tia, nx, ny);
+    return vec4<f32>(avg_tia, de, nx, ny);
   }
   return vec4<f32>(smooth_iter, de, nx, ny);
 }
@@ -167,7 +167,8 @@ fn calculate_perturbation_f32(
     let dz_in_bla_range = dz_inf * 2097152.0 < z_ref_inf;
 
     // Fast-path A: Periodic cycle-doubling BLA ladder when at active_cycle_start.
-    if (dc_within_bla && is_periodic && ref_iter == active_cycle_start && cycle_bla_levels > 0u && dz_in_bla_range) {
+    // Disabled when coloring_mode == 1.0 (Stripe Average) so every iteration contributes to tia_sum.
+    if (coloring_mode != 1.0 && dc_within_bla && is_periodic && ref_iter == active_cycle_start && cycle_bla_levels > 0u && dz_in_bla_range) {
       let dz_bound = dz_inf * 1.4142136;
       var skipped = false;
       for (var l_i: i32 = i32(cycle_bla_levels) - 1; l_i >= 0; l_i -= 1) {
@@ -216,7 +217,8 @@ fn calculate_perturbation_f32(
     // Fast-path B: Standard binary-tree BLA along the orbit prefix/body.
     // Skip level 0 (1-step BLA on odd ref_iter): a 48B VRAM node fetch + sqrt is slower than
     // taking the single native f32 step directly (which advances ref_iter to an even index).
-    if (dc_within_bla && ref_iter > 0u && (ref_iter & 1u) == 0u && num_levels > 1u && (is_periodic || ref_iter + 2u < active_len) && dz_in_bla_range) {
+    // Disabled when coloring_mode == 1.0 (Stripe Average) so every iteration contributes to tia_sum.
+    if (coloring_mode != 1.0 && dc_within_bla && ref_iter > 0u && (ref_iter & 1u) == 0u && num_levels > 1u && (is_periodic || ref_iter + 2u < active_len) && dz_in_bla_range) {
       let dz_bound = dz_inf * 1.4142136;
       let offsets_base = select(0u, MAX_BLA_LEVELS, use_crit);
       let tz = countTrailingZeros(ref_iter);

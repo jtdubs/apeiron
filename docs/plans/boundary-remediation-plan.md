@@ -104,7 +104,7 @@ Operational batch plan remediating all findings (1 P0, 9 P1, 6 P2, 3 P3) and bou
   - **Verification Tier:** Tier 2 (`npm run presubmit`)
   - **Suggested Worktree Name:** `.worktrees/fix-tier-seam-parity`
 
-- [ ] **Batch 5: Cross-Tier Stripe/TIA Coloring Unification**
+- [x] **Batch 5: Cross-Tier Stripe/TIA Coloring Unification**
   - **Scope & Primary Files:**
     - `src/engine/shaders/escape/standard_iteration.wgsl` & `src/engine/shaders/math/polynomial.wgsl`:
       - Unify Tier 0 (`f32`) and Tier 1 (`DS`) `tia_sum` accumulation to the exact Stripe Average formula used in Tier 2/3: `0.5 + 0.5 * sin(3.0 * atan2(z.y, z.x))`, divided by `max(iter, 1.0)` in `get_escape_data` (working identically across Mandelbrot, Julia, and deep zoom).
