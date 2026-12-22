@@ -6,7 +6,7 @@ import {
   triggerBlobDownload,
   type ImageExportFormat,
 } from '../../util/imageEncode';
-import { formatKfr } from '../../util/kfrFormat';
+import { formatKfr, type KfrViewportInput } from '../../util/kfrFormat';
 import { isPurePlane, viewportStore } from '../stores/viewportStore';
 
 export type ExportResolutionPresetId = '1080p' | '4k' | '8k' | 'viewport';
@@ -153,9 +153,44 @@ export const ExportPanel: React.FC = () => {
     abortControllerRef.current?.abort();
   };
 
-  const handleExportKfr = () => {
+  const handleExportKfr = async () => {
     const state = viewportStore.getState();
-    const result = formatKfr(state);
+    let exportState: KfrViewportInput = state;
+
+    if (state.panOffsetX.mantissa !== 0 || state.panOffsetY.mantissa !== 0) {
+      const isJulia = Math.abs(state.sliceAngle - Math.PI / 2) < 1e-4;
+      try {
+        const rebased = await engineBridge.rebaseAnchor({
+          anchorCr: state.anchorCr,
+          anchorCi: state.anchorCi,
+          anchorZr: state.anchorZr,
+          anchorZi: state.anchorZi,
+          panOffsetX: state.panOffsetX,
+          panOffsetY: state.panOffsetY,
+          zoomExp: state.zoomExp,
+          isJulia,
+        });
+        if (!isMountedRef.current) return;
+        exportState = {
+          ...state,
+          anchorCr: rebased.cr,
+          anchorCi: rebased.ci,
+          anchorZr: rebased.zr,
+          anchorZi: rebased.zi,
+          deltaCr: isJulia ? state.deltaCr : 0,
+          deltaCi: isJulia ? state.deltaCi : 0,
+          deltaZr: isJulia ? 0 : state.deltaZr,
+          deltaZi: isJulia ? 0 : state.deltaZi,
+        };
+      } catch (err) {
+        if (!isMountedRef.current) return;
+        const message = err instanceof Error ? err.message : String(err);
+        setStatus({ kind: 'error', message });
+        return;
+      }
+    }
+
+    const result = formatKfr(exportState);
     if (!result.ok) {
       setStatus({ kind: 'error', message: result.error });
       return;
@@ -320,7 +355,7 @@ export const ExportPanel: React.FC = () => {
               ? 'Export .kfr requires a pure Mandelbrot or Julia plane (not an oblique 4D slice)'
               : 'Export Kalles Fraktaler (.kfr) location file'
           }
-          onClick={handleExportKfr}
+          onClick={() => void handleExportKfr()}
         >
           Export .kfr
         </button>

@@ -844,6 +844,184 @@ describe('DeepZoomOrchestrator (Latest-Only Dispatch)', () => {
 
     orch.destroy();
   });
+
+  it('drops stale in-flight live orbit after invalidateInFlightOrbit and dispatches pending fresh orbit', () => {
+    const { worker, posted } = createMockWorker();
+    const received: number[] = [];
+    const busyTransitions: boolean[] = [];
+    let currentAnchor = '-0.75';
+
+    const orch = new DeepZoomOrchestrator(
+      (res) => received.push(res.requestId),
+      () => ({
+        anchorCr: currentAnchor,
+        anchorCi: '0.1',
+        anchorZr: '0',
+        anchorZi: '0',
+        panOffsetX: FLOAT_EXP_ZERO,
+        panOffsetY: FLOAT_EXP_ZERO,
+        zoomExp: floatExpFromPowerOf10(-30),
+        maxIter: 2000,
+        isJulia: false,
+        aspect: 1.5,
+      }),
+      (busy) => busyTransitions.push(busy),
+      () => worker,
+    );
+
+    // 1) Orbit #1 dispatched for Location A
+    orch.notifyStateChanged();
+    expect(posted.length).toBe(1);
+    expect(orch.busy).toBe(true);
+
+    // 2) Discrete jump to Location B while Orbit #1 is in flight
+    currentAnchor = '-1.75';
+    orch.invalidateInFlightOrbit();
+    orch.notifyStateChanged();
+    expect(posted.length).toBe(1); // still waiting on worker slot
+
+    // 3) Stale reply for Orbit #1 arrives -> MUST be dropped before onPayloadReady,
+    //    and pending Orbit #2 for Location B must immediately dispatch
+    worker.onmessage!({
+      data: {
+        type: 'deep-zoom',
+        requestId: 1,
+        newAnchorCr: '-0.75',
+        newAnchorCi: '0.1',
+        newAnchorZr: '0',
+        newAnchorZi: '0',
+        appliedPanX: FLOAT_EXP_ZERO,
+        appliedPanY: FLOAT_EXP_ZERO,
+        refOffsetX: FLOAT_EXP_ZERO,
+        refOffsetY: FLOAT_EXP_ZERO,
+        primaryOrbit: new Uint32Array(4),
+        primaryLen: 1,
+        primaryBla: new Uint32Array(12),
+        primaryBlaOffsets: new Uint32Array([0]),
+        criticalOrbit: new Uint32Array(0),
+        criticalLen: 0,
+        criticalBla: new Uint32Array(0),
+        criticalBlaOffsets: new Uint32Array(0),
+        escapedIter: 2000,
+        escaped: false,
+      },
+    } as MessageEvent);
+
+    expect(received).toEqual([]);
+    expect(posted.length).toBe(2);
+    expect((posted[1] as { anchorCr: string; requestId: number }).anchorCr).toBe('-1.75');
+    expect((posted[1] as { requestId: number }).requestId).toBe(2);
+    expect(orch.busy).toBe(true);
+
+    // 4) Reply for Orbit #2 arrives -> accepted
+    worker.onmessage!({
+      data: {
+        type: 'deep-zoom',
+        requestId: 2,
+        newAnchorCr: '-1.75',
+        newAnchorCi: '0.1',
+        newAnchorZr: '0',
+        newAnchorZi: '0',
+        appliedPanX: FLOAT_EXP_ZERO,
+        appliedPanY: FLOAT_EXP_ZERO,
+        refOffsetX: FLOAT_EXP_ZERO,
+        refOffsetY: FLOAT_EXP_ZERO,
+        primaryOrbit: new Uint32Array(4),
+        primaryLen: 1,
+        primaryBla: new Uint32Array(12),
+        primaryBlaOffsets: new Uint32Array([0]),
+        criticalOrbit: new Uint32Array(0),
+        criticalLen: 0,
+        criticalBla: new Uint32Array(0),
+        criticalBlaOffsets: new Uint32Array(0),
+        escapedIter: 2000,
+        escaped: false,
+      },
+    } as MessageEvent);
+
+    expect(received).toEqual([2]);
+    expect(orch.busy).toBe(false);
+    expect(busyTransitions).toEqual([true, false]);
+
+    orch.destroy();
+  });
+
+  it('multiplexes rebaseAnchor over the shared worker and handles error, onerror, and destroy cleanup', async () => {
+    const { worker, posted } = createMockWorker();
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const orch = new DeepZoomOrchestrator(
+      () => {},
+      () => null,
+      undefined,
+      () => worker,
+    );
+
+    const baseInput = {
+      anchorCr: '-0.75',
+      anchorCi: '0.1',
+      anchorZr: '0.0',
+      anchorZi: '0.0',
+      panOffsetX: floatExpFromPowerOf10(-30, 1.5),
+      panOffsetY: floatExpFromPowerOf10(-30, -2.5),
+      zoomExp: floatExpFromPowerOf10(-30),
+      isJulia: false,
+    };
+
+    // 1) Happy path
+    const pOk = orch.rebaseAnchor(baseInput);
+    expect(posted.length).toBe(1);
+    expect((posted[0] as { type: string; requestId: number }).type).toBe('rebase-anchor');
+    expect(orch.busy).toBe(true);
+
+    worker.onmessage!({
+      data: {
+        type: 'rebase-anchor',
+        requestId: 1,
+        cr: '-0.7499999999999999999999999999985',
+        ci: '0.0999999999999999999999999999975',
+        zr: '0.0',
+        zi: '0.0',
+      },
+    } as MessageEvent);
+
+    expect(await pOk).toEqual({
+      cr: '-0.7499999999999999999999999999985',
+      ci: '0.0999999999999999999999999999975',
+      zr: '0.0',
+      zi: '0.0',
+    });
+    expect(orch.busy).toBe(false);
+
+    // 2) Payload error
+    const pPayloadErr = orch.rebaseAnchor(baseInput);
+    worker.onmessage!({
+      data: {
+        type: 'rebase-anchor',
+        requestId: 2,
+        cr: '-0.75',
+        ci: '0.1',
+        zr: '0.0',
+        zi: '0.0',
+        error: 'bad decimal',
+      },
+    } as MessageEvent);
+    await expect(pPayloadErr).rejects.toThrow('bad decimal');
+    expect(orch.busy).toBe(false);
+
+    // 3) Fatal worker.onerror
+    const pFatal = orch.rebaseAnchor(baseInput);
+    worker.onerror!({ message: 'worker crashed' } as ErrorEvent);
+    await expect(pFatal).rejects.toThrow('worker crashed');
+    expect(orch.busy).toBe(false);
+
+    // 4) destroy() rejects pending rebase
+    const pDestroy = orch.rebaseAnchor(baseInput);
+    orch.destroy();
+    await expect(pDestroy).rejects.toThrow('DeepZoomOrchestrator destroyed');
+    expect(orch.busy).toBe(false);
+
+    errorSpy.mockRestore();
+  });
 });
 
 describe('viewportStore Deep Zoom & UX Locking', () => {

@@ -12,7 +12,7 @@ Operational batch plan remediating all findings (1 P0, 9 P1, 6 P2, 3 P3) and bou
 
 ## Batches
 
-- [ ] **Batch 1: Anchor Epoch Guard, Coordinate Sync & Orbit Invalidation**
+- [x] **Batch 1: Anchor Epoch Guard, Coordinate Sync & Orbit Invalidation**
   - **Scope & Primary Files:**
     - `src/engine/DeepZoomOrchestrator.ts`:
       - Add monotonic `minValidOrbitRequestId` + `invalidateInFlightOrbit()` so stale in-flight worker replies from a prior discrete navigation are dropped before `onPayloadReady` (still clearing `orbitInFlight` and dispatching `hasPendingOrbit`).

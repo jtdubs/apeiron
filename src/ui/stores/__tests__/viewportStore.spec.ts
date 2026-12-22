@@ -136,4 +136,172 @@ describe('viewportStore landmark targeting & dive actions', () => {
     expect(viewportStore.getState().zoom).toBeCloseTo(1.5, 6);
     expect(viewportStore.getState().lastLandmarkResult).toBeNull();
   });
+
+  it('increments anchorResetVersion only on discrete resets and never on continuous pan/zoom or orbit folding', () => {
+    const v0 = viewportStore.getState().anchorResetVersion;
+
+    // Continuous pan/zoom on pure plane must NOT increment anchorResetVersion
+    viewportStore.getState().panAndZoom(0.1, -0.05, 0.5, 0);
+    viewportStore.getState().updateViewport(0.01, -0.02, 0.8, 0);
+    expect(viewportStore.getState().anchorResetVersion).toBe(v0);
+
+    // Orbit folding must NOT increment anchorResetVersion
+    viewportStore
+      .getState()
+      .applyDeepOrbitAnchor('-0.75', '0.1', '0.0', '0.0', FLOAT_EXP_ZERO, FLOAT_EXP_ZERO);
+    expect(viewportStore.getState().anchorResetVersion).toBe(v0);
+
+    // Discrete resets MUST increment anchorResetVersion
+    viewportStore.getState().setProjectionMode('expmap');
+    expect(viewportStore.getState().anchorResetVersion).toBe(v0 + 1);
+
+    // No-op setProjectionMode does not increment
+    viewportStore.getState().setProjectionMode('expmap');
+    expect(viewportStore.getState().anchorResetVersion).toBe(v0 + 1);
+
+    viewportStore.getState().setProjectionMode('planar');
+    expect(viewportStore.getState().anchorResetVersion).toBe(v0 + 2);
+
+    viewportStore.getState().snapToLandmark('-1.75', '0.0', {
+      kind: 'nucleus',
+      period: 3,
+      preperiod: 0,
+      sizeExp: floatExpFromNumber(0.01),
+    });
+    expect(viewportStore.getState().anchorResetVersion).toBe(v0 + 3);
+
+    viewportStore
+      .getState()
+      .diveToMinibrot('-1.75', '0.0', floatExpFromPowerOf10(-20), 3, floatExpFromNumber(0.01));
+    expect(viewportStore.getState().anchorResetVersion).toBe(v0 + 4);
+    viewportStore.getState().recordNavigationSnapshot();
+
+    expect(viewportStore.getState().navigateBack()).toBe(true);
+    expect(viewportStore.getState().anchorResetVersion).toBe(v0 + 5);
+
+    expect(viewportStore.getState().navigateForward()).toBe(true);
+    expect(viewportStore.getState().anchorResetVersion).toBe(v0 + 6);
+
+    viewportStore
+      .getState()
+      .setAnchorsAndDeltas('0.0', '0.0', '-0.5', '0.5', 0, 0, 0, 0, 1.0, 0, 2.0);
+    expect(viewportStore.getState().anchorResetVersion).toBe(v0 + 7);
+  });
+
+  it('preserves residual active-plane delta* and orthogonal-plane delta* in applyDeepOrbitAnchor', () => {
+    // Mandelbrot plane with non-zero orthogonal Julia deltas
+    viewportStore
+      .getState()
+      .setAnchorsAndDeltas('0.0', '0.0', '-0.75', '0.1', 0.25, -0.35, 0, 0, 1e-12, 0.0, 2.0);
+
+    // Pan 1 (dispatched to worker)
+    viewportStore.getState().panAndZoom(0.5, -0.25, 1.0, 0.0);
+    const appliedX = viewportStore.getState().panOffsetX;
+    const appliedY = viewportStore.getState().panOffsetY;
+
+    // Concurrent Pan 2 while worker is in flight
+    viewportStore.getState().panAndZoom(0.2, 0.1, 1.0, 0.0);
+
+    // Worker finishes Pan 1 -> deltaCr/Ci must equal residual Pan 2, deltaZr/Zi must stay untouched
+    viewportStore
+      .getState()
+      .applyDeepOrbitAnchor(
+        '-0.7500000000005',
+        '0.09999999999975',
+        '0.0',
+        '0.0',
+        appliedX,
+        appliedY,
+      );
+
+    const sMandel = viewportStore.getState();
+    expect(sMandel.deltaCr).toBeCloseTo(floatExpToNumber(sMandel.panOffsetX), 20);
+    expect(sMandel.deltaCi).toBeCloseTo(floatExpToNumber(sMandel.panOffsetY), 20);
+    expect(sMandel.deltaCr).toBeCloseTo(0.2e-12, 20);
+    expect(sMandel.deltaCi).toBeCloseTo(0.1e-12, 20);
+    expect(sMandel.deltaZr).toBe(0.25);
+    expect(sMandel.deltaZi).toBe(-0.35);
+
+    // Julia plane with non-zero orthogonal Mandelbrot deltas
+    viewportStore
+      .getState()
+      .setAnchorsAndDeltas('0.0', '0.0', '-0.8', '0.156', 0, 0, 0.4, -0.6, 1e-12, Math.PI / 2, 2.0);
+    viewportStore.getState().panAndZoom(0.3, -0.4, 1.0, 0.0);
+    const jAppliedX = viewportStore.getState().panOffsetX;
+    const jAppliedY = viewportStore.getState().panOffsetY;
+    viewportStore.getState().panAndZoom(-0.1, 0.2, 1.0, 0.0);
+
+    viewportStore
+      .getState()
+      .applyDeepOrbitAnchor(
+        '-0.8',
+        '0.156',
+        '0.0000000000003',
+        '-0.0000000000004',
+        jAppliedX,
+        jAppliedY,
+      );
+
+    const sJulia = viewportStore.getState();
+    expect(sJulia.deltaZr).toBeCloseTo(floatExpToNumber(sJulia.panOffsetX), 20);
+    expect(sJulia.deltaZi).toBeCloseTo(floatExpToNumber(sJulia.panOffsetY), 20);
+    expect(sJulia.deltaCr).toBe(0.4);
+    expect(sJulia.deltaCi).toBe(-0.6);
+  });
+
+  it('resets hasDeepOrbit, increments anchorResetVersion, and re-derives panOffset on isJulia plane flip', () => {
+    viewportStore
+      .getState()
+      .setAnchorsAndDeltas('0.0', '0.0', '-0.75', '0.1', 0.12, -0.34, 0.05, 0.06, 1e-6, 0.0, 2.0);
+    viewportStore
+      .getState()
+      .applyDeepOrbitAnchor('-0.75', '0.1', '0.0', '0.0', FLOAT_EXP_ZERO, FLOAT_EXP_ZERO);
+    expect(viewportStore.getState().hasDeepOrbit).toBe(true);
+    const prevReset = viewportStore.getState().anchorResetVersion;
+
+    // Flip sliceAngle from 0 (Mandelbrot) to PI/2 (Julia)
+    viewportStore.getState().panAndZoom(0, 0, 1.0, Math.PI / 2);
+    const s = viewportStore.getState();
+    expect(s.hasDeepOrbit).toBe(false);
+    expect(s.anchorResetVersion).toBe(prevReset + 1);
+    expect(floatExpToNumber(s.panOffsetX)).toBeCloseTo(0.12, 12);
+    expect(floatExpToNumber(s.panOffsetY)).toBeCloseTo(-0.34, 12);
+  });
+
+  it('promotes manual f32/ds renderMode to auto on navigateBack and navigateForward into deep zoom', () => {
+    // Deep location as entry 1
+    viewportStore
+      .getState()
+      .setAnchorsAndDeltas(
+        '0.0',
+        '0.0',
+        '-1.75',
+        '0.0',
+        0,
+        0,
+        0,
+        0,
+        floatExpFromPowerOf10(-20),
+        0,
+        2.0,
+      );
+    viewportStore.getState().recordNavigationSnapshot();
+
+    // Shallow location as entry 2
+    viewportStore
+      .getState()
+      .setAnchorsAndDeltas('0.0', '0.0', '-0.5', '0.0', 0, 0, 0, 0, 1.0, 0, 2.0);
+    viewportStore.getState().recordNavigationSnapshot();
+
+    // User manually selects f32 at shallow zoom, then navigates back to deep zoom
+    renderStore.getState().setRenderMode('f32');
+    expect(viewportStore.getState().navigateBack()).toBe(true);
+    expect(renderStore.getState().renderMode).toBe('auto');
+
+    // Navigate back to initial shallow root, set ds, then navigateForward into deep zoom
+    expect(viewportStore.getState().navigateBack()).toBe(true);
+    renderStore.getState().setRenderMode('ds');
+    expect(viewportStore.getState().navigateForward()).toBe(true);
+    expect(renderStore.getState().renderMode).toBe('auto');
+  });
 });

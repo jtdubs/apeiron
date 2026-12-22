@@ -7,13 +7,17 @@ import {
   type ExportStillRequest,
   type ExportStillResponse,
 } from '../../../engine/engineBridge';
+import type { RebaseAnchorInput, RebaseAnchorResult } from '../../../engine/DeepZoomOrchestrator';
 import * as imageEncode from '../../../util/imageEncode';
 import { viewportStore } from '../../stores/viewportStore';
-import { floatExpFromNumber } from '../../../util/floatExp';
+import { floatExpFromNumber, floatExpFromPowerOf10 } from '../../../util/floatExp';
 
 describe('ExportPanel', () => {
   let exportStillMock: ReturnType<
     typeof vi.fn<(req: ExportStillRequest) => Promise<ExportStillResponse>>
+  >;
+  let rebaseAnchorMock: ReturnType<
+    typeof vi.fn<(input: RebaseAnchorInput) => Promise<RebaseAnchorResult>>
   >;
   let getViewportResolutionMock: ReturnType<
     typeof vi.fn<() => { width: number; height: number } | null>
@@ -40,6 +44,14 @@ describe('ExportPanel', () => {
     exportStillMock = vi
       .fn<(req: ExportStillRequest) => Promise<ExportStillResponse>>()
       .mockResolvedValue({ filename: 'apeiron-3840x2160-z1.50.png' });
+    rebaseAnchorMock = vi
+      .fn<(input: RebaseAnchorInput) => Promise<RebaseAnchorResult>>()
+      .mockImplementation(async (input) => ({
+        cr: input.anchorCr,
+        ci: input.anchorCi,
+        zr: input.anchorZr,
+        zi: input.anchorZi,
+      }));
     getViewportResolutionMock = vi
       .fn<() => { width: number; height: number } | null>()
       .mockReturnValue({ width: 1440, height: 900 });
@@ -48,6 +60,7 @@ describe('ExportPanel', () => {
       findMisiurewicz: vi.fn<() => Promise<void>>().mockResolvedValue(undefined),
       diveToMinibrot: vi.fn<() => Promise<void>>().mockResolvedValue(undefined),
       exportStill: exportStillMock,
+      rebaseAnchor: rebaseAnchorMock,
       getViewportResolution: getViewportResolutionMock,
     });
   });
@@ -290,5 +303,38 @@ describe('ExportPanel', () => {
     });
 
     expect(kfrBtn.disabled).toBe(false);
+  });
+
+  it('folds non-zero deep-zoom panOffset via engineBridge.rebaseAnchor before formatting .kfr', async () => {
+    const downloadSpy = vi
+      .spyOn(imageEncode, 'triggerBlobDownload')
+      .mockImplementation(() => undefined);
+
+    const deepZoom = floatExpFromPowerOf10(-40);
+    viewportStore
+      .getState()
+      .setAnchorsAndDeltas('0.0', '0.0', '-1.75', '0.0', 0, 0, 0, 0, deepZoom, 0, 2.0, 0, 'planar');
+    viewportStore.getState().panAndZoom(0.25, -0.5, 1.0, 0.0);
+
+    rebaseAnchorMock.mockResolvedValue({
+      cr: '-1.749999999999999999999999999999999999999975',
+      ci: '-0.00000000000000000000000000000000000000005',
+      zr: '0.0',
+      zi: '0.0',
+    });
+
+    const { getByTestId } = render(<ExportPanel />);
+    fireEvent.click(getByTestId('export-kfr-btn'));
+
+    await waitFor(() => {
+      expect(downloadSpy).toHaveBeenCalledTimes(1);
+    });
+
+    expect(rebaseAnchorMock).toHaveBeenCalledTimes(1);
+    const [blob, filename] = downloadSpy.mock.calls[0];
+    expect(filename).toBe('apeiron-z1e-40.kfr');
+    const text = await blob.text();
+    expect(text).toContain('Re: -1.749999999999999999999999999999999999999975');
+    expect(text).toContain('Im: -0.00000000000000000000000000000000000000005');
   });
 });

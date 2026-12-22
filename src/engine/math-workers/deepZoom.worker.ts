@@ -65,8 +65,25 @@ export interface FindMisiurewiczRequest {
   searchRadiusScale?: number;
 }
 
+export interface RebaseAnchorRequest {
+  type: 'rebase-anchor';
+  requestId: number;
+  anchorCr: string;
+  anchorCi: string;
+  anchorZr: string;
+  anchorZi: string;
+  panOffsetX: FloatExp;
+  panOffsetY: FloatExp;
+  zoomExp: FloatExp;
+  isJulia: boolean;
+}
+
 export type DeepZoomWorkerRequest =
-  DeepZoomOrbitRequest | FindNucleusRequest | RefineNucleusRequest | FindMisiurewiczRequest;
+  | DeepZoomOrbitRequest
+  | FindNucleusRequest
+  | RefineNucleusRequest
+  | FindMisiurewiczRequest
+  | RebaseAnchorRequest;
 
 export interface DeepZoomOrbitResponse {
   type: 'deep-zoom';
@@ -139,8 +156,22 @@ export interface FindMisiurewiczResponse {
   error?: string;
 }
 
+export interface RebaseAnchorResponse {
+  type: 'rebase-anchor';
+  requestId: number;
+  cr: string;
+  ci: string;
+  zr: string;
+  zi: string;
+  error?: string;
+}
+
 export type DeepZoomWorkerResponse =
-  DeepZoomOrbitResponse | FindNucleusResponse | RefineNucleusResponse | FindMisiurewiczResponse;
+  | DeepZoomOrbitResponse
+  | FindNucleusResponse
+  | RefineNucleusResponse
+  | FindMisiurewiczResponse
+  | RebaseAnchorResponse;
 
 let wasmInitPromise: Promise<unknown> | null = null;
 const orbitCache = new OrbitLruCache();
@@ -514,6 +545,41 @@ async function handleFindMisiurewicz(req: FindMisiurewiczRequest): Promise<void>
   self.postMessage(response);
 }
 
+async function handleRebaseAnchor(req: RebaseAnchorRequest): Promise<void> {
+  await ensureWasmReady();
+
+  let cr = req.anchorCr;
+  let ci = req.anchorCi;
+  let zr = req.anchorZr;
+  let zi = req.anchorZi;
+
+  if (req.isJulia) {
+    if (req.panOffsetX.mantissa !== 0) {
+      zr = rebase_anchor(zr, req.panOffsetX.mantissa, req.panOffsetX.exp, req.zoomExp.exp);
+    }
+    if (req.panOffsetY.mantissa !== 0) {
+      zi = rebase_anchor(zi, req.panOffsetY.mantissa, req.panOffsetY.exp, req.zoomExp.exp);
+    }
+  } else {
+    if (req.panOffsetX.mantissa !== 0) {
+      cr = rebase_anchor(cr, req.panOffsetX.mantissa, req.panOffsetX.exp, req.zoomExp.exp);
+    }
+    if (req.panOffsetY.mantissa !== 0) {
+      ci = rebase_anchor(ci, req.panOffsetY.mantissa, req.panOffsetY.exp, req.zoomExp.exp);
+    }
+  }
+
+  const response: RebaseAnchorResponse = {
+    type: 'rebase-anchor',
+    requestId: req.requestId,
+    cr,
+    ci,
+    zr,
+    zi,
+  };
+  self.postMessage(response);
+}
+
 self.onmessage = async (event: MessageEvent<DeepZoomWorkerRequest>) => {
   const req = event.data;
   try {
@@ -523,6 +589,8 @@ self.onmessage = async (event: MessageEvent<DeepZoomWorkerRequest>) => {
       await handleRefineNucleus(req);
     } else if (req.type === 'find-misiurewicz') {
       await handleFindMisiurewicz(req);
+    } else if (req.type === 'rebase-anchor') {
+      await handleRebaseAnchor(req);
     } else {
       await handleDeepZoomOrbit(req);
     }
@@ -561,6 +629,17 @@ self.onmessage = async (event: MessageEvent<DeepZoomWorkerRequest>) => {
         preperiod: 0,
         period: 0,
         converged: false,
+        error,
+      };
+      self.postMessage(response);
+    } else if (req.type === 'rebase-anchor') {
+      const response: RebaseAnchorResponse = {
+        type: 'rebase-anchor',
+        requestId: req.requestId,
+        cr: req.anchorCr,
+        ci: req.anchorCi,
+        zr: req.anchorZr,
+        zi: req.anchorZi,
         error,
       };
       self.postMessage(response);

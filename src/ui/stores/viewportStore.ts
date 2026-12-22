@@ -115,6 +115,12 @@ export interface ViewportState {
   refOffsetY: FloatExp;
   /** Incremented whenever a new Rust deep-zoom reference orbit + BLA is uploaded. */
   orbitVersion: number;
+  /**
+   * Monotonic epoch incremented ONLY on discrete anchor/plane/mode resets
+   * (bookmarks, URL/file loads, landmark snaps/dives, history back/forward,
+   * projection mode toggles, or Mandelbrot<->Julia plane flips — never continuous pan/zoom).
+   */
+  anchorResetVersion: number;
   /** True once a valid deep-zoom reference orbit has been uploaded to the GPU. */
   hasDeepOrbit: boolean;
 
@@ -195,6 +201,8 @@ export interface ViewportState {
     exponent: number,
     roll?: number,
     projectionMode?: ProjectionMode,
+    panOffsetX?: FloatExp,
+    panOffsetY?: FloatExp,
   ) => void;
   panAndZoom: (ndcDx: number, ndcDy: number, deltaZoom: number, deltaAngle: number) => void;
   updateViewport: (deltaX: number, deltaY: number, deltaZoom: number, deltaAngle: number) => void;
@@ -306,6 +314,7 @@ export const viewportStore = createStore<ViewportState>((set) => ({
   refOffsetX: FLOAT_EXP_ZERO,
   refOffsetY: FLOAT_EXP_ZERO,
   orbitVersion: 0,
+  anchorResetVersion: 0,
   hasDeepOrbit: false,
 
   sliceAngle: 0.0,
@@ -379,13 +388,21 @@ export const viewportStore = createStore<ViewportState>((set) => ({
   navigateBack: () => {
     const target = navigationHistory.back();
     if (!target) return false;
-    set(buildRestoredViewportPatch(target));
+    promoteRenderModeForDeepZoom(target.zoomExp, target.projectionMode);
+    set((state) => ({
+      ...buildRestoredViewportPatch(target),
+      anchorResetVersion: state.anchorResetVersion + 1,
+    }));
     return true;
   },
   navigateForward: () => {
     const target = navigationHistory.forward();
     if (!target) return false;
-    set(buildRestoredViewportPatch(target));
+    promoteRenderModeForDeepZoom(target.zoomExp, target.projectionMode);
+    set((state) => ({
+      ...buildRestoredViewportPatch(target),
+      anchorResetVersion: state.anchorResetVersion + 1,
+    }));
     return true;
   },
   setRoll: (roll) => set({ roll: normalizeRoll(roll) }),
@@ -399,12 +416,13 @@ export const viewportStore = createStore<ViewportState>((set) => ({
       return {
         projectionMode: mode,
         hasDeepOrbit: false,
+        anchorResetVersion: state.anchorResetVersion + 1,
         lastLandmarkResult: null,
         ...(mode === 'expmap' ? { interactionTool: 'pan' as const } : {}),
       };
     }),
   snapToLandmark: (cr, ci, landmark) =>
-    set({
+    set((state) => ({
       anchorCr: cr,
       anchorCi: ci,
       deltaCr: 0.0,
@@ -414,17 +432,18 @@ export const viewportStore = createStore<ViewportState>((set) => ({
       refOffsetX: FLOAT_EXP_ZERO,
       refOffsetY: FLOAT_EXP_ZERO,
       hasDeepOrbit: false,
+      anchorResetVersion: state.anchorResetVersion + 1,
       lastLandmarkResult: {
         ...landmark,
         converged: true,
         cr,
         ci,
       },
-    }),
+    })),
   diveToMinibrot: (cr, ci, targetZoomExp, period, sizeExp) => {
     const clampedZoomExp = floatExpClamp(targetZoomExp, MIN_DEEP_ZOOM_EXP, MAX_ZOOM_EXP);
     promoteRenderModeForDeepZoom(clampedZoomExp, 'planar');
-    set({
+    set((state) => ({
       anchorCr: cr,
       anchorCi: ci,
       deltaCr: 0.0,
@@ -434,6 +453,7 @@ export const viewportStore = createStore<ViewportState>((set) => ({
       refOffsetX: FLOAT_EXP_ZERO,
       refOffsetY: FLOAT_EXP_ZERO,
       hasDeepOrbit: false,
+      anchorResetVersion: state.anchorResetVersion + 1,
       zoomExp: clampedZoomExp,
       zoom: floatExpToNumber(clampedZoomExp),
       paletteMaxIter: calculateMaxIter(clampedZoomExp),
@@ -446,7 +466,7 @@ export const viewportStore = createStore<ViewportState>((set) => ({
         cr,
         ci,
       },
-    });
+    }));
   },
 
   applyDeepOrbitAnchor: (
@@ -462,6 +482,11 @@ export const viewportStore = createStore<ViewportState>((set) => ({
     set((state) => {
       const nextPanOffsetX = floatExpSub(state.panOffsetX, appliedPanX);
       const nextPanOffsetY = floatExpSub(state.panOffsetY, appliedPanY);
+      const isJulia = Math.abs(state.sliceAngle - Math.PI / 2) < 1e-4;
+      const nextDeltaCr = isJulia ? state.deltaCr : floatExpToNumber(nextPanOffsetX);
+      const nextDeltaCi = isJulia ? state.deltaCi : floatExpToNumber(nextPanOffsetY);
+      const nextDeltaZr = isJulia ? floatExpToNumber(nextPanOffsetX) : state.deltaZr;
+      const nextDeltaZi = isJulia ? floatExpToNumber(nextPanOffsetY) : state.deltaZi;
       const preFoldEntry = extractHistoryEntry(state);
       if (navigationHistory.matchesCurrent(preFoldEntry)) {
         navigationHistory.replaceCurrent({
@@ -470,10 +495,10 @@ export const viewportStore = createStore<ViewportState>((set) => ({
           anchorCi: newCi,
           anchorZr: newZr,
           anchorZi: newZi,
-          deltaCr: 0.0,
-          deltaCi: 0.0,
-          deltaZr: 0.0,
-          deltaZi: 0.0,
+          deltaCr: nextDeltaCr,
+          deltaCi: nextDeltaCi,
+          deltaZr: nextDeltaZr,
+          deltaZi: nextDeltaZi,
           panOffsetX: nextPanOffsetX,
           panOffsetY: nextPanOffsetY,
         });
@@ -483,10 +508,10 @@ export const viewportStore = createStore<ViewportState>((set) => ({
         anchorCi: newCi,
         anchorZr: newZr,
         anchorZi: newZi,
-        deltaCr: 0.0,
-        deltaCi: 0.0,
-        deltaZr: 0.0,
-        deltaZi: 0.0,
+        deltaCr: nextDeltaCr,
+        deltaCi: nextDeltaCi,
+        deltaZr: nextDeltaZr,
+        deltaZi: nextDeltaZi,
         panOffsetX: nextPanOffsetX,
         panOffsetY: nextPanOffsetY,
         refOffsetX,
@@ -510,12 +535,14 @@ export const viewportStore = createStore<ViewportState>((set) => ({
     exponent,
     roll,
     projectionMode,
+    panOffsetXOverride,
+    panOffsetYOverride,
   ) => {
     const zoomExp = typeof zoom === 'number' ? floatExpFromNumber(zoom) : zoom;
     const zoomNum = typeof zoom === 'number' ? zoom : floatExpToNumber(zoom);
     const isJulia = Math.abs(sliceAngle - Math.PI / 2) < 1e-4;
-    const panOffsetX = floatExpFromNumber(isJulia ? dzr : dcr);
-    const panOffsetY = floatExpFromNumber(isJulia ? dzi : dci);
+    const panOffsetX = panOffsetXOverride ?? floatExpFromNumber(isJulia ? dzr : dcr);
+    const panOffsetY = panOffsetYOverride ?? floatExpFromNumber(isJulia ? dzi : dci);
     return set((state) => ({
       anchorZr: azr,
       anchorZi: azi,
@@ -530,6 +557,7 @@ export const viewportStore = createStore<ViewportState>((set) => ({
       refOffsetX: FLOAT_EXP_ZERO,
       refOffsetY: FLOAT_EXP_ZERO,
       hasDeepOrbit: false,
+      anchorResetVersion: state.anchorResetVersion + 1,
       zoomExp,
       zoom: zoomNum,
       sliceAngle,
@@ -560,24 +588,50 @@ export const viewportStore = createStore<ViewportState>((set) => ({
 
       const newExponent = locked ? 2.0 : state.exponent;
 
+      const prevIsJulia = Math.abs(state.sliceAngle - Math.PI / 2) < 1e-4;
+      const nextIsJulia = Math.abs(newAngle - Math.PI / 2) < 1e-4;
+      const isJuliaFlipped = prevIsJulia !== nextIsJulia;
+      const angleChanged = newAngle !== state.sliceAngle;
+
       // Extended-exponent pan delta works seamlessly down to 1e-1000+.
       const stepX = floatExpMulScalar(state.zoomExp, ndcDx);
       const stepY = floatExpMulScalar(state.zoomExp, ndcDy);
-      const panOffsetX = floatExpAdd(state.panOffsetX, stepX);
-      const panOffsetY = floatExpAdd(state.panOffsetY, stepY);
 
       const mathDx = floatExpToNumber(stepX);
       const mathDy = floatExpToNumber(stepY);
       const cosTheta = Math.cos(newAngle);
       const sinTheta = Math.sin(newAngle);
 
+      const nextDeltaZr = state.deltaZr + mathDx * sinTheta;
+      const nextDeltaZi = state.deltaZi + mathDy * sinTheta;
+      const nextDeltaCr = state.deltaCr + mathDx * cosTheta;
+      const nextDeltaCi = state.deltaCi + mathDy * cosTheta;
+
+      // Keep exact FloatExp pan accumulation on pure Mandelbrot/Julia planes;
+      // re-derive from the target plane's delta* when sliceAngle rotates or snaps across planes.
+      const keepExactFloatExpPan = !angleChanged && !isJuliaFlipped && isPurePlane(newAngle);
+      const panOffsetX = keepExactFloatExpPan
+        ? floatExpAdd(state.panOffsetX, stepX)
+        : floatExpFromNumber(nextIsJulia ? nextDeltaZr : nextDeltaCr);
+      const panOffsetY = keepExactFloatExpPan
+        ? floatExpAdd(state.panOffsetY, stepY)
+        : floatExpFromNumber(nextIsJulia ? nextDeltaZi : nextDeltaCi);
+
       return {
-        deltaZr: state.deltaZr + mathDx * sinTheta,
-        deltaZi: state.deltaZi + mathDy * sinTheta,
-        deltaCr: state.deltaCr + mathDx * cosTheta,
-        deltaCi: state.deltaCi + mathDy * cosTheta,
+        deltaZr: nextDeltaZr,
+        deltaZi: nextDeltaZi,
+        deltaCr: nextDeltaCr,
+        deltaCi: nextDeltaCi,
         panOffsetX,
         panOffsetY,
+        ...(isJuliaFlipped
+          ? {
+              hasDeepOrbit: false,
+              refOffsetX: FLOAT_EXP_ZERO,
+              refOffsetY: FLOAT_EXP_ZERO,
+              anchorResetVersion: state.anchorResetVersion + 1,
+            }
+          : {}),
         sliceAngle: newAngle,
         exponent: newExponent,
         zoomExp: newZoomExp,
@@ -605,16 +659,42 @@ export const viewportStore = createStore<ViewportState>((set) => ({
 
       const newExponent = locked ? 2.0 : state.exponent;
 
+      const prevIsJulia = Math.abs(state.sliceAngle - Math.PI / 2) < 1e-4;
+      const nextIsJulia = Math.abs(newAngle - Math.PI / 2) < 1e-4;
+      const isJuliaFlipped = prevIsJulia !== nextIsJulia;
+      const angleChanged = newAngle !== state.sliceAngle;
+
       const cosTheta = Math.cos(newAngle);
       const sinTheta = Math.sin(newAngle);
 
+      const nextDeltaZr = state.deltaZr + deltaX * sinTheta;
+      const nextDeltaZi = state.deltaZi + deltaY * sinTheta;
+      const nextDeltaCr = state.deltaCr + deltaX * cosTheta;
+      const nextDeltaCi = state.deltaCi + deltaY * cosTheta;
+
+      const keepExactFloatExpPan = !angleChanged && !isJuliaFlipped && isPurePlane(newAngle);
+      const panOffsetX = keepExactFloatExpPan
+        ? floatExpAdd(state.panOffsetX, floatExpFromNumber(deltaX))
+        : floatExpFromNumber(nextIsJulia ? nextDeltaZr : nextDeltaCr);
+      const panOffsetY = keepExactFloatExpPan
+        ? floatExpAdd(state.panOffsetY, floatExpFromNumber(deltaY))
+        : floatExpFromNumber(nextIsJulia ? nextDeltaZi : nextDeltaCi);
+
       return {
-        deltaZr: state.deltaZr + deltaX * sinTheta,
-        deltaZi: state.deltaZi + deltaY * sinTheta,
-        deltaCr: state.deltaCr + deltaX * cosTheta,
-        deltaCi: state.deltaCi + deltaY * cosTheta,
-        panOffsetX: floatExpAdd(state.panOffsetX, floatExpFromNumber(deltaX)),
-        panOffsetY: floatExpAdd(state.panOffsetY, floatExpFromNumber(deltaY)),
+        deltaZr: nextDeltaZr,
+        deltaZi: nextDeltaZi,
+        deltaCr: nextDeltaCr,
+        deltaCi: nextDeltaCi,
+        panOffsetX,
+        panOffsetY,
+        ...(isJuliaFlipped
+          ? {
+              hasDeepOrbit: false,
+              refOffsetX: FLOAT_EXP_ZERO,
+              refOffsetY: FLOAT_EXP_ZERO,
+              anchorResetVersion: state.anchorResetVersion + 1,
+            }
+          : {}),
         sliceAngle: newAngle,
         exponent: newExponent,
         zoomExp: newZoomExp,

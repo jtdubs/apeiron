@@ -4,6 +4,7 @@ import type {
   DeepZoomWorkerResponse,
   FindMisiurewiczRequest,
   FindNucleusRequest,
+  RebaseAnchorRequest,
   RefineNucleusRequest,
 } from './math-workers/deepZoom.worker';
 import type { FloatExp } from '../util/floatExp';
@@ -19,6 +20,14 @@ export type DeepZoomRequestInput = Omit<DeepZoomOrbitRequest, 'type' | 'requestI
 export type FindNucleusInput = Omit<FindNucleusRequest, 'type' | 'requestId'>;
 export type RefineNucleusInput = Omit<RefineNucleusRequest, 'type' | 'requestId'>;
 export type FindMisiurewiczInput = Omit<FindMisiurewiczRequest, 'type' | 'requestId'>;
+export type RebaseAnchorInput = Omit<RebaseAnchorRequest, 'type' | 'requestId'>;
+
+export interface RebaseAnchorResult {
+  cr: string;
+  ci: string;
+  zr: string;
+  zi: string;
+}
 
 export interface FindNucleusResult {
   cr: string;
@@ -59,6 +68,7 @@ export class DeepZoomOrchestrator {
   private landmarkInFlight = false;
   private reportedBusy = false;
   private nextRequestId = 1;
+  private minValidOrbitRequestId = 0;
   private hasPendingOrbit = false;
   private activeLandmarkRequestId: number | null = null;
   private pendingLandmarkResolve: ((result: unknown) => void) | null = null;
@@ -69,6 +79,13 @@ export class DeepZoomOrchestrator {
       resolve: (response: DeepZoomOrbitResponse) => void;
       reject: (reason: Error) => void;
       cleanupAbort?: () => void;
+    }
+  >();
+  private pendingRebases = new Map<
+    number,
+    {
+      resolve: (result: RebaseAnchorResult) => void;
+      reject: (reason: Error) => void;
     }
   >();
   private onPayloadReady: (response: DeepZoomOrbitResponse) => void;
@@ -95,7 +112,10 @@ export class DeepZoomOrchestrator {
 
   private syncBusy(): void {
     const nextBusy =
-      this.orbitInFlight || this.landmarkInFlight || this.pendingExportOrbits.size > 0;
+      this.orbitInFlight ||
+      this.landmarkInFlight ||
+      this.pendingExportOrbits.size > 0 ||
+      this.pendingRebases.size > 0;
     if (nextBusy !== this.reportedBusy) {
       this.reportedBusy = nextBusy;
       this.onBusyChange?.(nextBusy);
@@ -147,6 +167,27 @@ export class DeepZoomOrchestrator {
           return;
         }
 
+        if (data.type === 'rebase-anchor') {
+          const pending = this.pendingRebases.get(data.requestId);
+          if (!pending) {
+            return;
+          }
+          this.pendingRebases.delete(data.requestId);
+          this.syncBusy();
+          if (data.error) {
+            console.error('[DeepZoomOrchestrator] Rebase anchor error:', data.error);
+            pending.reject(new Error(data.error));
+          } else {
+            pending.resolve({
+              cr: data.cr,
+              ci: data.ci,
+              zr: data.zr,
+              zi: data.zi,
+            });
+          }
+          return;
+        }
+
         if (
           data.type === 'deep-zoom' &&
           (data.exportOnly || this.pendingExportOrbits.has(data.requestId))
@@ -170,9 +211,10 @@ export class DeepZoomOrchestrator {
 
         // Apply payload BEFORE clearing busy / notifying subscribers so store state
         // (anchor + residual panOffset) is already reconciled before any follow-up check.
+        // Drop stale replies from before the most recent discrete navigation reset.
         if (data.error) {
           console.error('[DeepZoomOrchestrator] Worker error:', data.error);
-        } else {
+        } else if (data.requestId >= this.minValidOrbitRequestId) {
           this.onPayloadReady(data);
         }
 
@@ -193,7 +235,9 @@ export class DeepZoomOrchestrator {
         const fatalError = new Error(err.message || 'Worker fatal error');
         const reject = this.pendingLandmarkReject;
         const exportEntries = Array.from(this.pendingExportOrbits.values());
+        const rebaseEntries = Array.from(this.pendingRebases.values());
         this.pendingExportOrbits.clear();
+        this.pendingRebases.clear();
         this.orbitInFlight = false;
         this.hasPendingOrbit = false;
         this.landmarkInFlight = false;
@@ -206,9 +250,20 @@ export class DeepZoomOrchestrator {
           entry.cleanupAbort?.();
           entry.reject(fatalError);
         }
+        for (const entry of rebaseEntries) {
+          entry.reject(fatalError);
+        }
       };
     }
     return this.worker;
+  }
+
+  /**
+   * Invalidates any currently in-flight live deep-zoom orbit request so that
+   * when its worker reply eventually arrives, it is dropped before `onPayloadReady`.
+   */
+  public invalidateInFlightOrbit(): void {
+    this.minValidOrbitRequestId = this.nextRequestId;
   }
 
   /**
@@ -370,8 +425,32 @@ export class DeepZoomOrchestrator {
     });
   }
 
+  /**
+   * Lightweight arbitrary-precision anchor fold over the shared WASM worker
+   * (e.g., for `.kfr` export when residual `panOffsetX/Y` is non-zero).
+   */
+  public rebaseAnchor(input: RebaseAnchorInput): Promise<RebaseAnchorResult> {
+    const worker = this.ensureWorker();
+    const requestId = this.nextRequestId++;
+    const req: RebaseAnchorRequest = {
+      ...input,
+      type: 'rebase-anchor',
+      requestId,
+    };
+    return new Promise<RebaseAnchorResult>((resolve, reject) => {
+      this.pendingRebases.set(requestId, { resolve, reject });
+      this.syncBusy();
+      worker.postMessage(req);
+    });
+  }
+
   public get busy(): boolean {
-    return this.orbitInFlight || this.landmarkInFlight || this.pendingExportOrbits.size > 0;
+    return (
+      this.orbitInFlight ||
+      this.landmarkInFlight ||
+      this.pendingExportOrbits.size > 0 ||
+      this.pendingRebases.size > 0
+    );
   }
 
   public destroy(): void {
@@ -381,7 +460,9 @@ export class DeepZoomOrchestrator {
     }
     const resolve = this.pendingLandmarkResolve;
     const exportEntries = Array.from(this.pendingExportOrbits.values());
+    const rebaseEntries = Array.from(this.pendingRebases.values());
     this.pendingExportOrbits.clear();
+    this.pendingRebases.clear();
     this.orbitInFlight = false;
     this.hasPendingOrbit = false;
     this.landmarkInFlight = false;
@@ -393,6 +474,9 @@ export class DeepZoomOrchestrator {
     const destroyError = new Error('DeepZoomOrchestrator destroyed');
     for (const entry of exportEntries) {
       entry.cleanupAbort?.();
+      entry.reject(destroyError);
+    }
+    for (const entry of rebaseEntries) {
       entry.reject(destroyError);
     }
   }

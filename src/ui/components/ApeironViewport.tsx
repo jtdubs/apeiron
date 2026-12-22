@@ -21,6 +21,7 @@ import { RenderOrchestrator } from '../../engine/RenderOrchestrator';
 import { DeepZoomOrchestrator } from '../../engine/DeepZoomOrchestrator';
 import {
   engineBridge,
+  type EngineBridgeHandlers,
   type ExportStillRequest,
   type LandmarkTargetNdc,
 } from '../../engine/engineBridge';
@@ -28,7 +29,7 @@ import type { DeepZoomOrbitPayload } from '../../engine/PassManager';
 import { isPerturbationMathMode, resolveEffectiveMathMode } from '../../engine/mathTier';
 
 import { TelemetryRegistry } from '../../engine/debug/TelemetryRegistry';
-import { FLOAT_EXP_ZERO, floatExpCompare } from '../../util/floatExp';
+import { FLOAT_EXP_ZERO, type FloatExp, floatExpCompare } from '../../util/floatExp';
 import { buildExportFilename, encodeRgbaToBlob, triggerBlobDownload } from '../../util/imageEncode';
 import { buildSerializedState } from '../../util/urlSync';
 import {
@@ -818,12 +819,16 @@ export const ApeironViewport: React.FC = () => {
       }
     };
 
-    let lastOrbitMaxIter = 0;
-    let lastOrbitZoomExp = 0;
-    let lastDispatchedOrbitAspect = 0;
-    let liveOrbitAspect = 0;
-    let lastDispatchedOrbitIsExpmap = false;
-    let liveOrbitIsExpmap = false;
+    interface OrbitMeta {
+      isJulia: boolean;
+      isExpmap: boolean;
+      aspect: number;
+      zoomExp: FloatExp;
+      maxIter: number;
+    }
+
+    let dispatchedOrbitMeta: OrbitMeta | null = null;
+    let liveOrbitMeta: OrbitMeta | null = null;
 
     const getLatestDeepOrbitRequest = () => {
       const s = viewportStore.getState();
@@ -836,24 +841,33 @@ export const ApeironViewport: React.FC = () => {
         (r.renderMode === 'auto' && floatExpCompare(s.zoomExp, perturbThreshold) < 0);
       if (!wantsPerturb) return null;
 
+      const isJulia = Math.abs(s.sliceAngle - Math.PI / 2) < 1e-4;
       const aspect = cssHeight > 0 ? cssWidth / cssHeight : 1.0;
       const hasResidualPan = s.panOffsetX.mantissa !== 0 || s.panOffsetY.mantissa !== 0;
-      const needsMoreIter = s.paletteMaxIter > lastOrbitMaxIter;
-      const zoomShifted = Math.abs(s.zoomExp.exp - lastOrbitZoomExp) >= 4;
-      const expmapBoundsGrew =
-        isExpmap && (aspect > liveOrbitAspect + 1e-4 || s.zoomExp.exp > lastOrbitZoomExp);
 
-      if (
+      const needsImmediateOrbit =
         !s.hasDeepOrbit ||
-        isExpmap !== liveOrbitIsExpmap ||
-        (s.interactionState === 'STATIC' &&
-          (hasResidualPan || needsMoreIter || zoomShifted || expmapBoundsGrew))
-      ) {
-        lastOrbitMaxIter = s.paletteMaxIter;
-        lastOrbitZoomExp = s.zoomExp.exp;
-        lastDispatchedOrbitAspect = aspect;
-        lastDispatchedOrbitIsExpmap = isExpmap;
-        const isJulia = Math.abs(s.sliceAngle - Math.PI / 2) < 1e-4;
+        !liveOrbitMeta ||
+        isJulia !== liveOrbitMeta.isJulia ||
+        isExpmap !== liveOrbitMeta.isExpmap;
+
+      const needsStaticRefresh =
+        s.interactionState === 'STATIC' &&
+        liveOrbitMeta !== null &&
+        (hasResidualPan ||
+          s.paletteMaxIter > liveOrbitMeta.maxIter ||
+          aspect > liveOrbitMeta.aspect + 1e-4 ||
+          floatExpCompare(s.zoomExp, liveOrbitMeta.zoomExp) > 0 ||
+          Math.abs(s.zoomExp.exp - liveOrbitMeta.zoomExp.exp) >= 4);
+
+      if (needsImmediateOrbit || needsStaticRefresh) {
+        dispatchedOrbitMeta = {
+          isJulia,
+          isExpmap,
+          aspect,
+          zoomExp: s.zoomExp,
+          maxIter: s.paletteMaxIter,
+        };
         return {
           anchorCr: s.anchorCr,
           anchorCi: s.anchorCi,
@@ -874,8 +888,7 @@ export const ApeironViewport: React.FC = () => {
     const deepZoomOrchestrator = new DeepZoomOrchestrator(
       (res) => {
         if (!isMounted || !engineRef.current) return;
-        liveOrbitAspect = lastDispatchedOrbitAspect;
-        liveOrbitIsExpmap = lastDispatchedOrbitIsExpmap;
+        liveOrbitMeta = dispatchedOrbitMeta;
         engineRef.current.setDeepZoomOrbits({
           primaryOrbit: res.primaryOrbit,
           primaryLen: res.primaryLen,
@@ -923,6 +936,8 @@ export const ApeironViewport: React.FC = () => {
       return {
         anchorCr: s.anchorCr,
         anchorCi: s.anchorCi,
+        anchorZr: s.anchorZr,
+        anchorZi: s.anchorZi,
         deltaCr: s.deltaCr,
         deltaCi: s.deltaCi,
         panOffsetX: s.panOffsetX,
@@ -932,11 +947,12 @@ export const ApeironViewport: React.FC = () => {
         exponent: s.exponent,
         projectionMode: s.projectionMode,
         orbitVersion: s.orbitVersion,
+        anchorResetVersion: s.anchorResetVersion,
       };
     };
     let prevNavSnapshot = captureNavSnapshot();
 
-    const bridgeHandlers = {
+    const bridgeHandlers: EngineBridgeHandlers = {
       findNucleus: async (targetNdc?: LandmarkTargetNdc) => {
         const s = viewportStore.getState();
         if (!isPureMandelbrotPlane(s.exponent, s.sliceAngle) || s.projectionMode !== 'planar') {
@@ -1133,6 +1149,8 @@ export const ApeironViewport: React.FC = () => {
         store.recordNavigationSnapshot();
       },
 
+      rebaseAnchor: (input) => deepZoomOrchestrator.rebaseAnchor(input),
+
       getViewportResolution: () => ({
         width: Math.max(1, canvas.width),
         height: Math.max(1, canvas.height),
@@ -1166,12 +1184,19 @@ export const ApeironViewport: React.FC = () => {
 
         if (isPerturbExport) {
           const targetAspect = req.width / req.height;
+          const isJulia = Math.abs(s.sliceAngle - Math.PI / 2) < 1e-4;
+          const isExpmap = s.projectionMode === 'expmap';
           const hasResidualPan = s.panOffsetX.mantissa !== 0 || s.panOffsetY.mantissa !== 0;
           const needsExportOrbit =
             !s.hasDeepOrbit ||
-            (s.projectionMode === 'expmap') !== liveOrbitIsExpmap ||
+            !liveOrbitMeta ||
+            isJulia !== liveOrbitMeta.isJulia ||
+            isExpmap !== liveOrbitMeta.isExpmap ||
             hasResidualPan ||
-            targetAspect > liveOrbitAspect + 1e-4;
+            s.paletteMaxIter > liveOrbitMeta.maxIter ||
+            targetAspect > liveOrbitMeta.aspect + 1e-4 ||
+            floatExpCompare(s.zoomExp, liveOrbitMeta.zoomExp) > 0 ||
+            Math.abs(s.zoomExp.exp - liveOrbitMeta.zoomExp.exp) >= 4;
 
           if (needsExportOrbit) {
             req.onProgress?.({
@@ -1179,7 +1204,6 @@ export const ApeironViewport: React.FC = () => {
               totalTiles: 1,
               phase: 'orbit',
             });
-            const isJulia = Math.abs(s.sliceAngle - Math.PI / 2) < 1e-4;
             const orbitRes = await deepZoomOrchestrator.computeExportOrbit(
               {
                 anchorCr: s.anchorCr,
@@ -1192,7 +1216,7 @@ export const ApeironViewport: React.FC = () => {
                 maxIter: s.paletteMaxIter,
                 isJulia,
                 aspect: targetAspect,
-                isExpmap: s.projectionMode === 'expmap',
+                isExpmap,
               },
               req.signal,
             );
@@ -1312,12 +1336,19 @@ export const ApeironViewport: React.FC = () => {
       }
       syncCursor();
       const next = captureNavSnapshot();
+      // Only invalidate in-flight live orbits on discrete anchor/plane/mode resets
+      // (never on continuous pan/zoom, which relies on in-flight orbit folding).
+      if (next.anchorResetVersion !== prevNavSnapshot.anchorResetVersion) {
+        deepZoomOrchestrator.invalidateInFlightOrbit();
+      }
       // Ignore orbit-rebase anchor folding (which increments orbitVersion) so an
       // in-flight deep-zoom orbit finishing does not cancel an active nucleus search.
       if (next.orbitVersion === prevNavSnapshot.orbitVersion) {
         const navChanged =
           next.anchorCr !== prevNavSnapshot.anchorCr ||
           next.anchorCi !== prevNavSnapshot.anchorCi ||
+          next.anchorZr !== prevNavSnapshot.anchorZr ||
+          next.anchorZi !== prevNavSnapshot.anchorZi ||
           next.deltaCr !== prevNavSnapshot.deltaCr ||
           next.deltaCi !== prevNavSnapshot.deltaCi ||
           next.panOffsetX !== prevNavSnapshot.panOffsetX ||

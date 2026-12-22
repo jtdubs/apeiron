@@ -492,4 +492,78 @@ describe('urlSync', () => {
 
     window.location.hash = '';
   });
+
+  it('round-trips sub-f64 FloatExp panOffsetX/Y (1e-400) via optional px/py fields and omits them when zero', () => {
+    // Zero panOffset omits px/py
+    const zeroParsed = JSON.parse(atob(serializeState()));
+    expect(zeroParsed.v.px).toBeUndefined();
+    expect(zeroParsed.v.py).toBeUndefined();
+
+    // Deep zoom at 1e-400 with sub-f64 residual pan
+    const z400 = floatExpFromPowerOf10(-400);
+    viewportStore
+      .getState()
+      .setAnchorsAndDeltas('0.0', '0.0', '-2.0', '0.0', 0, 0, 0, 0, z400, 0, 2.0);
+    viewportStore.getState().panAndZoom(0.5, -0.25, 1.0, 0.0);
+
+    const hash = serializeState();
+    const parsed = JSON.parse(atob(hash));
+    expect(parsed.v.px).toBeDefined();
+    expect(parsed.v.py).toBeDefined();
+
+    // Reset and deserialize
+    viewportStore
+      .getState()
+      .setAnchorsAndDeltas('0.0', '0.0', '0.0', '0.0', 0, 0, 0, 0, 1.0, 0, 2.0);
+    expect(deserializeState(hash)).toBe(true);
+
+    const restored = viewportStore.getState();
+    expect(floatExpLog10(restored.zoomExp)).toBeCloseTo(-400, 8);
+    expect(restored.panOffsetX.mantissa).toBeGreaterThan(0);
+    expect(restored.panOffsetY.mantissa).toBeLessThan(0);
+    expect(floatExpLog10(restored.panOffsetX)).toBeCloseTo(-400 + Math.log10(0.5), 6);
+    expect(
+      floatExpLog10({
+        mantissa: Math.abs(restored.panOffsetY.mantissa),
+        exp: restored.panOffsetY.exp,
+      }),
+    ).toBeCloseTo(-400 + Math.log10(0.25), 6);
+
+    // Malformed px/py tuples are rejected without mutating store
+    expect(
+      applySerializedState({
+        v: { ...parsed.v, px: [1.0] },
+      } as unknown as SerializedState),
+    ).toBe(false);
+    expect(
+      applySerializedState({
+        v: { ...parsed.v, py: [Number.NaN, -10] },
+      } as unknown as SerializedState),
+    ).toBe(false);
+  });
+
+  it('promotes manual f32/ds renderMode to auto when applying a viewport-only deep-zoom SerializedState', () => {
+    renderStore.getState().setRenderMode('f32');
+    const deepZoom = floatExpFromPowerOf10(-25);
+
+    const viewportOnlyPayload: SerializedState = {
+      v: {
+        azr: '0.0',
+        azi: '0.0',
+        acr: '-1.75',
+        aci: '0.0',
+        dzr: 0,
+        dzi: 0,
+        dcr: 0,
+        dci: 0,
+        z: 1e-25,
+        ze: [deepZoom.mantissa, deepZoom.exp],
+        sa: 0,
+        e: 2,
+      },
+    };
+
+    expect(applySerializedState(viewportOnlyPayload)).toBe(true);
+    expect(renderStore.getState().renderMode).toBe('auto');
+  });
 });

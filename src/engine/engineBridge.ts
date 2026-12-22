@@ -1,4 +1,5 @@
 import type { ImageExportFormat } from '../util/imageEncode';
+import type { RebaseAnchorInput, RebaseAnchorResult } from './DeepZoomOrchestrator';
 
 export interface ExportProgress {
   completedTiles: number;
@@ -30,6 +31,7 @@ export interface EngineBridgeHandlers {
   findMisiurewicz: (targetNdc?: LandmarkTargetNdc) => Promise<void>;
   diveToMinibrot: () => Promise<void>;
   exportStill: (req: ExportStillRequest) => Promise<ExportStillResponse>;
+  rebaseAnchor: (input: RebaseAnchorInput) => Promise<RebaseAnchorResult>;
   getViewportResolution: () => { width: number; height: number } | null;
 }
 
@@ -76,6 +78,13 @@ export const engineBridge = {
       return Promise.reject(new Error('WebGPU viewport is not ready for export'));
     }
     return activeHandlers.exportStill(req);
+  },
+
+  rebaseAnchor(input: RebaseAnchorInput): Promise<RebaseAnchorResult> {
+    if (!activeHandlers) {
+      return Promise.reject(new Error('WebGPU viewport is not ready for anchor rebase'));
+    }
+    return activeHandlers.rebaseAnchor(input);
   },
 
   getViewportResolution(): { width: number; height: number } | null {

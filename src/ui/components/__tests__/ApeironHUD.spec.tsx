@@ -421,6 +421,7 @@ describe('ApeironHUD Deep-Zoom Controls & Bookmarks', () => {
       findMisiurewicz: findMisiurewiczSpy,
       diveToMinibrot: vi.fn().mockResolvedValue(undefined),
       exportStill: vi.fn().mockResolvedValue({ filename: 'test.png' }),
+      rebaseAnchor: vi.fn().mockResolvedValue({ cr: '0', ci: '0', zr: '0', zi: '0' }),
       getViewportResolution: vi.fn().mockReturnValue({ width: 1920, height: 1080 }),
     });
 
@@ -505,6 +506,7 @@ describe('ApeironHUD Deep-Zoom Controls & Bookmarks', () => {
       findMisiurewicz: findMisiurewiczSpy,
       diveToMinibrot: vi.fn().mockResolvedValue(undefined),
       exportStill: vi.fn().mockResolvedValue({ filename: 'test.png' }),
+      rebaseAnchor: vi.fn().mockResolvedValue({ cr: '0', ci: '0', zr: '0', zi: '0' }),
       getViewportResolution: vi.fn().mockReturnValue({ width: 1920, height: 1080 }),
     });
 
@@ -560,6 +562,7 @@ describe('ApeironHUD Deep-Zoom Controls & Bookmarks', () => {
       findMisiurewicz: vi.fn().mockResolvedValue(undefined),
       diveToMinibrot: diveSpy,
       exportStill: vi.fn().mockResolvedValue({ filename: 'test.png' }),
+      rebaseAnchor: vi.fn().mockResolvedValue({ cr: '0', ci: '0', zr: '0', zi: '0' }),
       getViewportResolution: vi.fn().mockReturnValue({ width: 1920, height: 1080 }),
     });
 

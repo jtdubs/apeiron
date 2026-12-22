@@ -1,4 +1,5 @@
 import { viewportStore, type ProjectionMode, type ViewportState } from '../ui/stores/viewportStore';
+import { promoteRenderModeForDeepZoom } from '../ui/stores/renderModeHelper';
 import {
   renderStore,
   THEMES,
@@ -6,7 +7,7 @@ import {
   type ColorSpace,
   type RenderState,
 } from '../ui/stores/renderStore';
-import { normalizeFloatExp } from './floatExp';
+import { floatExpFromNumber, normalizeFloatExp } from './floatExp';
 import { normalizeRoll } from './projection';
 
 let syncTimeout: number | null = null;
@@ -22,6 +23,8 @@ export type ViewportSerializationSnapshot = Pick<
   | 'deltaZi'
   | 'deltaCr'
   | 'deltaCi'
+  | 'panOffsetX'
+  | 'panOffsetY'
   | 'zoom'
   | 'zoomExp'
   | 'sliceAngle'
@@ -70,6 +73,8 @@ export interface SerializedState {
     dci: number;
     z: number;
     ze?: [number, number];
+    px?: [number, number];
+    py?: [number, number];
     sa: number;
     e: number;
     rl?: number;
@@ -170,6 +175,28 @@ export function isValidSerializedState(state: unknown): state is SerializedState
     }
   }
 
+  if (v.px !== undefined) {
+    if (
+      !Array.isArray(v.px) ||
+      v.px.length !== 2 ||
+      !isFiniteNumber(v.px[0]) ||
+      !isFiniteNumber(v.px[1])
+    ) {
+      return false;
+    }
+  }
+
+  if (v.py !== undefined) {
+    if (
+      !Array.isArray(v.py) ||
+      v.py.length !== 2 ||
+      !isFiniteNumber(v.py[0]) ||
+      !isFiniteNumber(v.py[1])
+    ) {
+      return false;
+    }
+  }
+
   if (state.r !== undefined && !isPlainObject(state.r)) {
     return false;
   }
@@ -197,6 +224,12 @@ export function buildSerializedState(
       dci: v.deltaCi,
       z: v.zoom,
       ze: [v.zoomExp.mantissa, v.zoomExp.exp],
+      ...(v.panOffsetX.mantissa !== 0 && {
+        px: [v.panOffsetX.mantissa, v.panOffsetX.exp] as [number, number],
+      }),
+      ...(v.panOffsetY.mantissa !== 0 && {
+        py: [v.panOffsetY.mantissa, v.panOffsetY.exp] as [number, number],
+      }),
       sa: v.sliceAngle,
       e: v.exponent,
       ...(v.roll !== 0 && { rl: v.roll }),
@@ -243,8 +276,12 @@ export function applySerializedState(state: SerializedState): boolean {
   }
 
   const parsedZoom = state.v.ze ? normalizeFloatExp(state.v.ze[0], state.v.ze[1]) : state.v.z;
+  const parsedZoomExp =
+    typeof parsedZoom === 'number' ? floatExpFromNumber(parsedZoom) : parsedZoom;
   const parsedRoll = isFiniteNumber(state.v.rl) ? normalizeRoll(state.v.rl) : 0;
   const parsedProjectionMode: ProjectionMode = state.v.pm === 'expmap' ? 'expmap' : 'planar';
+  const parsedPanX = state.v.px ? normalizeFloatExp(state.v.px[0], state.v.px[1]) : undefined;
+  const parsedPanY = state.v.py ? normalizeFloatExp(state.v.py[0], state.v.py[1]) : undefined;
 
   viewportStore
     .getState()
@@ -262,7 +299,15 @@ export function applySerializedState(state: SerializedState): boolean {
       state.v.e,
       parsedRoll,
       parsedProjectionMode,
+      parsedPanX,
+      parsedPanY,
     );
+
+  const hasExplicitRenderMode =
+    state.r !== undefined && typeof state.r.rm === 'string' && VALID_RENDER_MODES.has(state.r.rm);
+  if (!hasExplicitRenderMode) {
+    promoteRenderModeForDeepZoom(parsedZoomExp, parsedProjectionMode);
+  }
 
   if (state.r) {
     const rs = renderStore.getState();
