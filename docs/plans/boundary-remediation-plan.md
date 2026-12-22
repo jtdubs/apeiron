@@ -119,7 +119,7 @@ Operational batch plan remediating all findings (1 P0, 9 P1, 6 P2, 3 P3) and bou
   - **Verification Tier:** Tier 2 (`npm run presubmit`)
   - **Suggested Worktree Name:** `.worktrees/fix-stripe-tia-unification`
 
-- [ ] **Batch 6: Curated Bookmark GPU Smoke Matrix & `OffscreenExporter` Full-Tier Parity**
+- [x] **Batch 6: Curated Bookmark GPU Smoke Matrix & `OffscreenExporter` Full-Tier Parity**
   - **Scope & Primary Files:**
     - `package.json`: Register `tests/engine/BookmarkMatrix.deno.ts` in `test:engine`.
     - New topical Deno test suite `tests/engine/BookmarkMatrix.deno.ts`: Exercises all 19 curated presets in `src/ui/presets/deepZoomPresets.ts` through their actual `resolveEffectiveMathMode` tier (including deep-zoom Rust WASM orbits for deep presets and interactive ADRS `renderScale = 0.125`), asserting zero `NaN`/`Infinity`, valid escaped/interior classification, and non-blackout visibility.
