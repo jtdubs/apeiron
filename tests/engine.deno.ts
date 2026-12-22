@@ -825,3 +825,109 @@ Deno.test({
     }
   },
 });
+
+Deno.test({
+  name: 'DRS resolve clamps texel coordinates to [0, drs_width-1] x [0, drs_height-1] with zero stale edge bleed',
+  sanitizeOps: false,
+  async fn() {
+    const state = await initSharedState();
+    if (!state) return;
+
+    const { harness } = state;
+    const width = 101;
+    const height = 77;
+    const session = harness.createSession(width, height);
+    await session.ensurePipeline(1.0, 0.0, 0.0);
+
+    // Solid bright red for escaped pixels, solid black for interior pixels.
+    const theme = {
+      themeVersion: 1,
+      coloringMode: 'iteration' as const,
+      surfaceMode: 'off' as const,
+      colorSpace: 'srgb' as const,
+      paletteA: [1.0, 0.0, 0.0] as [number, number, number],
+      paletteB: [0.0, 0.0, 0.0] as [number, number, number],
+      paletteC: [0.0, 0.0, 0.0] as [number, number, number],
+      paletteD: [0.0, 0.0, 0.0] as [number, number, number],
+      colorDensity: 1.0,
+      colorPhase: 0.0,
+    };
+
+    for (const renderScale of [0.125, 0.333]) {
+      // 1. Seed full-res G-Buffer with all-escaped bright red pixels (cr=2.0, ci=0.0, zoom=0.1).
+      session.renderFrame({
+        context: {
+          cr: 2.0,
+          ci: 0.0,
+          zoom: 0.1,
+          computeMaxIter: 100,
+          paletteMaxIter: 100,
+          effectiveMathMode: 0,
+        },
+        command: {
+          renderScale: 1.0,
+          stepLimit: 100,
+          loadCheckpoint: false,
+          clearCheckpoint: true,
+        },
+        theme,
+      });
+      const fullResPixels = await session.readResolved();
+      const bottomRightIdx = ((height - 1) * width + (width - 1)) * 4;
+      if (fullResPixels[bottomRightIdx] < 200) {
+        session.destroy();
+        throw new Error(
+          `Test setup error: expected bright red escaped border pixel at full-res, got rgba=(${fullResPixels[bottomRightIdx]}, ${fullResPixels[bottomRightIdx + 1]}, ${fullResPixels[bottomRightIdx + 2]}, ${fullResPixels[bottomRightIdx + 3]})`,
+        );
+      }
+
+      // 2. Render an all-interior (solid black) viewport at fractional DRS renderScale.
+      // Without drs_width/drs_height clamping, floor((width-0.5)*renderScale) == floor(width*renderScale)
+      // reads stale bright red texels from the prior full-res frame along the right/bottom border.
+      session.renderFrame({
+        context: {
+          cr: 0.0,
+          ci: 0.0,
+          zoom: 0.1,
+          computeMaxIter: 100,
+          paletteMaxIter: 100,
+          effectiveMathMode: 0,
+        },
+        command: {
+          renderScale,
+          stepLimit: 100,
+          loadCheckpoint: false,
+          clearCheckpoint: true,
+        },
+        theme,
+      });
+      const drsPixels = await session.readResolved();
+
+      let stalePixels = 0;
+      let firstBad = '';
+      for (let y = 0; y < height; y++) {
+        for (let x = 0; x < width; x++) {
+          const idx = (y * width + x) * 4;
+          const r = drsPixels[idx];
+          const g = drsPixels[idx + 1];
+          const b = drsPixels[idx + 2];
+          if (r !== 0 || g !== 0 || b !== 0) {
+            stalePixels++;
+            if (!firstBad) {
+              firstBad = `(${x}, ${y}) rgba=(${r}, ${g}, ${b}, ${drsPixels[idx + 3]})`;
+            }
+          }
+        }
+      }
+
+      if (stalePixels > 0) {
+        session.destroy();
+        throw new Error(
+          `DRS renderScale=${renderScale} on ${width}x${height} leaked ${stalePixels} stale border pixel(s) from prior full-res frame; first at ${firstBad}`,
+        );
+      }
+    }
+
+    session.destroy();
+  },
+});

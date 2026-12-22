@@ -42,7 +42,7 @@ Operational batch plan remediating all findings (1 P0, 9 P1, 6 P2, 3 P3) and bou
   - **Verification Tier:** Tier 1 (`npm run presubmit:tier1`)
   - **Suggested Worktree Name:** `.worktrees/fix-anchor-orbit-lifecycle`
 
-- [ ] **Batch 2: Interactive / DRS Pipeline Hardening**
+- [x] **Batch 2: Interactive / DRS Pipeline Hardening**
   - **Scope & Primary Files:**
     - `schema/MemoryLayout.json` + `npm run build:deps`: Promote `CameraScaleParams` into `schema/MemoryLayout.json` as an 8-word (32-byte, 16-byte aligned) struct: `render_scale: f32`, `debug_view_mode: f32`, `cached_layers: u32`, `drs_width: u32`, `drs_height: u32`, `pad1: u32`, `pad2: u32`, `pad3: u32`.
     - `src/engine/AdaptiveDRS.ts`: Expose `getScale(): number` so `RenderOrchestrator` can read current scale without calling `update()` on stale timestamps.

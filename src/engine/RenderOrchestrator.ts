@@ -100,7 +100,7 @@ export class RenderOrchestrator {
     cacheLayers: number = 1,
   ): RenderFrameDescriptor | null {
     const isInteracting = state.interactionState !== 'STATIC';
-    const renderDpr = window.devicePixelRatio || 1;
+    const renderDpr = Math.max(1, window.devicePixelRatio || 1);
     const hasFreshTiming = timing.sampleId !== this.lastTimingSampleId && timing.gpuMs > 0;
     if (hasFreshTiming) {
       this.lastTimingSampleId = timing.sampleId;
@@ -125,8 +125,8 @@ export class RenderOrchestrator {
     );
 
     if (isInteracting) {
-      const adrsScale = this.adrs.update(timing.gpuMs);
-      snapshotRenderScale = adrsScale / renderDpr;
+      const adrsScale = hasFreshTiming ? this.adrs.update(timing.gpuMs) : this.adrs.getScale();
+      snapshotRenderScale = Math.min(1.0, adrsScale / renderDpr);
 
       // Keep stepLimit aligned with computeMaxIter (paletteMaxIter) across all math tiers so
       // interactive single-pass frames (loadCheckpoint=false) never drop below the local escape

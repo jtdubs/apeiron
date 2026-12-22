@@ -19,6 +19,10 @@ export class AdaptiveDRSController {
     this.recoveryFrames = 0;
   }
 
+  getScale(): number {
+    return this.renderScale;
+  }
+
   /**
    * Adapts interactive `renderScale` based on measured GPU frame time (`gpuMs`).
    *

@@ -697,4 +697,107 @@ describe('RenderOrchestrator Color Cycling', () => {
     expect(desc?.context.computeMaxIter).toBe(2010);
     expect(desc?.command.stepLimit).toBe(2010);
   });
+
+  it('clamps interactive renderScale <= 1.0 when devicePixelRatio < 1.0 (browser zoom-out)', () => {
+    const prevDpr = window.devicePixelRatio;
+    try {
+      vi.stubGlobal('window', { devicePixelRatio: 0.75 });
+      const orchestrator = new RenderOrchestrator();
+      state = {
+        ...state,
+        zoom: 1.5,
+        paletteMaxIter: 500,
+        interactionState: 'INTERACT_FAST',
+      };
+
+      const desc = orchestrator.tick(
+        state,
+        theme,
+        makeTiming(1, 5.0, 500, true),
+        false,
+        800,
+        600,
+        1,
+      );
+      expect(desc).not.toBeNull();
+      expect(desc!.command.renderScale).toBeLessThanOrEqual(1.0);
+      expect(desc!.command.renderScale).toBe(1.0);
+    } finally {
+      vi.stubGlobal('window', { devicePixelRatio: prevDpr });
+    }
+  });
+
+  it('ignores stale timing.sampleId during interactive ticks so ADRS neither double-drops nor prematurely recovers', () => {
+    const orchestrator = new RenderOrchestrator();
+    state = {
+      ...state,
+      zoom: 1.5,
+      paletteMaxIter: 500,
+      interactionState: 'INTERACT_FAST',
+    };
+
+    // Single fresh spike (sampleId=1, gpuMs=20 > 14*1.1) drops scale once: 1.0 -> 0.9
+    const firstSpike = orchestrator.tick(
+      state,
+      theme,
+      makeTiming(1, 20.0, 500, true),
+      false,
+      800,
+      600,
+      1,
+    );
+    expect(firstSpike?.command.renderScale).toBeCloseTo(0.9);
+
+    // Repeating stale sampleId=1 across 6 more ticks must NOT keep slashing renderScale
+    for (let i = 0; i < 6; i++) {
+      const stale = orchestrator.tick(
+        state,
+        theme,
+        makeTiming(1, 20.0, 500, true),
+        false,
+        800,
+        600,
+        1,
+      );
+      expect(stale?.command.renderScale).toBeCloseTo(0.9);
+    }
+
+    // Single fresh fast sample (sampleId=2, gpuMs=5.0) repeated 10 times must NOT prematurely recover
+    for (let i = 0; i < 10; i++) {
+      const staleFast = orchestrator.tick(
+        state,
+        theme,
+        makeTiming(2, 5.0, 500, true),
+        false,
+        800,
+        600,
+        1,
+      );
+      expect(staleFast?.command.renderScale).toBeCloseTo(0.9);
+    }
+
+    // 4 more distinct fast samples (sampleIds 3..6) complete the 5-frame recovery window -> 1.0
+    for (let id = 3; id <= 5; id++) {
+      const building = orchestrator.tick(
+        state,
+        theme,
+        makeTiming(id, 5.0, 500, true),
+        false,
+        800,
+        600,
+        1,
+      );
+      expect(building?.command.renderScale).toBeCloseTo(0.9);
+    }
+    const recovered = orchestrator.tick(
+      state,
+      theme,
+      makeTiming(6, 5.0, 500, true),
+      false,
+      800,
+      600,
+      1,
+    );
+    expect(recovered?.command.renderScale).toBeCloseTo(1.0);
+  });
 });

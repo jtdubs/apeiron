@@ -1,5 +1,9 @@
 import { describe, it, expect, vi } from 'vitest';
 import {
+  CameraScaleParams_OFFSET_CACHED_LAYERS,
+  CameraScaleParams_OFFSET_DRS_HEIGHT,
+  CameraScaleParams_OFFSET_DRS_WIDTH,
+  CameraScaleParams_SIZE,
   packCameraParams,
   unpackCameraParams,
   unpackResolveUniforms,
@@ -990,10 +994,13 @@ describe('PassManager Linear Accumulation Pipeline', () => {
       arrayLayerCount: 1,
     });
     const scaleWrite = writeBufferMock.mock.calls.find(
-      (call) => call[2] instanceof ArrayBuffer && call[2].byteLength === 16,
+      (call) => call[2] instanceof ArrayBuffer && call[2].byteLength === CameraScaleParams_SIZE * 4,
     );
     expect(scaleWrite).toBeDefined();
-    expect(new Uint32Array(scaleWrite![2] as ArrayBuffer)[2]).toBe(3);
+    const scaleWords = new Uint32Array(scaleWrite![2] as ArrayBuffer);
+    expect(scaleWords[CameraScaleParams_OFFSET_CACHED_LAYERS]).toBe(3);
+    expect(scaleWords[CameraScaleParams_OFFSET_DRS_WIDTH]).toBe(16);
+    expect(scaleWords[CameraScaleParams_OFFSET_DRS_HEIGHT]).toBe(16);
 
     // Commit 4 cached layers in 1 draw via fs_commit_cached on resolveOnly
     writeBufferMock.mockClear();
@@ -1006,9 +1013,12 @@ describe('PassManager Linear Accumulation Pipeline', () => {
     pm.render(targetView, 16, 16, commitCmd);
 
     const commitScaleWrite = writeBufferMock.mock.calls.find(
-      (call) => call[2] instanceof ArrayBuffer && call[2].byteLength === 16,
+      (call) => call[2] instanceof ArrayBuffer && call[2].byteLength === CameraScaleParams_SIZE * 4,
     );
-    expect(new Uint32Array(commitScaleWrite![2] as ArrayBuffer)[2]).toBe(4);
+    const commitScaleWords = new Uint32Array(commitScaleWrite![2] as ArrayBuffer);
+    expect(commitScaleWords[CameraScaleParams_OFFSET_CACHED_LAYERS]).toBe(4);
+    expect(commitScaleWords[CameraScaleParams_OFFSET_DRS_WIDTH]).toBe(16);
+    expect(commitScaleWords[CameraScaleParams_OFFSET_DRS_HEIGHT]).toBe(16);
     expect(mockEncoder.beginRenderPass).toHaveBeenCalledTimes(2); // fs_commit_cached + fs_present_accum
 
     pm.destroy();

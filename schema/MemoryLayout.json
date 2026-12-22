@@ -147,6 +147,19 @@
         { "name": "total_escaped", "type": "u32" },
         { "name": "max_iter_seen", "type": "f32" }
       ]
+    },
+    "CameraScaleParams": {
+      "description": "Uniform parameters for resolve/commit fragment shaders (DRS scaling, debug view, and texel clamp bounds)",
+      "fields": [
+        { "name": "render_scale", "type": "f32" },
+        { "name": "debug_view_mode", "type": "f32" },
+        { "name": "cached_layers", "type": "u32" },
+        { "name": "drs_width", "type": "u32" },
+        { "name": "drs_height", "type": "u32" },
+        { "name": "pad1", "type": "u32" },
+        { "name": "pad2", "type": "u32" },
+        { "name": "pad3", "type": "u32" }
+      ]
     }
   }
 }

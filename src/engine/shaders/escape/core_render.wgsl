@@ -1,14 +1,6 @@
 // #import "./generated/layout.wgsl"
 // #import "../resolve/color_space.wgsl"
 // #import "../resolve/surface_shading.wgsl"
-// Minimal view into the camera uniform to read render_scale without
-// duplicating the full CameraParams layout here.
-struct CameraScaleParams { 
-  render_scale: f32,
-  debug_view_mode: f32,
-  cached_layers: u32,
-  pad2: u32,
-};
 
 struct HistogramCdfBuffer {
   header: HistogramHeader,
@@ -127,14 +119,20 @@ fn resolve_sample_srgb(tex_color: vec4<f32>, de_fwidth: f32) -> vec3<f32> {
   return clamp(final_col, vec3<f32>(0.0), vec3<f32>(1.0));
 }
 
+fn clamp_drs_coord(pos_xy: vec2<f32>) -> vec2<i32> {
+  let max_coord = vec2<i32>(
+    i32(max(camera_scale.drs_width, 1u)) - 1,
+    i32(max(camera_scale.drs_height, 1u)) - 1,
+  );
+  return clamp(vec2<i32>(floor(pos_xy * camera_scale.render_scale)), vec2<i32>(0, 0), max_coord);
+}
+
 @fragment
 fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
-  // Remap fragment position into G-Buffer sub-rect texel space.
-  // When render_scale < 1.0 (INTERACT), this stretches the low-res
-  // quadrant to fill the full canvas. When render_scale == 1.0 (STATIC)
-  // this is a no-op (multiply by 1.0). render_scale comes from the shared
-  // camera uniform (group 0 binding 1) — not from the palette buffer.
-  let coord = vec2<i32>(floor(in.position.xy * camera_scale.render_scale));
+  // Remap fragment position into G-Buffer sub-rect texel space, clamped to
+  // [0, drs_width - 1] x [0, drs_height - 1] so fractional render_scale never
+  // reads stale right/bottom border texels from prior full-res frames.
+  let coord = clamp_drs_coord(in.position.xy);
   let tex0 = textureLoad(g_buffer_cache, coord, 0, 0);
   let iter0 = tex0.r;
   let de0 = tex0.g;
@@ -164,7 +162,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
 
 @fragment
 fn fs_commit_cached(in: VertexOutput) -> @location(0) vec4<f32> {
-  let coord = vec2<i32>(floor(in.position.xy * camera_scale.render_scale));
+  let coord = clamp_drs_coord(in.position.xy);
   let tex0 = textureLoad(g_buffer_cache, coord, 0, 0);
   let iter0 = tex0.r;
   let de0 = tex0.g;
@@ -186,7 +184,7 @@ fn fs_commit_cached(in: VertexOutput) -> @location(0) vec4<f32> {
 
 @fragment
 fn fs_accum_linear(in: VertexOutput) -> @location(0) vec4<f32> {
-  let coord = vec2<i32>(floor(in.position.xy * camera_scale.render_scale));
+  let coord = clamp_drs_coord(in.position.xy);
   let tex_color = textureLoad(g_buffer, coord, 0);
   let iter = tex_color.r;
   let de = tex_color.g;

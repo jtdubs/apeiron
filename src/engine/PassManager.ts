@@ -3,6 +3,7 @@ import { FLOAT_EXP_ZERO, floatExpFromNumber } from '../util/floatExp';
 import {
   BLA_OFFSETS_WORDS,
   CameraParams_SIZE,
+  CameraScaleParams_SIZE,
   CheckpointState_SIZE,
   COMPLEX_EXP_WORDS,
   DEEP_BLA_NODE_WORDS,
@@ -12,6 +13,7 @@ import {
   HistogramParams_SIZE,
   MAX_BLA_LEVELS,
   packCameraParams,
+  packCameraScaleParams,
   packHistogramParams,
   packResolveUniforms,
   ResolveUniforms_SIZE,
@@ -295,7 +297,7 @@ export class PresentationPass {
   private accumLinearPipeline: GPURenderPipeline;
   private presentAccumPipeline: GPURenderPipeline;
   public paletteUniformsBuffer: GPUBuffer;
-  /** Dedicated 16-byte uniform buffer for CameraScaleParams (group 0, binding 1 in the resolve shader). */
+  /** Dedicated uniform buffer for CameraScaleParams (group 0, binding 1 in the resolve shader). */
   public renderScaleBuffer: GPUBuffer;
   private bindGroup1: GPUBindGroup;
 
@@ -313,21 +315,22 @@ export class PresentationPass {
       usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
     });
 
-    // 16-byte buffer (min uniform size) holding CameraScaleParams at @group(0) @binding(1):
-    // [render_scale: f32, debug_view_mode: f32, cached_layers: u32, pad2: u32].
     this.renderScaleBuffer = device.createBuffer({
-      size: 16,
+      size: CameraScaleParams_SIZE * 4,
       usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
     });
-    // Default: full resolution (STATIC), 1 cached layer.
-    const defaultScaleBuf = new ArrayBuffer(16);
-    const defaultScaleF32 = new Float32Array(defaultScaleBuf);
-    const defaultScaleU32 = new Uint32Array(defaultScaleBuf);
-    defaultScaleF32[0] = 1.0;
-    defaultScaleF32[1] = 0.0;
-    defaultScaleU32[2] = 1;
-    defaultScaleU32[3] = 0;
-    device.queue.writeBuffer(this.renderScaleBuffer, 0, defaultScaleBuf);
+    // Default: full resolution (STATIC), 1 cached layer, safe non-zero DRS clamp bounds.
+    const defaultScaleData = packCameraScaleParams({
+      render_scale: 1.0,
+      debug_view_mode: 0.0,
+      cached_layers: 1,
+      drs_width: 1,
+      drs_height: 1,
+      pad1: 0,
+      pad2: 0,
+      pad3: 0,
+    });
+    device.queue.writeBuffer(this.renderScaleBuffer, 0, defaultScaleData.buffer as ArrayBuffer);
 
     this.resolveCachedBindGroup0Layout = device.createBindGroupLayout({
       entries: [
@@ -1186,8 +1189,11 @@ export class PassManager {
       return;
     }
 
-    const renderWidth = Math.max(1, Math.floor(width * desc.command.renderScale));
-    const renderHeight = Math.max(1, Math.floor(height * desc.command.renderScale));
+    const renderWidth = Math.max(1, Math.min(width, Math.floor(width * desc.command.renderScale)));
+    const renderHeight = Math.max(
+      1,
+      Math.min(height, Math.floor(height * desc.command.renderScale)),
+    );
     const fullWidth = desc.command.fullWidth ?? renderWidth;
     const fullHeight = desc.command.fullHeight ?? renderHeight;
     const aspectRatio =
@@ -1396,14 +1402,21 @@ export class PassManager {
       );
     }
 
-    const scaleBuf = new ArrayBuffer(16);
-    const scaleF32 = new Float32Array(scaleBuf);
-    const scaleU32 = new Uint32Array(scaleBuf);
-    scaleF32[0] = desc.command.renderScale;
-    scaleF32[1] = desc.context.debugViewMode;
-    scaleU32[2] = cachedLayers;
-    scaleU32[3] = 0;
-    this.device.queue.writeBuffer(this.presentPass.renderScaleBuffer, 0, scaleBuf);
+    const scaleData = packCameraScaleParams({
+      render_scale: desc.command.renderScale,
+      debug_view_mode: desc.context.debugViewMode,
+      cached_layers: cachedLayers,
+      drs_width: renderWidth,
+      drs_height: renderHeight,
+      pad1: 0,
+      pad2: 0,
+      pad3: 0,
+    });
+    this.device.queue.writeBuffer(
+      this.presentPass.renderScaleBuffer,
+      0,
+      scaleData.buffer as ArrayBuffer,
+    );
 
     // ── GPU command submission ───────────────────────────────────────────────
     const commandEncoder = this.device.createCommandEncoder();

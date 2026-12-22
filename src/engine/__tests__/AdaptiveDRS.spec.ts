@@ -93,4 +93,19 @@ describe('AdaptiveDRSController', () => {
     const scale2 = adrs.update(200);
     expect(scale2).toBeCloseTo(0.125);
   });
+
+  it('getScale() returns current renderScale without mutating recovery state', () => {
+    expect(adrs.getScale()).toBe(1.0);
+
+    adrs.update(20);
+    expect(adrs.getScale()).toBeCloseTo(0.9);
+
+    // Repeated getScale() reads must not advance recoveryFrames or alter scale
+    for (let i = 0; i < 10; i++) {
+      expect(adrs.getScale()).toBeCloseTo(0.9);
+    }
+
+    adrs.reset();
+    expect(adrs.getScale()).toBe(1.0);
+  });
 });
