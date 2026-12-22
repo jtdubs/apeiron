@@ -6,4 +6,4 @@ Once 100% of a plan's batches are checked off (`- [x]`) and landed on `main`, th
 
 | Plan | Target Phase / Scope | Status |
 | :--- | :--- | :--- |
-| [boundary-remediation-plan.md](boundary-remediation-plan.md) | Strategy Boundaries, Anchoring & Pipeline Remediation (Audit) | Complete (6 / 6 batches) |
+| *(none)* | — | All active plans landed |
