@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.3] - 2026-12-22
+
+### Fixed
+- **Interactive Panning & ADRS Pipeline**: Preserved full `paletteMaxIter` during interactive panning while shedding load via ADRS `renderScale` (down to `0.125`), promoted `CameraScaleParams` into `schema/MemoryLayout.json` with clamped DRS resolve coordinates (eliminating fractional-scale stale right/bottom borders and odd-tile `fwidth()` bleed), clamped `devicePixelRatio < 1` to prevent out-of-bounds GPU writes, and gated `AdaptiveDRSController` updates on fresh GPU timestamps.
+- **Anchor Lifecycle & Orbit Invalidation**: Added a monotonic epoch guard (`anchorResetVersion` + `invalidateInFlightOrbit`) so stale in-flight deep-zoom worker replies never overwrite discrete navigations or `navigationHistory`; preserved residual active-plane `delta*` across rebases and oblique 4D/plane transitions; unified `OrbitMeta` invalidation for planar resize, zoom-out, Mandelbrot↔Julia flips, and still export; preserved residual `panOffset` in URL state (`px`/`py`) and async WASM `.kfr` exports.
+- **Perturbation & `ComplexExp` Precision**: Added WGSL `bla_max_dc` gating in `CameraParams` for live panning/zoom-out safety, routed planar Julia below `exp = -55` to Tier 3 (`Perturb Exp`) to prevent `f32` squaring FTZ collapse, tightened `perturbation_f32` BLA `a_exp`/`b_exp` bounds and added downward `der` renormalization, aligned Fast-path C exit thresholds, and fixed `ce_normalize` for `raw_exp` `253`/`254`/`255`.
+- **Cross-Tier Seam Parity & ExpMap Thresholds**: Unified escape radius (`R² = 256.0`), `smooth_iter`, `0.5×` DE scaling, `der_exp` tracking, and Julia derivative gating across all 4 compute tiers; added a conservative inset margin to the DS analytic cardioid/bulb check; replaced static ExpMap thresholds with aspect-aware `computeExpmapEffectiveZoom` and raised planar thresholds (`1e-3` / `1e-10`) for 4K/5K + AA headroom.
+- **Cross-Tier Stripe/TIA Coloring**: Unified Stripe Average across all 4 compute tiers in `ret.x` while preserving `de` in `ret.y`, bypassed BLA skips in Stripe mode, and removed the `is_perturb_tia` workaround.
+
+### Added
+- **Boundary & Export Verification Suites**: Added headless WebGPU `TierSeamParity.deno.ts` (4K-equivalent cross-tier seam, cardioid, ExpMap, and 4-tier Stripe parity), `BookmarkMatrix.deno.ts` (19-preset GPU smoke matrix + prime-sized ADRS `0.125`), expanded `OffscreenExport.deno.ts` (DS, Perturb F32, odd `161×111` contours, and 1× live-vs-offscreen parity), and multi-step `anchorInvariants.spec.ts`.
+
 ## [0.2.2] - 2026-12-19
 
 ### Fixed
