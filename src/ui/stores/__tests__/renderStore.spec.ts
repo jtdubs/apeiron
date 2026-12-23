@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from 'vitest';
-import { renderStore } from '../renderStore';
+import { renderStore, THEMES } from '../renderStore';
 
 describe('renderStore', () => {
   beforeEach(() => {
@@ -64,5 +64,76 @@ describe('renderStore', () => {
     expect(renderStore.getState().liveCacheMode).toBe(8);
     expect(renderStore.getState().resolvedLiveCacheLayers).toBe(4);
     expect(renderStore.getState().themeVersion).toBe(startVersion + 4);
+  });
+
+  it('cycles all built-in palettes by +0.6 phase offset so phase 0 matches prior phase 0.6', () => {
+    const priorD: Record<keyof typeof THEMES, [number, number, number]> = {
+      monochrome: [0.0, 0.0, 0.0],
+      midnight: [0.0, 0.1, 0.2],
+      neon: [0.3, 0.2, 0.2],
+      fiery: [0.0, 0.15, 0.2],
+      watermelon: [0.0, 0.33, 0.67],
+      cyberpunk: [0.5, 0.2, 0.25],
+    };
+
+    const evalCosine = (
+      t: number,
+      a: [number, number, number],
+      b: [number, number, number],
+      c: [number, number, number],
+      d: [number, number, number],
+    ) => [0, 1, 2].map((i) => a[i] + b[i] * Math.cos(2 * Math.PI * (c[i] * t + d[i])));
+
+    for (const [name, theme] of Object.entries(THEMES) as [
+      keyof typeof THEMES,
+      (typeof THEMES)[keyof typeof THEMES],
+    ][]) {
+      for (const t of [0.0, 0.17, 0.5, 0.83]) {
+        const expected = evalCosine(t + 0.6, theme.a, theme.b, theme.c, priorD[name]);
+        const actual = evalCosine(t, theme.a, theme.b, theme.c, theme.d);
+        for (let ch = 0; ch < 3; ch++) {
+          expect(actual[ch]).toBeCloseTo(expected[ch], 6);
+        }
+      }
+    }
+  });
+
+  it('re-syncs built-in preset vectors from THEMES on rehydration while preserving custom palettes', async () => {
+    localStorage.setItem(
+      'apeiron-render-store',
+      JSON.stringify({
+        state: {
+          paletteName: 'midnight',
+          paletteA: [0.5, 0.5, 0.5],
+          paletteB: [0.5, 0.5, 0.5],
+          paletteC: [1.0, 1.0, 1.0],
+          paletteD: [0.0, 0.1, 0.2],
+        },
+        version: 0,
+      }),
+    );
+
+    await renderStore.persist.rehydrate();
+    expect(renderStore.getState().paletteName).toBe('midnight');
+    expect(renderStore.getState().paletteD).toEqual(THEMES.midnight.d);
+
+    const customD: [number, number, number] = [0.11, 0.22, 0.33];
+    localStorage.setItem(
+      'apeiron-render-store',
+      JSON.stringify({
+        state: {
+          paletteName: 'custom',
+          paletteA: [0.4, 0.5, 0.6],
+          paletteB: [0.3, 0.2, 0.1],
+          paletteC: [1.0, 1.0, 1.0],
+          paletteD: customD,
+        },
+        version: 0,
+      }),
+    );
+
+    await renderStore.persist.rehydrate();
+    expect(renderStore.getState().paletteName).toBe('custom');
+    expect(renderStore.getState().paletteD).toEqual(customD);
   });
 });

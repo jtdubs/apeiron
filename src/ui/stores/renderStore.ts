@@ -7,37 +7,37 @@ export const THEMES = {
     a: [0.5, 0.5, 0.5] as [number, number, number],
     b: [0.5, 0.5, 0.5] as [number, number, number],
     c: [1.0, 1.0, 1.0] as [number, number, number],
-    d: [0.0, 0.0, 0.0] as [number, number, number],
+    d: [0.6, 0.6, 0.6] as [number, number, number],
   },
   midnight: {
     a: [0.5, 0.5, 0.5] as [number, number, number],
     b: [0.5, 0.5, 0.5] as [number, number, number],
     c: [1.0, 1.0, 1.0] as [number, number, number],
-    d: [0.0, 0.1, 0.2] as [number, number, number],
+    d: [0.6, 0.7, 0.8] as [number, number, number],
   },
   neon: {
     a: [0.1, 0.2, 0.4] as [number, number, number],
     b: [0.9, 0.8, 0.6] as [number, number, number],
     c: [1.0, 1.0, 1.0] as [number, number, number],
-    d: [0.3, 0.2, 0.2] as [number, number, number],
+    d: [0.9, 0.8, 0.8] as [number, number, number],
   },
   fiery: {
     a: [0.5, 0.5, 0.5] as [number, number, number],
     b: [0.5, 0.5, 0.5] as [number, number, number],
     c: [1.0, 0.7, 0.4] as [number, number, number],
-    d: [0.0, 0.15, 0.2] as [number, number, number],
+    d: [0.6, 0.57, 0.44] as [number, number, number],
   },
   watermelon: {
     a: [0.5, 0.5, 0.5] as [number, number, number],
     b: [0.5, 0.5, 0.5] as [number, number, number],
     c: [1.0, 1.0, 1.0] as [number, number, number],
-    d: [0.0, 0.33, 0.67] as [number, number, number],
+    d: [0.6, 0.93, 0.27] as [number, number, number],
   },
   cyberpunk: {
     a: [0.5, 0.5, 0.5] as [number, number, number],
     b: [0.5, 0.5, 0.5] as [number, number, number],
     c: [2.0, 1.0, 0.0] as [number, number, number],
-    d: [0.5, 0.2, 0.25] as [number, number, number],
+    d: [0.7, 0.8, 0.25] as [number, number, number],
   },
 };
 
@@ -126,11 +126,11 @@ export const renderStore = createStore<RenderState>()(
   persist(
     (set) => ({
       themeVersion: 0,
-      // Default 'neon'
-      paletteA: [0.5, 0.5, 0.5],
-      paletteB: [0.5, 0.5, 0.5],
-      paletteC: [1.0, 1.0, 1.0],
-      paletteD: [0.0, 0.33, 0.67],
+      // Default 'watermelon'
+      paletteA: THEMES.watermelon.a,
+      paletteB: THEMES.watermelon.b,
+      paletteC: THEMES.watermelon.c,
+      paletteD: THEMES.watermelon.d,
       paletteName: 'watermelon',
       colorSpace: 'srgb',
       setColorSpace: (space) =>
@@ -209,6 +209,22 @@ export const renderStore = createStore<RenderState>()(
     }),
     {
       name: 'apeiron-render-store',
+      // Always resolve built-in preset vectors from THEMES on rehydration so preset
+      // updates take effect immediately while preserving 'custom' randomized palettes.
+      merge: (persistedState, currentState) => {
+        const merged = {
+          ...currentState,
+          ...(persistedState as Partial<RenderState>),
+        };
+        if (Object.prototype.hasOwnProperty.call(THEMES, merged.paletteName)) {
+          const theme = THEMES[merged.paletteName as keyof typeof THEMES];
+          merged.paletteA = theme.a;
+          merged.paletteB = theme.b;
+          merged.paletteC = theme.c;
+          merged.paletteD = theme.d;
+        }
+        return merged;
+      },
       // Persist visual settings (excluding transient colorCycleEnabled and action functions)
       partialize: (state) => ({
         themeVersion: state.themeVersion,
