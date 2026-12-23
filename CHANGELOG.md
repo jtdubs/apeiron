@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.4] - 2026-12-23
+
+### Changed
+- **Built-in Color Palettes**: Cycled all six built-in cosine palettes (`monochrome`, `midnight`, `neon`, `fiery`, `watermelon`, `cyberpunk`) by a `+0.6` phase offset so `Phase Offset = 0` matches the previous `0.6` appearance across both `sRGB` and `OKLCH` modes, and synced built-in preset vectors from `THEMES` on `localStorage` rehydration while preserving `'custom'` randomized palettes.
+
 ## [0.2.3] - 2026-12-22
 
 ### Fixed

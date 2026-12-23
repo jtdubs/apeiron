@@ -1,7 +1,7 @@
 {
   "name": "apeiron",
   "private": true,
-  "version": "0.2.3",
+  "version": "0.2.4",
   "description": "Boundless fractal exploration in the browser.",
   "license": "MIT-0",
   "homepage": "https://jtdubs.github.io/apeiron/",
