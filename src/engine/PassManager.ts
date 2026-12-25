@@ -1344,7 +1344,7 @@ export class PassManager {
                   : t.coloringMode === 'stripe'
                     ? 1.0
                     : 0.0,
-          color_density: t.colorDensity ?? 3.0,
+          color_density: t.colorDensity ?? 1.5,
           color_phase: t.colorPhase ?? 0.0,
           surface_mode:
             t.surfaceMode === 'off'

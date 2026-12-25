@@ -2,6 +2,17 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import { renderStore, THEMES } from '../renderStore';
 
 describe('renderStore', () => {
+  it('initializes new users with Midnight palette, Histogram mapping mode, and 1.5 frequency', () => {
+    const rs = renderStore.getState();
+    expect(rs.paletteName).toBe('midnight');
+    expect(rs.paletteA).toEqual(THEMES.midnight.a);
+    expect(rs.paletteB).toEqual(THEMES.midnight.b);
+    expect(rs.paletteC).toEqual(THEMES.midnight.c);
+    expect(rs.paletteD).toEqual(THEMES.midnight.d);
+    expect(rs.coloringMode).toBe('histogram');
+    expect(rs.colorDensity).toBe(1.5);
+  });
+
   beforeEach(() => {
     localStorage.clear();
     const rs = renderStore.getState();

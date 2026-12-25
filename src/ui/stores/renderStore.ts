@@ -126,12 +126,12 @@ export const renderStore = createStore<RenderState>()(
   persist(
     (set) => ({
       themeVersion: 0,
-      // Default 'watermelon'
-      paletteA: THEMES.watermelon.a,
-      paletteB: THEMES.watermelon.b,
-      paletteC: THEMES.watermelon.c,
-      paletteD: THEMES.watermelon.d,
-      paletteName: 'watermelon',
+      // Default 'midnight'
+      paletteA: THEMES.midnight.a,
+      paletteB: THEMES.midnight.b,
+      paletteC: THEMES.midnight.c,
+      paletteD: THEMES.midnight.d,
+      paletteName: 'midnight',
       colorSpace: 'srgb',
       setColorSpace: (space) =>
         set((state) => ({ colorSpace: space, themeVersion: state.themeVersion + 1 })),
@@ -153,13 +153,13 @@ export const renderStore = createStore<RenderState>()(
       aaSamples: 16,
       liveCacheMode: 'auto',
       resolvedLiveCacheLayers: 1,
-      coloringMode: 'iteration',
+      coloringMode: 'histogram',
       surfaceMode: '3d-topography',
       glowFalloff: 20.0,
       glowScatter: 1.0,
       contourFrequency: 20.0,
       contourThickness: 0.8,
-      colorDensity: 3.0,
+      colorDensity: 1.5,
       colorPhase: 0.0,
       colorCycleEnabled: false,
       colorCycleSpeed: 0.15,
