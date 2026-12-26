@@ -6,4 +6,4 @@ Once 100% of a plan's batches are checked off (`- [x]`) and landed on `main`, th
 
 | Plan | Target Phase / Scope | Status |
 | :--- | :--- | :--- |
-| *(none)* | — | All active plans landed |
+| [user-bookmarks-plan.md](user-bookmarks-plan.md) | User Bookmarks (Capture, IndexedDB Persistence, Atlas Edit/Delete) | Active |
