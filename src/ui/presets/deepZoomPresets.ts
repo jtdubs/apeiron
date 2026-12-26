@@ -1,10 +1,18 @@
-import { viewportStore } from '../stores/viewportStore';
+import {
+  isPurePlane,
+  viewportStore,
+  type ProjectionMode,
+  type ViewportState,
+} from '../stores/viewportStore';
 import { promoteRenderModeForDeepZoom } from '../stores/renderModeHelper';
+import type { RebaseAnchorInput, RebaseAnchorResult } from '../../engine/DeepZoomOrchestrator';
 import {
   type FloatExp,
   floatExpCompare,
+  floatExpFormat,
   floatExpFromNumber,
   floatExpFromPowerOf10,
+  floatExpToNumber,
 } from '../../util/floatExp';
 
 export type FractalFamily = 'mandelbrot' | 'julia' | 'multibrot' | 'julibrot';
@@ -24,9 +32,10 @@ export type PresetTag =
   | 'siegel'
   | 'filigree'
   | '4d'
-  | 'higher-power';
+  | 'higher-power'
+  | 'saved';
 
-export type PresetCategory = 'all' | 'mandelbrot' | 'julia' | 'deep-zoom' | 'extended';
+export type PresetCategory = 'all' | 'saved' | 'mandelbrot' | 'julia' | 'deep-zoom' | 'extended';
 
 export interface PresetFilterOptions {
   category?: PresetCategory;
@@ -38,7 +47,8 @@ export interface DeepZoomPreset {
   name: string;
   fractalFamily: FractalFamily;
   tags: readonly PresetTag[];
-  thumbnailPath: string;
+  thumbnailPath?: string;
+  thumbnailUrl?: string;
   source: PresetSource;
   zoomLabel: string;
   description: string;
@@ -49,7 +59,48 @@ export interface DeepZoomPreset {
   zoomExp: FloatExp;
   sliceAngle: number;
   exponent: number;
+  roll?: number;
+  projectionMode?: ProjectionMode;
+  createdAt?: number;
 }
+
+export interface CuratedPreset extends DeepZoomPreset {
+  source: 'curated';
+  thumbnailPath: string;
+}
+
+export interface UserBookmarkPreset extends DeepZoomPreset {
+  source: 'user';
+  createdAt: number;
+  thumbnailUrl?: string;
+  roll: number;
+  projectionMode: ProjectionMode;
+}
+
+export interface FoldedViewportCoordinates {
+  anchorZr: string;
+  anchorZi: string;
+  anchorCr: string;
+  anchorCi: string;
+}
+
+export type FoldableViewportState = Pick<
+  ViewportState,
+  | 'anchorZr'
+  | 'anchorZi'
+  | 'anchorCr'
+  | 'anchorCi'
+  | 'deltaZr'
+  | 'deltaZi'
+  | 'deltaCr'
+  | 'deltaCi'
+  | 'panOffsetX'
+  | 'panOffsetY'
+  | 'zoomExp'
+  | 'sliceAngle'
+>;
+
+export type RebaseAnchorFn = (input: RebaseAnchorInput) => Promise<RebaseAnchorResult>;
 
 export const FRACTAL_FAMILY_LABELS: Record<FractalFamily, string> = {
   mandelbrot: 'Mandelbrot',
@@ -90,7 +141,7 @@ const DOUADY_RABBIT_CI = '0.7448617666197442365931704';
 const GOLDEN_SIEGEL_CR = '-0.3905408702184000';
 const GOLDEN_SIEGEL_CI = '-0.5867879073469687';
 
-export const DEEP_ZOOM_PRESETS: readonly DeepZoomPreset[] = [
+export const DEEP_ZOOM_PRESETS: readonly CuratedPreset[] = [
   // --- Mandelbrot Landmarks (6) ---
   {
     id: 'classic-mandelbrot',
@@ -424,6 +475,168 @@ export const DEEP_ZOOM_PRESETS: readonly DeepZoomPreset[] = [
 ];
 
 /**
+ * Resolves the displayable thumbnail URL for either a user bookmark (`thumbnailUrl`)
+ * or a curated preset (`thumbnailPath` relative to `baseUrl`). Returns `null` when
+ * no thumbnail is available.
+ */
+export function resolvePresetThumbnailUrl(preset: DeepZoomPreset, baseUrl: string): string | null {
+  if (preset.thumbnailUrl && preset.thumbnailUrl.length > 0) {
+    return preset.thumbnailUrl;
+  }
+  if (preset.thumbnailPath && preset.thumbnailPath.length > 0) {
+    const normalizedPath = preset.thumbnailPath.replace(/^\/+/, '');
+    if (baseUrl.length === 0) {
+      return normalizedPath;
+    }
+    const normalizedBase = baseUrl.endsWith('/') ? baseUrl : `${baseUrl}/`;
+    return `${normalizedBase}${normalizedPath}`;
+  }
+  return null;
+}
+
+/**
+ * Classifies the fractal family for a viewport slice angle and exponent.
+ */
+export function classifyFractalFamily(sliceAngle: number, exponent: number): FractalFamily {
+  if (!isPurePlane(sliceAngle)) {
+    return 'julibrot';
+  }
+  if (Math.abs(sliceAngle - Math.PI / 2) < 1e-4) {
+    return 'julia';
+  }
+  if (Math.abs(exponent - 2.0) > 1e-4) {
+    return 'multibrot';
+  }
+  return 'mandelbrot';
+}
+
+/**
+ * Formats a compact scientific-notation zoom label for bookmark badges and titles.
+ */
+export function formatBookmarkZoomLabel(zoomExp: FloatExp): string {
+  return floatExpFormat(zoomExp, 1);
+}
+
+/**
+ * Builds a sensible default title for a newly captured user bookmark.
+ * Uses the active converged landmark when present; otherwise `<Family> · <zoomLabel>`.
+ */
+export function buildDefaultBookmarkTitle(
+  state: Pick<ViewportState, 'sliceAngle' | 'exponent' | 'zoomExp' | 'lastLandmarkResult'>,
+): string {
+  const landmark = state.lastLandmarkResult;
+  if (landmark && landmark.converged) {
+    if (landmark.kind === 'nucleus') {
+      return `Period-${landmark.period} Minibrot`;
+    }
+    return `M(${landmark.preperiod}, ${landmark.period}) Misiurewicz`;
+  }
+  const family = classifyFractalFamily(state.sliceAngle, state.exponent);
+  return `${FRACTAL_FAMILY_LABELS[family]} · ${formatBookmarkZoomLabel(state.zoomExp)}`;
+}
+
+/**
+ * Computes canonical preset tags for a user bookmark based on its zoom depth.
+ */
+export function buildUserBookmarkTags(zoomExp: FloatExp): PresetTag[] {
+  const tags: PresetTag[] = ['saved'];
+  if (floatExpCompare(zoomExp, DEEP_ZOOM_CATEGORY_THRESHOLD) < 0) {
+    tags.push('deep-zoom');
+  }
+  return tags;
+}
+
+function foldDecimalF64(anchor: string, delta: number): string {
+  if (delta === 0 || !Number.isFinite(delta)) {
+    return anchor;
+  }
+  const base = Number(anchor);
+  if (!Number.isFinite(base)) {
+    return anchor;
+  }
+  return String(base + delta);
+}
+
+/**
+ * Folds live viewport pan offsets and deltas into canonical anchor strings:
+ * - Pure Mandelbrot: folds `panOffsetX/Y` into `anchorCr/Ci` (via `rebaseAnchor`
+ *   when non-zero and provided; f64 fallback otherwise) and folds any non-zero
+ *   `deltaZr/Zi` into `anchorZr/Zi` via f64 addition.
+ * - Pure Julia: folds `panOffsetX/Y` into `anchorZr/Zi` (via `rebaseAnchor` when
+ *   non-zero and provided; f64 fallback otherwise) and folds any non-zero
+ *   `deltaCr/Ci` into `anchorCr/Ci` via f64 addition.
+ * - Oblique 4D slice: folds all four non-zero `deltaZr/Zi/Cr/Ci` via f64 addition
+ *   directly without calling `rebaseAnchor`.
+ */
+export async function foldViewportCoordinates(
+  state: FoldableViewportState,
+  rebaseAnchor?: RebaseAnchorFn,
+): Promise<FoldedViewportCoordinates> {
+  if (!isPurePlane(state.sliceAngle)) {
+    return {
+      anchorZr: foldDecimalF64(state.anchorZr, state.deltaZr),
+      anchorZi: foldDecimalF64(state.anchorZi, state.deltaZi),
+      anchorCr: foldDecimalF64(state.anchorCr, state.deltaCr),
+      anchorCi: foldDecimalF64(state.anchorCi, state.deltaCi),
+    };
+  }
+
+  const isJulia = Math.abs(state.sliceAngle - Math.PI / 2) < 1e-4;
+  const hasNonZeroPan = state.panOffsetX.mantissa !== 0 || state.panOffsetY.mantissa !== 0;
+
+  let anchorZr = state.anchorZr;
+  let anchorZi = state.anchorZi;
+  let anchorCr = state.anchorCr;
+  let anchorCi = state.anchorCi;
+
+  if (hasNonZeroPan) {
+    let rebased: RebaseAnchorResult | null = null;
+    if (rebaseAnchor) {
+      try {
+        rebased = await rebaseAnchor({
+          anchorCr: state.anchorCr,
+          anchorCi: state.anchorCi,
+          anchorZr: state.anchorZr,
+          anchorZi: state.anchorZi,
+          panOffsetX: state.panOffsetX,
+          panOffsetY: state.panOffsetY,
+          zoomExp: state.zoomExp,
+          isJulia,
+        });
+      } catch {
+        rebased = null;
+      }
+    }
+
+    if (rebased) {
+      if (isJulia) {
+        anchorZr = rebased.zr;
+        anchorZi = rebased.zi;
+      } else {
+        anchorCr = rebased.cr;
+        anchorCi = rebased.ci;
+      }
+    } else if (isJulia) {
+      anchorZr = foldDecimalF64(state.anchorZr, floatExpToNumber(state.panOffsetX));
+      anchorZi = foldDecimalF64(state.anchorZi, floatExpToNumber(state.panOffsetY));
+    } else {
+      anchorCr = foldDecimalF64(state.anchorCr, floatExpToNumber(state.panOffsetX));
+      anchorCi = foldDecimalF64(state.anchorCi, floatExpToNumber(state.panOffsetY));
+    }
+  }
+
+  if (isJulia) {
+    anchorCr = foldDecimalF64(anchorCr, state.deltaCr);
+    anchorCi = foldDecimalF64(anchorCi, state.deltaCi);
+  } else {
+    anchorZr = foldDecimalF64(anchorZr, state.deltaZr);
+    anchorZi = foldDecimalF64(anchorZi, state.deltaZi);
+  }
+
+  return { anchorZr, anchorZi, anchorCr, anchorCi };
+}
+
+/**
  * Pure filter helper for the Bookmarks Navigator.
  * Supports category tabs and case-insensitive substring matching across
  * name, description, fractalFamily, and tags.
@@ -436,6 +649,9 @@ export function filterPresets(
   const trimmed = query.trim().toLowerCase();
 
   return presets.filter((preset) => {
+    if (category === 'saved' && preset.source !== 'user' && !preset.tags.includes('saved')) {
+      return false;
+    }
     if (category === 'mandelbrot' && preset.fractalFamily !== 'mandelbrot') {
       return false;
     }
@@ -471,11 +687,13 @@ export function filterPresets(
 }
 
 /**
- * Applies a curated preset to viewportStore (Z before C) and resets manual f32/ds
- * render modes back to 'auto' when jumping into deep-zoom perturbation depths.
- * Preserves the user's active palette, coloring mode, and surface settings.
+ * Applies a curated or user bookmark preset to viewportStore (Z before C) and resets
+ * manual f32/ds render modes back to 'auto' when jumping into deep-zoom perturbation
+ * depths. Preserves the user's active palette, coloring mode, and surface settings.
  */
-export function applyDeepZoomPreset(preset: DeepZoomPreset): void {
+export function applyDeepZoomPreset(preset: DeepZoomPreset, aspect = 1.0): void {
+  const roll = preset.roll ?? 0;
+  const projectionMode = preset.projectionMode ?? 'planar';
   const store = viewportStore.getState();
   store.setAnchorsAndDeltas(
     preset.anchorZr,
@@ -489,7 +707,9 @@ export function applyDeepZoomPreset(preset: DeepZoomPreset): void {
     preset.zoomExp,
     preset.sliceAngle,
     preset.exponent,
+    roll,
+    projectionMode,
   );
-  promoteRenderModeForDeepZoom(preset.zoomExp, viewportStore.getState().projectionMode);
+  promoteRenderModeForDeepZoom(preset.zoomExp, projectionMode, aspect);
   viewportStore.getState().recordNavigationSnapshot();
 }

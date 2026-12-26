@@ -45,6 +45,7 @@ export const BookmarksNavigator: React.FC<BookmarksNavigatorProps> = ({ onClose 
   const categoryCounts = useMemo(() => {
     const counts: Record<PresetCategory, number> = {
       all: 0,
+      saved: 0,
       mandelbrot: 0,
       julia: 0,
       'deep-zoom': 0,

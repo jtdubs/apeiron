@@ -13,7 +13,7 @@ Operational work plan for capturing, persisting, browsing, editing, and deleting
 
 ## Batches
 
-- [ ] **Batch 1: Bookmark Storage, Zustand Store & Preset Model**
+- [x] **Batch 1: Bookmark Storage, Zustand Store & Preset Model**
   - **Scope & Primary Files**:
     - Create `src/util/bookmarkStorage.ts` — Typed IndexedDB wrapper (`apeiron-user-bookmarks`, object store `bookmarks` keyed by `id`, indexed by `createdAt`) with `listBookmarks`, `putBookmark`, `updateBookmarkMetadata`, `deleteBookmark`, supporting `thumbnailBlob: Blob | null`, and graceful in-memory fallback when `indexedDB` is unavailable or blocked.
     - Create `src/ui/stores/userBookmarkStore.ts` — Vanilla Zustand store (`userBookmarkStore`) with `bookmarks: UserBookmarkPreset[]`, `isHydrated: boolean`, `storageMode: 'indexeddb' | 'memory'`, `hydrate()`, `addBookmark()`, `updateBookmark()`, `deleteBookmark()`, `restoreBookmark()`, and `resetForTests()`. Manages `blob:` object URL creation and revocation cleanly (deferring revocation for undoable deletions until finalized).
