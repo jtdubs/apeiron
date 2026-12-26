@@ -1,6 +1,7 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useStore } from 'zustand';
 import { viewportStore } from './stores/viewportStore';
+import { userBookmarkStore } from './stores/userBookmarkStore';
 import { ApeironViewport } from './components/ApeironViewport';
 import { ApeironHUD } from './components/ApeironHUD';
 import { SceneDropOverlay } from './components/SceneDropOverlay';
@@ -14,6 +15,10 @@ function App() {
   const isHudHidden = useStore(viewportStore, (s) => s.isHudHidden);
   const engineError = useStore(viewportStore, (s) => s.engineError);
   const [retryCount, setRetryCount] = useState(0);
+
+  useEffect(() => {
+    void userBookmarkStore.getState().hydrate();
+  }, []);
 
   const handleRetry = useCallback(() => {
     viewportStore.getState().setEngineError(null);

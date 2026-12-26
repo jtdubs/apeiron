@@ -21,6 +21,19 @@ export interface ExportStillResponse {
   filename: string;
 }
 
+export interface CaptureThumbnailOptions {
+  width?: number;
+  height?: number;
+  quality?: number;
+  signal?: AbortSignal;
+}
+
+export interface CaptureThumbnailResult {
+  blob: Blob;
+  width: number;
+  height: number;
+}
+
 export interface LandmarkTargetNdc {
   x: number;
   y: number;
@@ -31,6 +44,7 @@ export interface EngineBridgeHandlers {
   findMisiurewicz: (targetNdc?: LandmarkTargetNdc) => Promise<void>;
   diveToMinibrot: () => Promise<void>;
   exportStill: (req: ExportStillRequest) => Promise<ExportStillResponse>;
+  captureThumbnail: (options?: CaptureThumbnailOptions) => Promise<CaptureThumbnailResult>;
   rebaseAnchor: (input: RebaseAnchorInput) => Promise<RebaseAnchorResult>;
   getViewportResolution: () => { width: number; height: number } | null;
 }
@@ -78,6 +92,13 @@ export const engineBridge = {
       return Promise.reject(new Error('WebGPU viewport is not ready for export'));
     }
     return activeHandlers.exportStill(req);
+  },
+
+  captureThumbnail(options?: CaptureThumbnailOptions): Promise<CaptureThumbnailResult> {
+    if (!activeHandlers) {
+      return Promise.reject(new Error('WebGPU viewport is not ready for thumbnail capture'));
+    }
+    return activeHandlers.captureThumbnail(options);
   },
 
   rebaseAnchor(input: RebaseAnchorInput): Promise<RebaseAnchorResult> {

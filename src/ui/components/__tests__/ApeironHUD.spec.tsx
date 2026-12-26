@@ -4,6 +4,7 @@ import { render, fireEvent, cleanup, act } from '@testing-library/react';
 import { ApeironHUD } from '../ApeironHUD';
 import { viewportStore } from '../../stores/viewportStore';
 import { renderStore } from '../../stores/renderStore';
+import { userBookmarkStore } from '../../stores/userBookmarkStore';
 import { engineBridge } from '../../../engine/engineBridge';
 import { DEEP_ZOOM_PRESETS, applyDeepZoomPreset } from '../../presets/deepZoomPresets';
 import { floatExpFromNumber, floatExpFromPowerOf10, floatExpLog10 } from '../../../util/floatExp';
@@ -46,6 +47,7 @@ describe('ApeironHUD Deep-Zoom Controls & Bookmarks', () => {
 
   afterEach(() => {
     engineBridge.unregister();
+    userBookmarkStore.getState().resetForTests();
     cleanup();
     vi.restoreAllMocks();
   });
@@ -421,6 +423,11 @@ describe('ApeironHUD Deep-Zoom Controls & Bookmarks', () => {
       findMisiurewicz: findMisiurewiczSpy,
       diveToMinibrot: vi.fn().mockResolvedValue(undefined),
       exportStill: vi.fn().mockResolvedValue({ filename: 'test.png' }),
+      captureThumbnail: vi.fn().mockResolvedValue({
+        blob: new Blob(['thumb'], { type: 'image/webp' }),
+        width: 320,
+        height: 200,
+      }),
       rebaseAnchor: vi.fn().mockResolvedValue({ cr: '0', ci: '0', zr: '0', zi: '0' }),
       getViewportResolution: vi.fn().mockReturnValue({ width: 1920, height: 1080 }),
     });
@@ -506,6 +513,11 @@ describe('ApeironHUD Deep-Zoom Controls & Bookmarks', () => {
       findMisiurewicz: findMisiurewiczSpy,
       diveToMinibrot: vi.fn().mockResolvedValue(undefined),
       exportStill: vi.fn().mockResolvedValue({ filename: 'test.png' }),
+      captureThumbnail: vi.fn().mockResolvedValue({
+        blob: new Blob(['thumb'], { type: 'image/webp' }),
+        width: 320,
+        height: 200,
+      }),
       rebaseAnchor: vi.fn().mockResolvedValue({ cr: '0', ci: '0', zr: '0', zi: '0' }),
       getViewportResolution: vi.fn().mockReturnValue({ width: 1920, height: 1080 }),
     });
@@ -562,6 +574,11 @@ describe('ApeironHUD Deep-Zoom Controls & Bookmarks', () => {
       findMisiurewicz: vi.fn().mockResolvedValue(undefined),
       diveToMinibrot: diveSpy,
       exportStill: vi.fn().mockResolvedValue({ filename: 'test.png' }),
+      captureThumbnail: vi.fn().mockResolvedValue({
+        blob: new Blob(['thumb'], { type: 'image/webp' }),
+        width: 320,
+        height: 200,
+      }),
       rebaseAnchor: vi.fn().mockResolvedValue({ cr: '0', ci: '0', zr: '0', zi: '0' }),
       getViewportResolution: vi.fn().mockReturnValue({ width: 1920, height: 1080 }),
     });
@@ -827,5 +844,65 @@ describe('ApeironHUD Deep-Zoom Controls & Bookmarks', () => {
     // Stepping back restores the prior Focus C
     fireEvent.keyDown(window, { key: 'ArrowLeft', altKey: true });
     expect(viewportStore.getState().anchorCr).toBe('-0.8');
+  });
+
+  it('opens BookmarkEditorDialog via S shortcut in normal and Zen modes with guards and Escape isolation', () => {
+    const captureSpy = vi.fn().mockResolvedValue({
+      blob: new Blob(['thumb'], { type: 'image/webp' }),
+      width: 320,
+      height: 200,
+    });
+    engineBridge.register({
+      findNucleus: vi.fn().mockResolvedValue(undefined),
+      findMisiurewicz: vi.fn().mockResolvedValue(undefined),
+      diveToMinibrot: vi.fn().mockResolvedValue(undefined),
+      exportStill: vi.fn().mockResolvedValue({ filename: 'test.png' }),
+      captureThumbnail: captureSpy,
+      rebaseAnchor: vi.fn().mockResolvedValue({ cr: '-0.8', ci: '0.156', zr: '0.0', zi: '0.0' }),
+      getViewportResolution: vi.fn().mockReturnValue({ width: 1920, height: 1080 }),
+    });
+
+    const { getByTestId, queryByTestId } = render(<ApeironHUD />);
+    expect(queryByTestId('bookmark-editor-dialog')).toBeNull();
+
+    // Modifier combos must be ignored
+    fireEvent.keyDown(window, { key: 's', ctrlKey: true });
+    fireEvent.keyDown(window, { key: 's', metaKey: true });
+    fireEvent.keyDown(window, { key: 's', altKey: true });
+    expect(queryByTestId('bookmark-editor-dialog')).toBeNull();
+
+    // Editable targets must be ignored
+    const input = document.createElement('input');
+    document.body.appendChild(input);
+    try {
+      fireEvent.keyDown(input, { key: 's' });
+      expect(queryByTestId('bookmark-editor-dialog')).toBeNull();
+    } finally {
+      document.body.removeChild(input);
+    }
+
+    // Pressing S opens the dialog in create mode
+    fireEvent.keyDown(window, { key: 's' });
+    expect(getByTestId('bookmark-editor-dialog')).not.toBeNull();
+    expect(captureSpy).toHaveBeenCalledTimes(1);
+
+    // Pressing S again while open is a no-op
+    fireEvent.keyDown(window, { key: 'S' });
+    expect(captureSpy).toHaveBeenCalledTimes(1);
+
+    // Dismiss via Escape
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(queryByTestId('bookmark-editor-dialog')).toBeNull();
+
+    // Enter Zen Mode, press S -> dialog opens; press Escape -> closes ONLY dialog, stays in Zen Mode
+    act(() => {
+      viewportStore.getState().setIsHudHidden(true);
+    });
+    fireEvent.keyDown(window, { key: 'S' });
+    expect(getByTestId('bookmark-editor-dialog')).not.toBeNull();
+
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(queryByTestId('bookmark-editor-dialog')).toBeNull();
+    expect(viewportStore.getState().isHudHidden).toBe(true);
   });
 });

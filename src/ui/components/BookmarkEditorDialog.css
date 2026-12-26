@@ -1,0 +1,319 @@
+.bookmark-editor-overlay {
+  position: fixed;
+  inset: 0;
+  pointer-events: auto;
+  z-index: 3200;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background-color: rgba(6, 8, 14, 0.72);
+  backdrop-filter: blur(10px);
+  box-sizing: border-box;
+  font-family:
+    system-ui,
+    -apple-system,
+    sans-serif;
+  color: #f8fafc;
+}
+
+.bookmark-editor-shell {
+  width: min(440px, 100%);
+  max-height: min(92vh, 680px);
+  display: flex;
+  flex-direction: column;
+  background-color: rgba(16, 18, 26, 0.94);
+  backdrop-filter: blur(18px);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 16px;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.72);
+  overflow: hidden;
+}
+
+.bookmark-editor-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 15px 18px 12px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.09);
+}
+
+.bookmark-editor-heading {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  color: #fff;
+}
+
+.bookmark-editor-close {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background-color: rgba(255, 255, 255, 0.05);
+  color: #cbd5e1;
+  font-size: 13px;
+  line-height: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition:
+    background-color 0.15s,
+    border-color 0.15s,
+    color 0.15s;
+}
+
+.bookmark-editor-close:hover {
+  background-color: rgba(255, 255, 255, 0.14);
+  border-color: rgba(255, 255, 255, 0.32);
+  color: #fff;
+}
+
+.bookmark-editor-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 16px 18px 18px;
+  overflow-y: auto;
+}
+
+.bookmark-editor-preview {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 10;
+  border-radius: 12px;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background-color: rgba(7, 9, 15, 0.95);
+}
+
+.bookmark-editor-thumb {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.bookmark-editor-shimmer {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  font-weight: 500;
+  color: #94a3b8;
+  background: linear-gradient(
+    110deg,
+    rgba(255, 255, 255, 0.04) 20%,
+    rgba(129, 140, 248, 0.14) 50%,
+    rgba(255, 255, 255, 0.04) 80%
+  );
+  background-size: 200% 100%;
+  animation: bookmark-editor-shimmer-anim 1.4s ease-in-out infinite;
+}
+
+@keyframes bookmark-editor-shimmer-anim {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
+
+.bookmark-editor-placeholder {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  background: radial-gradient(circle at 30% 30%, rgba(79, 70, 229, 0.18), rgba(10, 12, 18, 0.95));
+  text-align: center;
+  padding: 12px;
+  box-sizing: border-box;
+}
+
+.bookmark-editor-placeholder-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: #cbd5e1;
+}
+
+.bookmark-editor-placeholder-sub {
+  font-size: 11px;
+  color: #64748b;
+}
+
+.bookmark-editor-meta-badges {
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  bottom: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.bookmark-editor-family {
+  font-size: 10px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  border: 1px solid transparent;
+  backdrop-filter: blur(6px);
+}
+
+.bookmark-editor-family.is-mandelbrot {
+  background-color: rgba(14, 42, 66, 0.84);
+  border-color: rgba(56, 189, 248, 0.45);
+  color: #7dd3fc;
+}
+
+.bookmark-editor-family.is-julia {
+  background-color: rgba(68, 22, 50, 0.84);
+  border-color: rgba(244, 114, 182, 0.48);
+  color: #f9a8d4;
+}
+
+.bookmark-editor-family.is-multibrot {
+  background-color: rgba(12, 54, 42, 0.84);
+  border-color: rgba(52, 211, 153, 0.48);
+  color: #6ee7b7;
+}
+
+.bookmark-editor-family.is-julibrot {
+  background-color: rgba(36, 38, 86, 0.84);
+  border-color: rgba(129, 140, 248, 0.5);
+  color: #c7d2fe;
+}
+
+.bookmark-editor-zoom-badge {
+  font-size: 10px;
+  font-weight: 600;
+  padding: 3px 8px;
+  border-radius: 999px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  background-color: rgba(10, 12, 18, 0.8);
+  backdrop-filter: blur(6px);
+  border: 1px solid rgba(52, 211, 153, 0.42);
+  color: #6ee7b7;
+}
+
+.bookmark-editor-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.bookmark-editor-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: #cbd5e1;
+}
+
+.bookmark-editor-optional {
+  font-weight: 400;
+  color: #64748b;
+}
+
+.bookmark-editor-input,
+.bookmark-editor-textarea {
+  width: 100%;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background-color: rgba(255, 255, 255, 0.05);
+  color: #f8fafc;
+  font-size: 13px;
+  font-family: inherit;
+  padding: 9px 11px;
+  outline: none;
+  box-sizing: border-box;
+  transition:
+    border-color 0.15s,
+    background-color 0.15s,
+    box-shadow 0.15s;
+}
+
+.bookmark-editor-textarea {
+  resize: vertical;
+  min-height: 68px;
+  line-height: 1.45;
+}
+
+.bookmark-editor-input::placeholder,
+.bookmark-editor-textarea::placeholder {
+  color: #64748b;
+}
+
+.bookmark-editor-input:focus,
+.bookmark-editor-textarea:focus {
+  border-color: rgba(129, 140, 248, 0.72);
+  background-color: rgba(255, 255, 255, 0.08);
+  box-shadow: 0 0 0 3px rgba(79, 70, 229, 0.22);
+}
+
+.bookmark-editor-error {
+  font-size: 12px;
+  color: #fca5a5;
+  background-color: rgba(239, 68, 68, 0.14);
+  border: 1px solid rgba(248, 113, 113, 0.35);
+  border-radius: 8px;
+  padding: 8px 10px;
+}
+
+.bookmark-editor-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 2px;
+}
+
+.bookmark-editor-btn {
+  padding: 8px 15px;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  border: 1px solid transparent;
+  transition:
+    background-color 0.15s,
+    border-color 0.15s,
+    opacity 0.15s;
+}
+
+.bookmark-editor-btn.is-secondary {
+  background-color: rgba(255, 255, 255, 0.06);
+  border-color: rgba(255, 255, 255, 0.15);
+  color: #cbd5e1;
+}
+
+.bookmark-editor-btn.is-secondary:hover {
+  background-color: rgba(255, 255, 255, 0.13);
+  color: #fff;
+}
+
+.bookmark-editor-btn.is-primary {
+  background-color: rgba(79, 70, 229, 0.78);
+  border-color: rgba(129, 140, 248, 0.75);
+  color: #fff;
+}
+
+.bookmark-editor-btn.is-primary:hover:not(:disabled) {
+  background-color: rgba(99, 102, 241, 0.9);
+  border-color: rgba(165, 180, 252, 0.9);
+}
+
+.bookmark-editor-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}

@@ -60,6 +60,11 @@ describe('ExportPanel', () => {
       findMisiurewicz: vi.fn<() => Promise<void>>().mockResolvedValue(undefined),
       diveToMinibrot: vi.fn<() => Promise<void>>().mockResolvedValue(undefined),
       exportStill: exportStillMock,
+      captureThumbnail: vi.fn().mockResolvedValue({
+        blob: new Blob(['thumb'], { type: 'image/webp' }),
+        width: 320,
+        height: 200,
+      }),
       rebaseAnchor: rebaseAnchorMock,
       getViewportResolution: getViewportResolutionMock,
     });

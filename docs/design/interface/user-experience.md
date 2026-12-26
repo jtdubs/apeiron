@@ -75,6 +75,15 @@ Exploration must feel tactile, immediate, and firmly rooted in pointer/touch eve
 - **Render Controls Drawer (`Color / Surface / View / Export`):** Houses color palettes, color space
   (`sRGB` / `OKLCH`), mapping modes, surface shading, camera projection & roll, render mode (with
   active math tier readout), anti-aliasing, telemetry toggle, and still/KFR export.
+- **Location Atlas & User Bookmarks (`S`):** Clicking the star icon opens the full-screen
+  glassmorphic **Location Atlas** combining curated landmarks with user-saved bookmarks (newest-first)
+  and a dedicated **`Saved`** category tab with live counts. Pressing `S` while exploring (in either
+  normal view or Zen Mode) or clicking **`+ Save Current View`** in the Atlas header opens the
+  **Save Bookmark** modal, which captures an offscreen 320×200 WebP thumbnail (with PNG fallback and
+  graceful placeholder if unavailable), folds live viewport offsets into canonical arbitrary-precision
+  anchors, pre-fills a smart title, and persists to IndexedDB (`apeiron-user-bookmarks`). User
+  bookmark cards expose non-nested **Edit** and **Delete** controls (with a 5-second glassmorphic
+  **Undo** toast inside the Atlas) and preserve the user's active visual theme on jump.
 
 ## 4. Responsive Design & Mobile
 

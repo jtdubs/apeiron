@@ -44,7 +44,7 @@ Operational work plan for capturing, persisting, browsing, editing, and deleting
   - **Verification Tier**: `Tier 1: Pure Host`
   - **Suggested Worktree Name**: `.worktrees/user-bookmarks-store`
 
-- [ ] **Batch 2: Thumbnail Capture, Bookmark Editor Dialog & Location Atlas UI**
+- [x] **Batch 2: Thumbnail Capture, Bookmark Editor Dialog & Location Atlas UI**
   - **Scope & Primary Files**:
     - Update `src/engine/engineBridge.ts`, `src/ui/components/ApeironViewport.tsx`, and lockstep test mocks (`src/ui/components/__tests__/ExportPanel.spec.tsx`, `src/ui/components/__tests__/ApeironHUD.spec.tsx`):
       - Add `CaptureThumbnailOptions` (`width?: number`, `height?: number`, `quality?: number`, `signal?: AbortSignal`) / `CaptureThumbnailResult` (`blob: Blob`, `width: number`, `height: number`) and `engineBridge.captureThumbnail(options?)`.

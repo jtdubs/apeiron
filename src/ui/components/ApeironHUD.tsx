@@ -20,6 +20,7 @@ import { floatExpCompare, floatExpFormat } from '../../util/floatExp';
 import { ScrubbableNumber } from './ScrubbableNumber';
 import { ApeironSettingsPanel, type SettingsPanelTab } from './ApeironSettingsPanel';
 import { BookmarksNavigator } from './BookmarksNavigator';
+import { BookmarkEditorDialog } from './BookmarkEditorDialog';
 import './ApeironHUD.css';
 
 /** Normalized viewport units moved per pixel of focus scrubbing (400px = 1.0 NDC). */
@@ -1080,8 +1081,14 @@ export const ApeironHUD: React.FC<ApeironHUDProps> = ({ children, disabled = fal
   const [isMathInspectorOpen, setIsMathInspectorOpen] = useState(false);
   const [drawerTab, setDrawerTab] = useState<SettingsPanelTab | null>(null);
   const [isBookmarksOpen, setIsBookmarksOpen] = useState(false);
+  const [isSaveDialogOpen, setIsSaveDialogOpen] = useState(false);
   const [isLandmarkMenuOpen, setIsLandmarkMenuOpen] = useState(false);
   const [showFullPrecision, setShowFullPrecision] = useState(false);
+
+  const isSaveDialogOpenRef = useRef(isSaveDialogOpen);
+  useEffect(() => {
+    isSaveDialogOpenRef.current = isSaveDialogOpen;
+  }, [isSaveDialogOpen]);
 
   const locationPillRef = useRef<HTMLButtonElement>(null);
   const mathInspectorRef = useRef<HTMLDivElement>(null);
@@ -1299,6 +1306,17 @@ export const ApeironHUD: React.FC<ApeironHUDProps> = ({ children, disabled = fal
           e.preventDefault();
           setIsLandmarkMenuOpen(false);
           void engineBridge.findMisiurewicz();
+          return;
+        }
+        if (e.key === 's' || e.key === 'S') {
+          if (
+            isSaveDialogOpenRef.current ||
+            document.querySelector('[data-testid="bookmark-editor-dialog"]')
+          ) {
+            return;
+          }
+          e.preventDefault();
+          setIsSaveDialogOpen(true);
           return;
         }
       }
@@ -1655,6 +1673,9 @@ export const ApeironHUD: React.FC<ApeironHUDProps> = ({ children, disabled = fal
       )}
 
       {!disabled && <OrbitLoadingOverlay />}
+      {!disabled && isSaveDialogOpen && (
+        <BookmarkEditorDialog mode="create" onClose={() => setIsSaveDialogOpen(false)} />
+      )}
       {!disabled && !isHudHidden && isBookmarksOpen && (
         <BookmarksNavigator onClose={() => setIsBookmarksOpen(false)} />
       )}

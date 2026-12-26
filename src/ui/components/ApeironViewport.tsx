@@ -21,7 +21,9 @@ import { RenderOrchestrator } from '../../engine/RenderOrchestrator';
 import { DeepZoomOrchestrator } from '../../engine/DeepZoomOrchestrator';
 import {
   engineBridge,
+  type CaptureThumbnailOptions,
   type EngineBridgeHandlers,
+  type ExportProgress,
   type ExportStillRequest,
   type LandmarkTargetNdc,
 } from '../../engine/engineBridge';
@@ -955,6 +957,137 @@ export const ApeironViewport: React.FC = () => {
     };
     let prevNavSnapshot = captureNavSnapshot();
 
+    const throwIfAborted = (signal: AbortSignal | undefined, message: string) => {
+      if (signal?.aborted) {
+        const abortErr =
+          typeof DOMException !== 'undefined'
+            ? new DOMException(message, 'AbortError')
+            : Object.assign(new Error(message), { name: 'AbortError' });
+        throw abortErr;
+      }
+    };
+
+    const prepareOffscreenRender = async (
+      width: number,
+      height: number,
+      signal?: AbortSignal,
+      onProgress?: (progress: ExportProgress) => void,
+    ) => {
+      const s = viewportStore.getState();
+      const theme = renderStore.getState();
+      const targetAspect = height > 0 ? width / height : 1.0;
+      const exportMathMode = resolveEffectiveMathMode(
+        { ...s, hasDeepOrbit: true },
+        theme,
+        targetAspect,
+      );
+      const isPerturbExport = isPerturbationMathMode(exportMathMode);
+
+      let exportViewportSnapshot = s;
+      let exportOrbits: DeepZoomOrbitPayload | undefined;
+      let exportContext = buildMathContext(
+        { ...exportViewportSnapshot, interactionState: 'STATIC' },
+        theme,
+        exportMathMode,
+      );
+
+      if (isPerturbExport) {
+        const isJulia = Math.abs(s.sliceAngle - Math.PI / 2) < 1e-4;
+        const isExpmap = s.projectionMode === 'expmap';
+        const hasResidualPan = s.panOffsetX.mantissa !== 0 || s.panOffsetY.mantissa !== 0;
+        const needsExportOrbit =
+          !s.hasDeepOrbit ||
+          !liveOrbitMeta ||
+          isJulia !== liveOrbitMeta.isJulia ||
+          isExpmap !== liveOrbitMeta.isExpmap ||
+          hasResidualPan ||
+          s.paletteMaxIter > liveOrbitMeta.maxIter ||
+          targetAspect > liveOrbitMeta.aspect + 1e-4 ||
+          floatExpCompare(s.zoomExp, liveOrbitMeta.zoomExp) > 0 ||
+          Math.abs(s.zoomExp.exp - liveOrbitMeta.zoomExp.exp) >= 4;
+
+        if (needsExportOrbit) {
+          onProgress?.({
+            completedTiles: 0,
+            totalTiles: 1,
+            phase: 'orbit',
+          });
+          const orbitRes = await deepZoomOrchestrator.computeExportOrbit(
+            {
+              anchorCr: s.anchorCr,
+              anchorCi: s.anchorCi,
+              anchorZr: s.anchorZr,
+              anchorZi: s.anchorZi,
+              panOffsetX: s.panOffsetX,
+              panOffsetY: s.panOffsetY,
+              zoomExp: s.zoomExp,
+              maxIter: s.paletteMaxIter,
+              isJulia,
+              aspect: targetAspect,
+              isExpmap,
+            },
+            signal,
+          );
+          exportOrbits = {
+            primaryOrbit: orbitRes.primaryOrbit,
+            primaryLen: orbitRes.primaryLen,
+            criticalOrbit: orbitRes.criticalOrbit,
+            criticalLen: orbitRes.criticalLen,
+            primaryBla: orbitRes.primaryBla,
+            primaryBlaOffsets: orbitRes.primaryBlaOffsets,
+            criticalBla: orbitRes.criticalBla,
+            criticalBlaOffsets: orbitRes.criticalBlaOffsets,
+            primaryCycleStart: orbitRes.primaryCycleStart,
+            primaryCyclePeriod: orbitRes.primaryCyclePeriod,
+            primaryTrapRSqM: orbitRes.primaryTrapRSqM,
+            primaryTrapRSqExp: orbitRes.primaryTrapRSqExp,
+            primaryTrapDcSqM: orbitRes.primaryTrapDcSqM,
+            primaryTrapDcSqExp: orbitRes.primaryTrapDcSqExp,
+            criticalCycleStart: orbitRes.criticalCycleStart,
+            criticalCyclePeriod: orbitRes.criticalCyclePeriod,
+            primaryCycleBlaOffset: orbitRes.primaryCycleBlaOffset,
+            primaryCycleBlaLevels: orbitRes.primaryCycleBlaLevels,
+            criticalCycleBlaOffset: orbitRes.criticalCycleBlaOffset,
+            criticalCycleBlaLevels: orbitRes.criticalCycleBlaLevels,
+            blaMaxDcM: orbitRes.blaMaxDcM,
+            blaMaxDcExp: orbitRes.blaMaxDcExp,
+          };
+          exportViewportSnapshot = {
+            ...s,
+            anchorCr: orbitRes.newAnchorCr,
+            anchorCi: orbitRes.newAnchorCi,
+            anchorZr: orbitRes.newAnchorZr,
+            anchorZi: orbitRes.newAnchorZi,
+            deltaCr: 0,
+            deltaCi: 0,
+            deltaZr: 0,
+            deltaZi: 0,
+            panOffsetX: FLOAT_EXP_ZERO,
+            panOffsetY: FLOAT_EXP_ZERO,
+            refOffsetX: orbitRes.refOffsetX,
+            refOffsetY: orbitRes.refOffsetY,
+            hasDeepOrbit: true,
+          };
+          exportContext = buildMathContext(
+            { ...exportViewportSnapshot, interactionState: 'STATIC' },
+            theme,
+            exportMathMode,
+          );
+        }
+      }
+
+      const effectivePhase = orchestrator.getEffectiveColorPhase(theme);
+      const exportTheme = { ...theme, colorPhase: effectivePhase };
+
+      return {
+        exportViewportSnapshot,
+        exportOrbits,
+        exportContext,
+        exportTheme,
+        zoomExp: s.zoomExp,
+      };
+    };
+
     const bridgeHandlers: EngineBridgeHandlers = {
       findNucleus: async (targetNdc?: LandmarkTargetNdc) => {
         const s = viewportStore.getState();
@@ -1164,126 +1297,21 @@ export const ApeironViewport: React.FC = () => {
         if (!engine) {
           throw new Error('WebGPU engine is not ready');
         }
-        if (req.signal?.aborted) {
-          const abortErr =
-            typeof DOMException !== 'undefined'
-              ? new DOMException('Export aborted', 'AbortError')
-              : Object.assign(new Error('Export aborted'), { name: 'AbortError' });
-          throw abortErr;
-        }
+        throwIfAborted(req.signal, 'Export aborted');
 
-        const s = viewportStore.getState();
-        const theme = renderStore.getState();
-        const targetAspect = req.height > 0 ? req.width / req.height : 1.0;
-        const exportMathMode = resolveEffectiveMathMode(
-          { ...s, hasDeepOrbit: true },
-          theme,
-          targetAspect,
+        const prepared = await prepareOffscreenRender(
+          req.width,
+          req.height,
+          req.signal,
+          req.onProgress,
         );
-        const isPerturbExport = isPerturbationMathMode(exportMathMode);
-
-        let exportViewportSnapshot = s;
-        let exportOrbits: DeepZoomOrbitPayload | undefined;
-        let exportContext = buildMathContext(
-          { ...exportViewportSnapshot, interactionState: 'STATIC' },
-          theme,
-          exportMathMode,
-        );
-
-        if (isPerturbExport) {
-          const isJulia = Math.abs(s.sliceAngle - Math.PI / 2) < 1e-4;
-          const isExpmap = s.projectionMode === 'expmap';
-          const hasResidualPan = s.panOffsetX.mantissa !== 0 || s.panOffsetY.mantissa !== 0;
-          const needsExportOrbit =
-            !s.hasDeepOrbit ||
-            !liveOrbitMeta ||
-            isJulia !== liveOrbitMeta.isJulia ||
-            isExpmap !== liveOrbitMeta.isExpmap ||
-            hasResidualPan ||
-            s.paletteMaxIter > liveOrbitMeta.maxIter ||
-            targetAspect > liveOrbitMeta.aspect + 1e-4 ||
-            floatExpCompare(s.zoomExp, liveOrbitMeta.zoomExp) > 0 ||
-            Math.abs(s.zoomExp.exp - liveOrbitMeta.zoomExp.exp) >= 4;
-
-          if (needsExportOrbit) {
-            req.onProgress?.({
-              completedTiles: 0,
-              totalTiles: 1,
-              phase: 'orbit',
-            });
-            const orbitRes = await deepZoomOrchestrator.computeExportOrbit(
-              {
-                anchorCr: s.anchorCr,
-                anchorCi: s.anchorCi,
-                anchorZr: s.anchorZr,
-                anchorZi: s.anchorZi,
-                panOffsetX: s.panOffsetX,
-                panOffsetY: s.panOffsetY,
-                zoomExp: s.zoomExp,
-                maxIter: s.paletteMaxIter,
-                isJulia,
-                aspect: targetAspect,
-                isExpmap,
-              },
-              req.signal,
-            );
-            exportOrbits = {
-              primaryOrbit: orbitRes.primaryOrbit,
-              primaryLen: orbitRes.primaryLen,
-              criticalOrbit: orbitRes.criticalOrbit,
-              criticalLen: orbitRes.criticalLen,
-              primaryBla: orbitRes.primaryBla,
-              primaryBlaOffsets: orbitRes.primaryBlaOffsets,
-              criticalBla: orbitRes.criticalBla,
-              criticalBlaOffsets: orbitRes.criticalBlaOffsets,
-              primaryCycleStart: orbitRes.primaryCycleStart,
-              primaryCyclePeriod: orbitRes.primaryCyclePeriod,
-              primaryTrapRSqM: orbitRes.primaryTrapRSqM,
-              primaryTrapRSqExp: orbitRes.primaryTrapRSqExp,
-              primaryTrapDcSqM: orbitRes.primaryTrapDcSqM,
-              primaryTrapDcSqExp: orbitRes.primaryTrapDcSqExp,
-              criticalCycleStart: orbitRes.criticalCycleStart,
-              criticalCyclePeriod: orbitRes.criticalCyclePeriod,
-              primaryCycleBlaOffset: orbitRes.primaryCycleBlaOffset,
-              primaryCycleBlaLevels: orbitRes.primaryCycleBlaLevels,
-              criticalCycleBlaOffset: orbitRes.criticalCycleBlaOffset,
-              criticalCycleBlaLevels: orbitRes.criticalCycleBlaLevels,
-              blaMaxDcM: orbitRes.blaMaxDcM,
-              blaMaxDcExp: orbitRes.blaMaxDcExp,
-            };
-            exportViewportSnapshot = {
-              ...s,
-              anchorCr: orbitRes.newAnchorCr,
-              anchorCi: orbitRes.newAnchorCi,
-              anchorZr: orbitRes.newAnchorZr,
-              anchorZi: orbitRes.newAnchorZi,
-              deltaCr: 0,
-              deltaCi: 0,
-              deltaZr: 0,
-              deltaZi: 0,
-              panOffsetX: FLOAT_EXP_ZERO,
-              panOffsetY: FLOAT_EXP_ZERO,
-              refOffsetX: orbitRes.refOffsetX,
-              refOffsetY: orbitRes.refOffsetY,
-              hasDeepOrbit: true,
-            };
-            exportContext = buildMathContext(
-              { ...exportViewportSnapshot, interactionState: 'STATIC' },
-              theme,
-              exportMathMode,
-            );
-          }
-        }
-
-        const effectivePhase = orchestrator.getEffectiveColorPhase(theme);
-        const exportTheme = { ...theme, colorPhase: effectivePhase };
 
         const rendered = await engine.exportStill(
           req.width,
           req.height,
-          exportContext,
-          exportTheme,
-          exportOrbits,
+          prepared.exportContext,
+          prepared.exportTheme,
+          prepared.exportOrbits,
           {
             samplesPerPixel: req.samplesPerPixel,
             onProgress: req.onProgress,
@@ -1291,13 +1319,7 @@ export const ApeironViewport: React.FC = () => {
           },
         );
 
-        if (req.signal?.aborted) {
-          const abortErr =
-            typeof DOMException !== 'undefined'
-              ? new DOMException('Export aborted', 'AbortError')
-              : Object.assign(new Error('Export aborted'), { name: 'AbortError' });
-          throw abortErr;
-        }
+        throwIfAborted(req.signal, 'Export aborted');
 
         req.onProgress?.({
           completedTiles: rendered.tilesRendered,
@@ -1307,7 +1329,7 @@ export const ApeironViewport: React.FC = () => {
 
         const pngMetadata =
           req.format === 'png'
-            ? buildSerializedState(exportViewportSnapshot, exportTheme)
+            ? buildSerializedState(prepared.exportViewportSnapshot, prepared.exportTheme)
             : undefined;
 
         const blob = await encodeRgbaToBlob(
@@ -1319,22 +1341,74 @@ export const ApeironViewport: React.FC = () => {
           pngMetadata,
         );
 
-        if (req.signal?.aborted) {
-          const abortErr =
-            typeof DOMException !== 'undefined'
-              ? new DOMException('Export aborted', 'AbortError')
-              : Object.assign(new Error('Export aborted'), { name: 'AbortError' });
-          throw abortErr;
-        }
+        throwIfAborted(req.signal, 'Export aborted');
 
         const filename = buildExportFilename(
           rendered.width,
           rendered.height,
-          s.zoomExp,
+          prepared.zoomExp,
           req.format,
         );
         triggerBlobDownload(blob, filename);
         return { filename };
+      },
+
+      captureThumbnail: async (options?: CaptureThumbnailOptions) => {
+        const engine = engineRef.current;
+        if (!engine) {
+          throw new Error('WebGPU engine is not ready');
+        }
+        throwIfAborted(options?.signal, 'Thumbnail capture aborted');
+
+        const width = Math.max(1, Math.floor(options?.width ?? 320));
+        const height = Math.max(1, Math.floor(options?.height ?? 200));
+        const quality = options?.quality ?? 0.82;
+
+        const prepared = await prepareOffscreenRender(width, height, options?.signal);
+
+        const rendered = await engine.exportStill(
+          width,
+          height,
+          prepared.exportContext,
+          prepared.exportTheme,
+          prepared.exportOrbits,
+          {
+            samplesPerPixel: 2,
+            signal: options?.signal,
+          },
+        );
+
+        throwIfAborted(options?.signal, 'Thumbnail capture aborted');
+
+        let blob: Blob | null = null;
+        try {
+          const webpBlob = await encodeRgbaToBlob(
+            rendered.pixels,
+            rendered.width,
+            rendered.height,
+            'webp',
+            quality,
+          );
+          if (webpBlob.type === 'image/webp') {
+            blob = webpBlob;
+          }
+        } catch {
+          blob = null;
+        }
+
+        throwIfAborted(options?.signal, 'Thumbnail capture aborted');
+
+        if (!blob) {
+          blob = await encodeRgbaToBlob(rendered.pixels, rendered.width, rendered.height, 'png');
+        }
+
+        throwIfAborted(options?.signal, 'Thumbnail capture aborted');
+
+        return {
+          blob,
+          width: rendered.width,
+          height: rendered.height,
+        };
       },
     };
     engineBridge.register(bridgeHandlers);
