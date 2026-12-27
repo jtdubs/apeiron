@@ -1,6 +1,10 @@
 import type { RenderState } from '../ui/stores/renderStore';
 import type { MathContext } from './RenderFrameDescriptor';
-import { PassManager, type DeepZoomOrbitPayload } from './PassManager';
+import {
+  PassManager,
+  type DeepZoomOrbitPayload,
+  type SharedAccumulationPipelines,
+} from './PassManager';
 import { CheckpointState_SIZE } from './generated/MemoryLayout';
 
 export interface OffscreenShaderSources {
@@ -26,6 +30,8 @@ export interface OffscreenExportOptions {
   onProgress?: (progress: OffscreenExportProgress) => void;
   /** Optional AbortSignal for deterministic cancellation. */
   signal?: AbortSignal;
+  /** Optional shared compute pipeline cache from a live PassManager on the same device. */
+  sharedAccumulationPipelines?: SharedAccumulationPipelines;
 }
 
 export interface OffscreenExportResult {
@@ -188,7 +194,11 @@ export async function renderOffscreenTiled(
     shaders.mathShader,
     shaders.resolveShader,
     shaders.histogramShader,
-    { disableTimestampQueries: true },
+    {
+      disableTimestampQueries: true,
+      skipBackgroundPrecompile: true,
+      sharedAccumulationPipelines: options?.sharedAccumulationPipelines,
+    },
   );
 
   let prepassTargetTex: GPUTexture | null = null;

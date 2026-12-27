@@ -120,6 +120,22 @@ describe('AccumulationPass Pipeline Caching', () => {
     expect(pass.getPipeline(1.0, 2.0, 1.0)).toBeTruthy();
     expect(pass.getPipeline(1.0, 3.0, 1.0)).toBeTruthy();
   });
+
+  it('reuses shader module and compiled compute pipelines when constructed with shared pipelines', async () => {
+    const device = createMockDevice();
+    const livePass = new AccumulationPass(device, 'mock code');
+    const livePipeline = await livePass.ensurePipeline(1.0, 2.0, 0.0);
+
+    expect(device.createShaderModule).toHaveBeenCalledTimes(1);
+    expect(device.createComputePipelineAsync).toHaveBeenCalledTimes(1);
+
+    const offscreenPass = new AccumulationPass(device, 'mock code', livePass.getSharedPipelines());
+    const reusedPipeline = await offscreenPass.ensurePipeline(1.0, 2.0, 0.0);
+
+    expect(reusedPipeline).toBe(livePipeline);
+    expect(device.createShaderModule).toHaveBeenCalledTimes(1);
+    expect(device.createComputePipelineAsync).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe('CameraParams FloatExp Packing', () => {
@@ -1051,5 +1067,29 @@ describe('PassManager Linear Accumulation Pipeline', () => {
     expect(onCacheLayersChanged).toHaveBeenCalledWith(1);
 
     pm.destroy();
+  });
+
+  it('skips background precompilation and reuses shared compute pipelines when configured for offscreen renders', async () => {
+    const { pm: livePm, device } = createPassManagerTestEnv();
+    await Promise.resolve();
+    const initialCompileCount = (device.createComputePipelineAsync as ReturnType<typeof vi.fn>).mock
+      .calls.length;
+    expect(initialCompileCount).toBe(16);
+
+    const shared = livePm.getSharedAccumulationPipelines();
+    const offscreenPm = new PassManager(device, 320, 200, 'rgba8unorm', 'math', 'resolve', 'hist', {
+      disableTimestampQueries: true,
+      skipBackgroundPrecompile: true,
+      sharedAccumulationPipelines: shared,
+    });
+
+    // Zero additional compute pipelines compiled during construction or ensurePipeline
+    expect(device.createComputePipelineAsync).toHaveBeenCalledTimes(initialCompileCount);
+    await offscreenPm.ensurePipeline(1.0, 0.0, 0.0);
+    await offscreenPm.ensurePipeline(1.0, 2.0, 0.0);
+    expect(device.createComputePipelineAsync).toHaveBeenCalledTimes(initialCompileCount);
+
+    offscreenPm.destroy();
+    livePm.destroy();
   });
 });

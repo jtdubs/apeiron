@@ -24,20 +24,32 @@ import {
 
 // ─── AccumulationPass ────────────────────────────────────────────────────────
 
+export interface SharedAccumulationPipelines {
+  mathModule: GPUShaderModule;
+  pipelineCache: Map<string, GPUComputePipeline | Promise<GPUComputePipeline>>;
+}
+
 export class AccumulationPass {
   private device: GPUDevice;
   private mathModule: GPUShaderModule;
   private pipelineCache: Map<string, GPUComputePipeline | Promise<GPUComputePipeline>>;
   public uniformsBuffer: GPUBuffer;
-  constructor(device: GPUDevice, mathShaderCode: string) {
+  constructor(device: GPUDevice, mathShaderCode: string, shared?: SharedAccumulationPipelines) {
     this.device = device;
-    this.mathModule = device.createShaderModule({ code: mathShaderCode });
-    this.pipelineCache = new Map();
+    this.mathModule = shared?.mathModule ?? device.createShaderModule({ code: mathShaderCode });
+    this.pipelineCache = shared?.pipelineCache ?? new Map();
 
     this.uniformsBuffer = device.createBuffer({
       size: CameraParams_SIZE * 4,
       usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
     });
+  }
+
+  public getSharedPipelines(): SharedAccumulationPipelines {
+    return {
+      mathModule: this.mathModule,
+      pipelineCache: this.pipelineCache,
+    };
   }
 
   public initBackgroundCache() {
@@ -640,6 +652,10 @@ export interface MathPassTiming {
 export interface PassManagerOptions {
   /** Skip GPU timestamp query setup (used by deterministic offscreen renderers). */
   disableTimestampQueries?: boolean;
+  /** Skip eager background precompilation of all compute pipeline variants (used by offscreen renderers). */
+  skipBackgroundPrecompile?: boolean;
+  /** Reuse compiled math shader module & compute pipelines from another PassManager on the same device. */
+  sharedAccumulationPipelines?: SharedAccumulationPipelines;
   /** Number of cached G-buffer array layers (`1..8`, default `1`). */
   cacheLayers?: number;
   /** Invoked when an async out-of-memory fallback reduces active cache layers (e.g. to `1`). */
@@ -761,6 +777,10 @@ export class PassManager {
     return this.completionStagingSlots.some((slot) => slot.pending);
   }
 
+  public getSharedAccumulationPipelines(): SharedAccumulationPipelines {
+    return this.accumPass.getSharedPipelines();
+  }
+
   constructor(
     device: GPUDevice,
     width: number,
@@ -777,8 +797,14 @@ export class PassManager {
     this.cacheLayers = Math.max(1, Math.floor(options?.cacheLayers ?? 1));
     this.onCacheLayersChanged = options?.onCacheLayersChanged;
 
-    this.accumPass = new AccumulationPass(device, mathShaderCode);
-    this.accumPass.initBackgroundCache();
+    this.accumPass = new AccumulationPass(
+      device,
+      mathShaderCode,
+      options?.sharedAccumulationPipelines,
+    );
+    if (!options?.skipBackgroundPrecompile) {
+      this.accumPass.initBackgroundCache();
+    }
 
     this.histogramPass = new HistogramPass(device, histogramShaderCode);
 

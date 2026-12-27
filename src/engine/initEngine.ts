@@ -195,7 +195,11 @@ export async function initEngine(
       mathContext,
       theme,
       orbitsOverride ?? cachedOrbits,
-      options,
+      {
+        ...options,
+        sharedAccumulationPipelines:
+          options?.sharedAccumulationPipelines ?? passManager?.getSharedAccumulationPipelines(),
+      },
     );
   };
 
