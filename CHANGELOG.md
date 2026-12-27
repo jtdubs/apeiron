@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-27
+
+### Added
+- **User Bookmarks & Location Atlas**: Added persistent user-created bookmarks backed by IndexedDB storage, live canvas thumbnail capture, a bookmark editor dialog, and integrated Location Atlas UI controls.
+
+### Changed
+- **Default Visuals for New Users**: Updated the default palette, mapping mode, and color frequency for new user sessions.
+- **Release Automation & Forgejo Mirror**: Added Forgejo Actions deployment for `git-pages`, attached `apeiron-v<version>-dist.tar.gz` and `SHA256SUMS` artifacts to GitHub Releases, and updated the release workflow for the Forgejo → GitHub push-mirror.
+
+### Fixed
+- **Offscreen Rendering Performance**: Skipped background pipeline precompilation and reused compute pipelines during offscreen still renders.
+- **Location Atlas Dialog Overlay**: Hid the Location Atlas overlay while `BookmarkEditorDialog` is open and removed nested `backdrop-filter` blurs.
+
 ## [0.2.4] - 2026-12-23
 
 ### Changed
