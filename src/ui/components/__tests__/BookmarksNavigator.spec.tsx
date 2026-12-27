@@ -264,10 +264,17 @@ describe('BookmarksNavigator', () => {
     });
 
     const onClose = vi.fn();
-    const { getByTestId } = render(<BookmarksNavigator onClose={onClose} />);
+    const { getByTestId, queryByTestId } = render(<BookmarksNavigator onClose={onClose} />);
+    const overlay = getByTestId('bookmarks-navigator');
+    expect(overlay.classList.contains('is-obscured')).toBe(false);
 
     fireEvent.click(getByTestId('bookmarks-save-current-btn'));
     expect(getByTestId('bookmark-editor-dialog')).not.toBeNull();
+    expect(overlay.classList.contains('is-obscured')).toBe(true);
+
+    fireEvent.click(getByTestId('bookmark-editor-cancel-btn'));
+    expect(queryByTestId('bookmark-editor-dialog')).toBeNull();
+    expect(overlay.classList.contains('is-obscured')).toBe(false);
   });
 
   it('dismisses on Escape key, Close button, and backdrop click (but not inner container clicks)', () => {

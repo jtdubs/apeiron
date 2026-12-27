@@ -22,8 +22,7 @@
   max-height: min(92vh, 680px);
   display: flex;
   flex-direction: column;
-  background-color: rgba(16, 18, 26, 0.94);
-  backdrop-filter: blur(18px);
+  background-color: rgba(16, 18, 26, 0.96);
   border: 1px solid rgba(255, 255, 255, 0.14);
   border-radius: 16px;
   box-shadow: 0 24px 64px rgba(0, 0, 0, 0.72);
@@ -169,7 +168,6 @@
   text-transform: uppercase;
   letter-spacing: 0.04em;
   border: 1px solid transparent;
-  backdrop-filter: blur(6px);
 }
 
 .bookmark-editor-family.is-mandelbrot {
@@ -202,8 +200,7 @@
   padding: 3px 8px;
   border-radius: 999px;
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  background-color: rgba(10, 12, 18, 0.8);
-  backdrop-filter: blur(6px);
+  background-color: rgba(10, 12, 18, 0.88);
   border: 1px solid rgba(52, 211, 153, 0.42);
   color: #6ee7b7;
 }

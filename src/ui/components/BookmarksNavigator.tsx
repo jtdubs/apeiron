@@ -193,7 +193,7 @@ export const BookmarksNavigator: React.FC<BookmarksNavigatorProps> = ({ onClose 
     <>
       {createPortal(
         <div
-          className="bookmarks-overlay"
+          className={`bookmarks-overlay ${editorState ? 'is-obscured' : ''}`}
           role="dialog"
           aria-modal="true"
           aria-label="Location Bookmarks"
