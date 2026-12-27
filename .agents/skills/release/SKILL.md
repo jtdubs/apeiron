@@ -2,8 +2,9 @@
 name: release
 description: >-
   Coordinate a SemVer release of Apeiron: analyze changes since the last tag, recommend patch/minor/major,
-  update package.json and package-lock.json in an isolated worktree, verify npm presubmit and production build,
-  land onto main, and (after explicit confirmation) push, tag, and validate GitHub Actions CI & Pages deployment.
+  update version manifests and CHANGELOG.md in lockstep in an isolated worktree, verify npm presubmit and
+  production build, land onto main, and (after explicit confirmation) push main and an annotated tag to Forgejo
+  (origin) and validate the mirrored GitHub Actions CI, Pages deployment, and GitHub Release.
   Activate when the user invokes /release or asks to cut, prepare, or publish a patch, minor, or major release.
 ---
 
@@ -25,7 +26,8 @@ Use this workflow to prepare, verify, tag, and deploy a SemVer release of **Apei
    ```text
    chore(release): prepare v<version>
    ```
-5. **Post-Push CI, Pages & Release Validation**: Never consider a release complete until GitHub Actions `CI` (`ci.yml`) and `Release & Deploy to GitHub Pages` (`release.yml`) finish green and `gh release view v<version>` shows the expected notes.
+5. **Forgejo → GitHub Push-Mirror & Explicit `--repo`**: `origin` points to our internal Forgejo repository (`git@git.dubs.zone:jtdubs/apeiron.git`), which push-mirrors branches and tags to public GitHub (`jtdubs/apeiron`). Because `origin` is not GitHub, **always pass `--repo jtdubs/apeiron` explicitly to every `gh` command**, and account for a brief (typically 5–30s) Forgejo → GitHub push-mirror sync delay before the GitHub Actions runs appear.
+6. **Post-Push CI, Pages & Release Validation**: Never consider a release complete until GitHub Actions `CI` (`ci.yml`) and `Release & Deploy to GitHub Pages` (`release.yml`) finish green and `gh release view v<version> --repo jtdubs/apeiron` shows the expected changelog notes, `apeiron-v<version>-dist.tar.gz`, and `SHA256SUMS`.
 
 ## Versioning Policy & SemVer Recommendation Rules
 
@@ -78,18 +80,25 @@ Present a concise summary:
 ### Stage 3 — Push & Tag Gate
 
 1. Present the landed commit ID (`chore(release): prepare v<version>`) and exact push/tag commands, and **confirm with the user before pushing** (unless explicitly pre-authorized in the current turn).
-2. Push `main` first (using `jj`), then create and push the annotated git tag:
+2. Push `main` first (using `jj`), then create and push the annotated git tag to `origin` (Forgejo, which push-mirrors both `main` and the tag to GitHub `jtdubs/apeiron`):
    ```bash
    jj git push --bookmark main --no-pager -R <repo-root>
    git -C <repo-root> tag -a v<version> -m "Apeiron v<version>" main
    git -C <repo-root> push origin v<version>
    ```
 
-### Stage 4 — Monitor & Validate GitHub Actions
+### Stage 4 — Monitor & Validate Mirrored GitHub Actions & Release
 
-Watch the triggered `ci.yml` and `release.yml` runs via `gh`:
-```bash
-gh run list --limit 5
-gh run watch <run-id> --exit-status
-```
-Report the GitHub Pages deployment URL and workflow status. If any job fails, fetch logs (`gh run view <run-id> --log-failed`) and report the exact root cause.
+1. Wait briefly for the Forgejo → GitHub push-mirror sync (usually 5–30 seconds), then poll until the mirrored `CI` (`main`) and `Release & Deploy to GitHub Pages` (`v<version>`) runs appear on `jtdubs/apeiron`:
+   ```bash
+   gh run list --repo jtdubs/apeiron --limit 5
+   ```
+2. Watch both triggered runs to completion:
+   ```bash
+   gh run watch <run-id> --repo jtdubs/apeiron --exit-status
+   ```
+3. Verify the published GitHub Release (notes, prerelease flag if hyphenated, and attached `apeiron-v<version>-dist.tar.gz` + `SHA256SUMS` assets):
+   ```bash
+   gh release view v<version> --repo jtdubs/apeiron
+   ```
+4. Report the GitHub Release URL, GitHub Pages deployment URL (`https://jtdubs.github.io/apeiron/`), and workflow status. If any job fails, fetch logs (`gh run view <run-id> --repo jtdubs/apeiron --log-failed`) and report the exact root cause.

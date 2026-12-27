@@ -69,7 +69,7 @@ jobs:
         run: npm ci
 
       - name: Check Rust dependency licenses and sources
-        run: cargo deny --manifest-path rust-math/Cargo.toml check licenses sources
+        run: cargo deny --manifest-path rust-math/Cargo.toml --config rust-math/deny.toml check licenses sources
 
       - name: Run Tier 1 presubmit
         run: npm run presubmit:tier1
@@ -89,6 +89,23 @@ jobs:
           mdbook build book
           rm -rf dist/docs
           cp -r book/book dist/docs
+
+      - name: Package release archive and SHA256SUMS
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          mkdir -p release-artifacts
+          tar -czf "release-artifacts/apeiron-${TAG}-dist.tar.gz" -C dist .
+          (cd release-artifacts && sha256sum "apeiron-${TAG}-dist.tar.gz" > SHA256SUMS)
+          cat release-artifacts/SHA256SUMS
+
+      - name: Upload release artifacts
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-artifacts
+          path: release-artifacts/
+          retention-days: 7
 
       - name: Setup GitHub Pages
         uses: actions/configure-pages@v6
@@ -119,6 +136,12 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v7
 
+      - name: Download release artifacts
+        uses: actions/download-artifact@v8
+        with:
+          name: release-artifacts
+          path: release-artifacts
+
       - name: Extract release notes from CHANGELOG.md
         id: notes
         run: |
@@ -139,11 +162,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           TAG="${GITHUB_REF_NAME}"
-          PRERELEASE_FLAG=""
+          ARGS=(
+            --title "Apeiron ${TAG}"
+            --notes-file /tmp/release-notes.md
+          )
           if [[ "${TAG}" == *-* ]]; then
-            PRERELEASE_FLAG="--prerelease"
+            ARGS+=(--prerelease)
           fi
           gh release create "${TAG}" \
-            --title "Apeiron ${TAG}" \
-            --notes-file /tmp/release-notes.md \
-            ${PRERELEASE_FLAG}
+            release-artifacts/* \
+            "${ARGS[@]}"

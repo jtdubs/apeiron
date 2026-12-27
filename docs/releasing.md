@@ -39,7 +39,7 @@ Releases are automated by [`.github/workflows/release.yml`](../.github/workflows
 
 ### 2. Push & Tag
 
-Push `main` first, then create an annotated tag on `main` and push the tag to `origin`:
+The primary remote (`origin`) points to our internal Forgejo instance (`git@git.dubs.zone:jtdubs/apeiron.git`), which is configured to push-mirror branches and tags to public GitHub (`jtdubs/apeiron`). Push `main` first, then create an annotated tag on `main` and push the tag to `origin`:
 
 ```bash
 jj git push --bookmark main --no-pager
@@ -47,18 +47,22 @@ git tag -a vX.Y.Z -m "Apeiron vX.Y.Z" main
 git push origin vX.Y.Z
 ```
 
+> [!NOTE]
+> `.forgejo/workflows/pages.yml` triggers only on `main` branch pushes (not tag pushes), so pushing the tag will not trigger redundant Forgejo builds.
+
 ### 3. Automated Pipeline & Validation
 
-Pushing `main` and `vX.Y.Z` triggers [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) and [`.github/workflows/release.yml`](../.github/workflows/release.yml). `release.yml`:
+Once Forgejo push-mirrors `main` and `vX.Y.Z` to GitHub (typically a 5–30 second delay), GitHub Actions triggers [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) and [`.github/workflows/release.yml`](../.github/workflows/release.yml). `release.yml`:
 1. Verifies that the tag version (`X.Y.Z`) matches both `package.json` and `rust-math/Cargo.toml`.
 2. Runs `cargo-deny` license/source checks, `npm run presubmit:tier1`, and `npm run build`.
-3. Deploys the production bundle (plus `book/` at `/apeiron/docs/` when present) to GitHub Pages (`https://jtdubs.github.io/apeiron/`).
-4. Extracts the `## [X.Y.Z]` section from `CHANGELOG.md` and publishes a GitHub Release.
+3. Builds the `mdBook` user guide into `dist/docs` (when `book/book.toml` is present) and packages `apeiron-vX.Y.Z-dist.tar.gz` along with `SHA256SUMS`.
+4. Deploys the production bundle to GitHub Pages (`https://jtdubs.github.io/apeiron/`).
+5. Extracts the `## [X.Y.Z]` section from `CHANGELOG.md`, marks hyphenated tags as pre-releases, and publishes a GitHub Release with `apeiron-vX.Y.Z-dist.tar.gz` and `SHA256SUMS` attached.
 
-Verify both workflows succeed and the release is live:
+Because `origin` points to Forgejo rather than GitHub, pass `--repo jtdubs/apeiron` explicitly to all `gh` commands when verifying the workflows and release:
 
 ```bash
-gh run list --limit 5
-gh run watch <run-id> --exit-status
-gh release view vX.Y.Z
+gh run list --repo jtdubs/apeiron --limit 5
+gh run watch <run-id> --repo jtdubs/apeiron --exit-status
+gh release view vX.Y.Z --repo jtdubs/apeiron
 ```
