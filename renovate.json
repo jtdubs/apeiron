@@ -29,7 +29,8 @@
       "matchManagers": ["cargo"],
       "semanticCommitType": "chore",
       "semanticCommitScope": "deps",
-      "addLabels": ["rust"]
+      "addLabels": ["rust"],
+      "rangeStrategy": "bump"
     },
     {
       "matchManagers": ["cargo"],
